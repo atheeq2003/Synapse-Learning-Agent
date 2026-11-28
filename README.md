@@ -43,8 +43,8 @@ model never marks a concept as learned on its own, so every score is consistent 
 | ------- | -------------------------------------------------------------------------------------- |
 | v0.1    | Topic → streamed prerequisite map; tutor chat per concept; mark concepts as known; per-user LLM budgets |
 | v0.2    | One personal memory across all chats; knowledge state on the map; export and delete     |
-| v0.3    | Relate engine: explanations built on what you already learned                          |
-| v0.4    | Quizzes, explain-back, mastery scores, spaced-repetition reviews, reminders, learning dashboard |
+| v0.3    | Quizzes, explain-back, mastery scores, spaced-repetition reviews, reminders, learning dashboard |
+| v0.4    | Relate engine: explanations built on what you already learned                          |
 | v0.5    | Self-hosting with Docker Compose, bring your own API key, full audit log, hardening      |
 | v1.0    | Load-tested with published SLOs, security review, docs site, public demo account        |
 
@@ -55,9 +55,9 @@ shared with or owned by a team or organization.
 
 | Layer       | Choice                                                                        |
 | ----------- | ----------------------------------------------------------------------------- |
-| Web         | Next.js, TypeScript, Tailwind CSS, React Flow                                 |
-| API         | Python 3.12, FastAPI, Pydantic, SQLAlchemy                                    |
-| Data        | PostgreSQL 16 with pgvector, Redis                                            |
+| Web         | Next.js, TypeScript, Tailwind CSS, shadcn/ui, React Flow                      |
+| API         | Python 3.13, FastAPI, Pydantic, SQLAlchemy                                    |
+| Data        | PostgreSQL 18 with pgvector, Redis                                            |
 | Jobs        | Celery                                                                        |
 | LLM         | Claude (Anthropic) behind a provider abstraction                              |
 | Quality     | pytest, Vitest, Playwright, an LLM evaluation suite in CI                     |
