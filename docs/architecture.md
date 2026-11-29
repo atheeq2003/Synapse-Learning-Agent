@@ -101,6 +101,9 @@ flowchart LR
   so reconnects resume with no duplicate nodes. [ADR 0007](adr/0007-streaming.md)
 - **Background jobs:** Celery and Redis, with a database row as each job's source of truth, so
   jobs are safe to run twice. [ADR 0008](adr/0008-background-jobs.md)
+- **LangGraph, for one flow only:** the relate planner, whose steps branch and retry, is a
+  LangGraph state graph. Its nodes still call the gateway, and code makes the final call. Every
+  other LLM flow is a plain async pipeline. [ADR 0012](adr/0012-langgraph-relate-planner.md)
 - **Prompts** are versioned files in git, and every generated artifact records its prompt version
   and model.
 
@@ -121,6 +124,7 @@ erDiagram
   users ||--o{ episodic_entries : remembers
   users ||--o{ check_answers : submits
   users ||--o{ exports : requests
+  users ||--o{ relate_plans : has
   users ||--|| budget_accounts : has
   budget_accounts ||--o{ budget_ledger : records
   users ||--o{ audit_events : "actor of"
@@ -213,6 +217,32 @@ flowchart TD
   rem --> email["Email: N reviews due"]
   eff --> session["Review session<br/>from the question bank"]
   session --> src
+```
+
+## Flow: relate planner (LangGraph)
+
+Before the tutor explains a new concept, a background job plans whether to build on something the
+learner already knows. The model proposes and drafts; pure functions on every edge decide where
+the graph goes next. The tutor reads the finished plan, so the first token is not delayed.
+
+```mermaid
+flowchart TD
+  start(["Concept is next on the path,<br/>or its tutor panel opens"]) --> cand["candidates (code)<br/>related concepts the learner<br/>has Learned, with a source message"]
+  cand --> has{"Any candidate?<br/>LLM and budget available?"}
+  has -->|"no"| plain["Plan: plain explanation"]
+  has -->|"yes"| choose["choose (small model)<br/>pick one candidate id"]
+  choose --> valid{"Id was offered?"}
+  valid -->|"no"| next
+  valid -->|"yes"| bridge["bridge (large model)<br/>'like X, except...'"]
+  bridge --> judge["judge (small model)<br/>rubric results only"]
+  judge --> decide{"decide (code)<br/>passes the threshold?"}
+  decide -->|"yes"| relate["Plan: relate explanation<br/>anchor + link to the source message"]
+  decide -->|"no"| next{"Retries left?<br/>(at most 2)"}
+  next -->|"yes"| choose
+  next -->|"no"| plain
+  relate --> store[("relate_plans")]
+  plain --> store
+  store --> tutor["Tutor stream reads the plan"]
 ```
 
 ## Observability
