@@ -1,0 +1,379 @@
+# Synapse architecture
+
+This page describes how Synapse is built. The design is fixed; the code is landing release by
+release (see the [roadmap](../README.md#roadmap)). The reasons behind each major choice are in the
+[architecture decision records](adr/README.md).
+
+## The core rule
+
+**The language model writes content and grades single answers. Code makes every decision.**
+
+The LLM generates prerequisite maps, explanations, questions and rubric results. Deterministic,
+tested code decides everything else: cycle checks, learning-path order, pruning, mastery scores,
+concept states (Unknown, Learning, Learned, Fading) and spaced-repetition schedules. No LLM output
+schema has a field for a state, a score or a due date. See [ADR 0002](adr/0002-code-decides-mastery.md).
+
+## Shape of the system
+
+The backend is a **modular monolith**: one Python codebase, deployed as an `api` process, `worker`
+processes and one `beat` scheduler, plus a `migrate` step that runs before each deploy. The web app
+is a separate Next.js app that talks to the API only through a client generated from the OpenAPI
+schema.
+
+Each domain module has a **functional core** (pure functions: no I/O, no LLM, no clock, no
+randomness) and an **imperative shell** (database, Redis, LLM, HTTP). That keeps the graph and
+mastery logic fully unit- and property-testable. See [ADR 0001](adr/0001-modular-monolith.md).
+
+| Layer | Lives in | Responsibility |
+| --- | --- | --- |
+| Web | `apps/web` | Render and call the API. Never computes state, path or pruning. |
+| API edge | `apps/api/synapse/http` | Auth, validation, streaming, transactions. No business rules. |
+| Module service | `apps/api/synapse/<module>/service.py` | Data access, jobs and gateways, inside the caller's transaction. |
+| Module core | `apps/api/synapse/<module>/core/` | Pure rules: cycles, topological order, pruning, mastery, FSRS, budgets. |
+| Platform | `apps/api/synapse/platform/` | LLM gateway, embedder, database, Redis, telemetry, settings. |
+| Jobs and CLI | `<module>/jobs.py`, `cli/` | Thin Celery tasks and operator commands that call module services. |
+
+Modules: `identity`, `graph`, `learning`, `tutor`, `memory`, `budget`, `audit` and `platform`.
+A module reads only its own tables; other modules call its service functions. Import rules are
+enforced in CI.
+
+```mermaid
+flowchart TD
+  web["apps/web"] -->|"HTTP /v1 via api-client"| http["http (API edge)"]
+  http --> svc["module services"]
+  jobs["jobs (Celery) and cli"] --> svc
+  svc --> core["module core (pure)"]
+  svc --> plat["platform (LLM, embedder, DB, Redis, telemetry)"]
+  svc -->|"public service API only"| other["other module services"]
+  core -.->|"forbidden"| plat
+```
+
+## System view
+
+```mermaid
+flowchart LR
+  user(["Learner (browser)"])
+  subgraph synapse["Synapse instance"]
+    web["Web app<br/>Next.js"]
+    api["API<br/>FastAPI + SSE"]
+    worker["Workers<br/>Celery: map, default"]
+    beat["Beat<br/>scheduler"]
+    pg[("Postgres 18<br/>+ pgvector")]
+    redis[("Redis<br/>broker, streams, rate limits")]
+    store[("Object storage<br/>exports")]
+  end
+  llm["LLM provider<br/>Anthropic / OpenAI-compatible"]
+  email["Email"]
+  obs["Telemetry<br/>OTLP backend, Sentry, Langfuse"]
+
+  user --> web
+  user -->|"/v1 + SSE (cookie)"| api
+  web -->|"server render reads"| api
+  api --> pg
+  api --> redis
+  api --> llm
+  api --> store
+  worker --> pg
+  worker --> redis
+  worker --> llm
+  worker --> email
+  worker --> store
+  beat --> redis
+  api -.-> obs
+  worker -.-> obs
+  web -.-> obs
+```
+
+## Key decisions at a glance
+
+- **Auth:** the API owns users and server-side sessions (hashed tokens in an `HttpOnly` cookie),
+  with email and password, GitHub or Google. Revoking a session works on the next request.
+  [ADR 0003](adr/0003-auth-sessions.md)
+- **Per-user isolation:** every user-owned table has a `user_id`, repositories filter by it, and
+  Postgres row-level security backs that up. Another user's data returns 404. CI runs a two-user
+  test on every endpoint. [ADR 0005](adr/0005-per-user-isolation.md)
+- **One LLM gateway:** every call goes through one gateway that checks budgets, picks the key,
+  records cost and traces the prompt version. Providers are adapters (`anthropic`,
+  `openai_compatible`, and a `fixture` adapter for tests). [ADR 0006](adr/0006-llm-gateway.md)
+- **Embeddings:** a small local model (`bge-small-en-v1.5`) stored in pgvector, so self-hosting
+  needs no extra API key. [ADR 0004](adr/0004-embeddings-pgvector.md)
+- **Streaming:** Server-Sent Events. Map builds run in a worker and stream through Redis Streams,
+  so reconnects resume with no duplicate nodes. [ADR 0007](adr/0007-streaming.md)
+- **Background jobs:** Celery and Redis, with a database row as each job's source of truth, so
+  jobs are safe to run twice. [ADR 0008](adr/0008-background-jobs.md)
+- **Prompts** are versioned files in git, and every generated artifact records its prompt version
+  and model.
+
+## Core data model
+
+Shared content (concepts, edges, base maps, the question bank) holds no user data. Everything
+personal is user-owned and protected by row-level security.
+
+```mermaid
+erDiagram
+  users ||--o{ sessions : has
+  users ||--o{ oauth_accounts : links
+  users ||--o{ user_topics : starts
+  users ||--o{ knowledge_states : has
+  users ||--o{ evidence_events : logs
+  users ||--o{ misconception_flags : has
+  users ||--o{ tutor_threads : owns
+  users ||--o{ episodic_entries : remembers
+  users ||--o{ check_answers : submits
+  users ||--o{ exports : requests
+  users ||--|| budget_accounts : has
+  budget_accounts ||--o{ budget_ledger : records
+  users ||--o{ audit_events : "actor of"
+
+  concepts ||--o{ concept_aliases : "known as"
+  concepts ||--o{ edges : "from or to"
+  concepts ||--o{ base_maps : "topic of"
+  base_maps ||--o{ base_map_nodes : contains
+  concepts ||--o{ base_map_nodes : "appears as"
+  concepts ||--o{ questions : "checked by"
+
+  user_topics }o--|| concepts : "canonical topic"
+  knowledge_states }o--|| concepts : about
+  evidence_events }o--|| concepts : about
+  tutor_threads }o--|| concepts : "belongs to"
+  tutor_threads ||--o{ messages : contains
+  episodic_entries }o--|| messages : "learned at"
+  check_answers }o--|| questions : answers
+  check_answers ||--o| evidence_events : produces
+```
+
+## Flow: topic to streamed map
+
+When a base map for a topic already exists, it streams straight from Postgres with no LLM call.
+Otherwise one worker builds it and every learner who asks meanwhile watches the same build.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant B as Browser
+  participant A as API
+  participant P as Postgres
+  participant Q as Redis
+  participant W as Worker (map)
+  participant L as LLM gateway
+
+  B->>A: POST /v1/topics {text}
+  A->>A: content policy check
+  A->>A: embed text
+  A->>P: nearest concepts (pgvector)
+  A->>L: small model: confirm match or list senses
+  A-->>B: topic id (or senses to pick)
+  B->>A: GET /v1/topics/{id}/map/stream (SSE)
+  A-->>B: first byte, then ping every 15 s
+  alt base map cached
+    A->>P: load base map + user states
+    A-->>B: map.node, map.edge ... map.path, map.done
+  else no base map
+    A->>P: create or join the build (with a lease)
+    A->>Q: enqueue build after commit
+    W->>L: large model: next prerequisites (structured)
+    loop each node and edge
+      W->>W: core: schema, dedup, cycle check
+      W->>Q: append to the build's stream
+      A->>Q: read from the stream (or Last-Event-ID)
+      A->>A: core: add user state and visibility
+      A-->>B: map.node or map.edge
+    end
+    W->>P: re-check and commit the base map
+    W->>Q: map.done
+    A-->>B: map.path, map.done
+  end
+  Note over B,A: calibration runs during the stream and changes only depth and pruning
+```
+
+## Flow: evidence to mastery to review
+
+Every signal (a quiz answer, an explain-back, "I know this", a review) becomes an evidence event.
+One function records it and updates the score in the same transaction, so the whole history can be
+replayed and every score explained.
+
+```mermaid
+flowchart TD
+  src["Answer: quick check, verification,<br/>probe, refresh, review, explain-back"] --> kind{"Multiple choice?"}
+  kind -->|"yes"| codegrade["Grade in code"]
+  kind -->|"no"| gate{"LLM available?<br/>budget, breaker, provider"}
+  gate -->|"no"| pending["Grade pending<br/>retried later"]
+  pending --> gate
+  gate -->|"yes"| llmgrade["Small model: rubric points only"]
+  codegrade --> rec["learning.record_evidence()"]
+  llmgrade --> rec
+  chat["Memory extraction:<br/>chat signals"] --> rec
+  self["I know this / I don't / memory edit"] --> rec
+  rec --> tx["One transaction, per-user lock:<br/>append event<br/>mastery step<br/>misconception flags<br/>FSRS card + due date"]
+  tx --> ks[("knowledge_states")]
+  ks --> eff["effective_state(state, now):<br/>Unknown, Learning, Learned, Fading"]
+  eff --> map["Personal map, path, refresh offer"]
+  beat["Beat: hourly"] --> rem["Reminder job<br/>at most 1 per user per day"]
+  ks --> rem
+  rem --> email["Email: N reviews due"]
+  eff --> session["Review session<br/>from the question bank"]
+  session --> src
+```
+
+## Observability
+
+One trace id ties the browser, API, background job, database and LLM call together. No personal
+data goes into logs, metrics or error reports. See [ADR 0010](adr/0010-observability.md).
+
+```mermaid
+flowchart LR
+  subgraph web["Browser + Next.js"]
+    sb["Sentry browser SDK<br/>errors, traceparent"]
+  end
+  subgraph back["API + workers"]
+    otel["OpenTelemetry<br/>FastAPI, SQLAlchemy, Celery, Redis, httpx"]
+    slog["structlog JSON<br/>request_id, trace_id, user_ref"]
+    ss["Sentry SDK (errors only)"]
+    lfsdk["Langfuse SDK<br/>in the LLM gateway"]
+    hc["/livez, /readyz"]
+  end
+  sb -->|"traceparent header"| otel
+  sb --> sentry[("Sentry")]
+  ss --> sentry
+  otel -->|"OTLP traces + metrics"| backend[("OTLP backend<br/>Grafana Cloud or otel-lgtm")]
+  slog -->|"logs"| backend
+  lfsdk -->|"prompt version, tokens, cost"| langfuse[("Langfuse")]
+  backend --> dash["SLO dashboard"]
+  hc --> uptime["Uptime and health checks"]
+  uptime --> dash
+```
+
+**Service level objectives**, shown on the dashboard with their error budgets:
+
+| Objective | Target |
+| --- | --- |
+| First map node | p95 < 3 s |
+| Tutor first token | p95 < 2 s |
+| Non-LLM API requests | p95 < 300 ms |
+| Hosted availability | 99.5% per month |
+| Memory extraction lag | p95 < 2 min |
+
+## Deployment
+
+### Hosted instance
+
+The planned hosted setup uses managed services with free or low-cost tiers.
+See [ADR 0011](adr/0011-deployment.md).
+
+```mermaid
+flowchart LR
+  browser(["Browser"])
+  subgraph vercel["Vercel"]
+    web["web (Next.js)"]
+  end
+  subgraph railway["Railway"]
+    migrate["migrate (pre-deploy, once)"]
+    api["api (2 instances)"]
+    wmap["worker-map"]
+    wdef["worker-default"]
+    beat["beat (exactly 1)"]
+    redis[("Redis 8")]
+  end
+  neon[("Neon Postgres 18<br/>pgvector")]
+  r2[("Object storage<br/>exports")]
+  ext["LLM provider, email"]
+  saas["Sentry, Langfuse, Grafana Cloud"]
+
+  browser -->|"app domain"| web
+  browser -->|"api domain (SSE)"| api
+  web --> api
+  migrate --> neon
+  api --> neon
+  api --> redis
+  wmap --> neon
+  wdef --> neon
+  wmap --> redis
+  wdef --> redis
+  beat --> redis
+  wdef --> r2
+  api --> r2
+  api --> ext
+  wmap --> ext
+  wdef --> ext
+  api -.->|"OTLP, events"| saas
+  wmap -.-> saas
+  wdef -.-> saas
+  web -.-> saas
+```
+
+### Self-hosted (Docker Compose)
+
+One `docker compose up` on a single host. Nothing phones home: telemetry and email stay off until
+the operator configures them, and CI proves it by running the stack with outbound network blocked.
+
+```mermaid
+flowchart LR
+  browser(["Browser"])
+  subgraph compose["docker compose (one host)"]
+    caddy["caddy :443<br/>/ to web, /api to api"]
+    web["web"]
+    migrate["migrate (runs first)"]
+    api["api"]
+    worker["worker (map + default)"]
+    beat["beat"]
+    pg[("postgres + pgvector<br/>volume")]
+    redis[("redis")]
+    vol[("exports volume")]
+    subgraph obsprof["profile: observability (optional)"]
+      lgtm["grafana/otel-lgtm"]
+    end
+    subgraph lfprof["profile: langfuse (optional)"]
+      lf["langfuse"]
+    end
+  end
+  llm["Operator's LLM provider"]
+
+  browser --> caddy
+  caddy --> web
+  caddy --> api
+  migrate --> pg
+  api --> pg
+  api --> redis
+  api --> vol
+  worker --> pg
+  worker --> redis
+  worker --> vol
+  beat --> redis
+  api --> llm
+  worker --> llm
+  api -.-> lgtm
+  worker -.-> lgtm
+  api -.-> lf
+  worker -.-> lf
+```
+
+## Repository layout
+
+```text
+synapse/
+  apps/
+    web/                    # Next.js app
+    api/
+      synapse/
+        http/               # routers, SSE, auth, errors
+        identity/           # users, sessions, OAuth
+        graph/              # concepts, edges, base maps, personal map
+        learning/           # evidence, mastery, states, FSRS, checks
+        tutor/              # threads, messages, relate
+        memory/             # learning memory, export, deletion
+        budget/             # LLM budgets and circuit breaker
+        audit/              # audit and access log
+        platform/           # LLM gateway, embedder, DB, Redis, telemetry, settings
+        cli/                # operator commands
+        prompts/            # versioned prompt files
+      migrations/           # Alembic
+      tests/
+  packages/
+    api-client/             # generated from OpenAPI
+  evals/                    # LLM evaluation suite
+  config/                   # mastery, budgets, limits, prices
+  infra/
+    compose/                # Docker Compose and Caddy
+    grafana/dashboards/     # SLO dashboard
+  docs/                     # this documentation
+```
