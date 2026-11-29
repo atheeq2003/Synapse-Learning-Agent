@@ -59,7 +59,7 @@ shared with or owned by a team or organization.
 | API         | Python 3.13, FastAPI, Pydantic, SQLAlchemy                                    |
 | Data        | PostgreSQL 18 with pgvector, Redis                                            |
 | Jobs        | Celery                                                                        |
-| LLM         | Claude (Anthropic) behind a provider abstraction                              |
+| LLM         | Claude (Anthropic) behind a provider abstraction; LangGraph for the relate planner |
 | Quality     | pytest, Vitest, Playwright, an LLM evaluation suite in CI                     |
 | Observability | OpenTelemetry traces, Sentry errors, Langfuse LLM traces and cost, structured logs |
 | Ops         | Docker, GitHub Actions                                                        |
