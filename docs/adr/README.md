@@ -16,3 +16,4 @@ Each record has the same parts: context, decision, consequences, alternatives co
 | [0009](0009-llm-debug-retention.md) | LLM debug text kept 30 days on hosted, off on self-host | Accepted |
 | [0010](0010-observability.md) | Observability: structlog, OpenTelemetry, Sentry, Langfuse | Accepted |
 | [0011](0011-deployment.md) | Hosted deployment and Docker Compose self-hosting | Accepted |
+| [0012](0012-langgraph-relate-planner.md) | LangGraph for the relate planner only | Accepted |

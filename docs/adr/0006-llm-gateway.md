@@ -25,8 +25,9 @@ providers.
   - `openai_compatible`: OpenAI, OpenRouter and Ollama.
   - `fixture`: recorded responses for tests and CI.
 - Prompts are versioned files in git. Each artifact records its prompt version and model.
-- No agent framework in v1. Map building, tutoring, relate, extraction and quiz making are plain
-  async pipelines.
+- LangGraph is used only for the relate planner, whose steps branch and retry (ADR 0012). Its
+  nodes still call this gateway. Map building, tutoring, extraction and quiz making are plain
+  async pipelines. No LangChain models, chains or tools are used.
 
 ## Consequences
 
@@ -37,5 +38,5 @@ providers.
 ## Alternatives considered
 
 - **Calling provider SDKs from features:** too easy to skip budgets and tracing.
-- **LangChain or LangGraph:** more dependencies and a checkpointer to run, for flows that are short
-  and linear here.
+- **LangChain, or LangGraph for every flow:** more dependencies for flows that are short and
+  linear here. LangGraph is kept to the one flow that branches (ADR 0012).
