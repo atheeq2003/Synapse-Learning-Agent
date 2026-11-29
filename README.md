@@ -64,6 +64,9 @@ shared with or owned by a team or organization.
 | Observability | OpenTelemetry traces, Sentry errors, Langfuse LLM traces and cost, structured logs |
 | Ops         | Docker, GitHub Actions                                                        |
 
+Read the [architecture overview](docs/architecture.md) and the
+[architecture decision records](docs/adr/README.md) for how it fits together and why.
+
 ## Getting started
 
 Setup instructions arrive with v0.1. The goal is a single `docker compose up` for local development.
