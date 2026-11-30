@@ -80,7 +80,9 @@ cd apps/api && uv sync
 
 Use the same superuser password in `infra/compose/.env` (`POSTGRES_PASSWORD`) and in
 `ADMIN_DATABASE_URL` in `.env`. If port 5432 or 6379 is taken, change `POSTGRES_PORT` or `REDIS_PORT`
-there and the ports in the URLs in `.env`.
+there and the ports in the URLs in `.env`. Passwords inside the URLs in `.env` must be
+percent-encoded if they contain `@ : / % #` (for example `@` as `%40`); `POSTGRES_PASSWORD` in
+`infra/compose/.env` is plain text, so encode it only in `ADMIN_DATABASE_URL`.
 
 Start Postgres (with pgvector) and Redis, bound to 127.0.0.1 only, then prepare the database once.
 Run these in `apps/api`:
@@ -92,7 +94,9 @@ uv run --env-file ../../.env alembic upgrade head       # runs migrations as syn
 ```
 
 `synapse roles bootstrap` is safe to run again: it keeps the roles' attributes and sets their
-passwords from `DATABASE_URL` and `MIGRATE_DATABASE_URL`. Then start each app in its own terminal:
+passwords from `DATABASE_URL` and `MIGRATE_DATABASE_URL`. After bootstrap, remove
+`ADMIN_DATABASE_URL` from `.env` (add it back only to bootstrap again), because the API loads the same
+file and must not hold superuser credentials. Then start each app in its own terminal:
 
 ```sh
 # Terminal 1, repository root: web app on http://localhost:3000
