@@ -1,0 +1,14 @@
+{
+  "name": "synapse",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "engines": { "node": ">=24" },
+  "workspaces": ["apps/web", "packages/api-client"],
+  "scripts": {
+    "dev": "npm run dev -w @synapse/web",
+    "build": "npm run build -w @synapse/web",
+    "lint": "npm run lint -w @synapse/web",
+    "typecheck": "npm run typecheck -w @synapse/web",
+    "test": "npm run test -w @synapse/web"
+  }
+}
