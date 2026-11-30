@@ -13,6 +13,7 @@ forbidden_modules =
     asyncpg
     redis
     httpx
+    httpx2
     fastapi
     starlette
     pydantic_settings
