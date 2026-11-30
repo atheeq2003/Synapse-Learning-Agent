@@ -36,7 +36,7 @@ def test_all_missing_settings_are_in_one_message(env: pytest.MonkeyPatch) -> Non
 
 
 @pytest.mark.parametrize("blank", ["", "   "])
-@pytest.mark.parametrize("name", ["INSTANCE_MODE", "REDIS_URL"])
+@pytest.mark.parametrize("name", ["INSTANCE_MODE", "DATABASE_URL", "REDIS_URL"])
 def test_blank_counts_as_missing(env: pytest.MonkeyPatch, name: str, blank: str) -> None:
     env.setenv(name, blank)
     with pytest.raises(SettingsError, match=f"missing required settings: {name}"):
@@ -61,10 +61,12 @@ def test_entry_point_prints_one_line_and_fails(
 
 
 def test_entry_point_serves_the_app(env: pytest.MonkeyPatch) -> None:
-    served: list[object] = []
-    env.setattr("uvicorn.run", lambda app, **_: served.append(app))
+    served: list[tuple[object, dict[str, object]]] = []
+    env.setattr("uvicorn.run", lambda app, **options: served.append((app, options)))
     assert entry.main() == 0
-    assert isinstance(served[0], FastAPI)
+    app, options = served[0]
+    assert isinstance(app, FastAPI)
+    assert options == {"host": "127.0.0.1", "port": 8000}
 
 
 def test_env_example_lists_every_setting_with_a_comment() -> None:
