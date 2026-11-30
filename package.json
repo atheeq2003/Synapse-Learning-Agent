@@ -2,7 +2,7 @@
   "name": "synapse",
   "private": true,
   "license": "AGPL-3.0-only",
-  "engines": { "node": ">=24" },
+  "engines": { "node": ">=26" },
   "workspaces": ["apps/web", "packages/api-client"],
   "scripts": {
     "dev": "npm run dev -w @synapse/web",
