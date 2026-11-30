@@ -1,0 +1,78 @@
+"""Database engine and the per-user unit of work.
+
+Every request that touches user data runs inside `Database.user_tx(user_id)`. Its first statement
+scopes row-level security to that user with `set_config('app.user_id', ..., true)`, the bind-safe
+form of `SET LOCAL`, so the setting ends with the transaction and never leaks through the pool.
+"""
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from uuid import UUID
+
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+
+MIGRATIONS = Path(__file__).resolve().parents[2] / "migrations"
+
+_SCOPE_TO_USER = text("SELECT set_config('app.user_id', :user_id, true)")
+
+
+@dataclass(frozen=True, slots=True)
+class UserScope:
+    """The user a unit of work acts for. Row-level security is scoped to this id."""
+
+    user_id: UUID
+
+
+@dataclass(frozen=True, slots=True)
+class UnitOfWork:
+    """One transaction for one user. Services use the session; only `user_tx` commits."""
+
+    session: AsyncSession
+    scope: UserScope
+
+
+class Database:
+    def __init__(self, url: str, *, pool_size: int = 5, max_overflow: int = 10) -> None:
+        self.engine: AsyncEngine = create_async_engine(
+            url, pool_size=pool_size, max_overflow=max_overflow, pool_pre_ping=True
+        )
+        self._sessions = async_sessionmaker(self.engine, expire_on_commit=False)
+
+    @asynccontextmanager
+    async def user_tx(self, user_id: UUID) -> AsyncIterator[UnitOfWork]:
+        """Commit when the body succeeds, roll back and re-raise when it fails."""
+        if not isinstance(user_id, UUID):
+            raise TypeError("user_tx needs a UUID")
+        async with self._sessions() as session, session.begin():
+            await session.execute(_SCOPE_TO_USER, {"user_id": str(user_id)})
+            yield UnitOfWork(session=session, scope=UserScope(user_id=user_id))
+
+    async def ping(self) -> bool:
+        async with self.engine.connect() as connection:
+            return bool(await connection.scalar(text("SELECT 1")) == 1)
+
+    async def schema_revision(self) -> str | None:
+        """The revision recorded in `alembic_version`, or None when there is none."""
+        async with self.engine.connect() as connection:
+            revision = await connection.scalar(text("SELECT version_num FROM alembic_version"))
+        return None if revision is None else str(revision)
+
+    async def dispose(self) -> None:
+        await self.engine.dispose()
+
+
+def migrations_head(directory: Path = MIGRATIONS) -> str | None:
+    """The head revision of the migrations folder, read from the files (no database)."""
+    config = Config()
+    config.set_main_option("script_location", str(directory))
+    return ScriptDirectory.from_config(config).get_current_head()
