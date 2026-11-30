@@ -5,9 +5,15 @@ from typing import Any, Literal
 from pydantic import SecretStr, ValidationError, ValidationInfo, field_validator
 from pydantic_core import PydanticCustomError
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL, make_url
+from sqlalchemy.exc import ArgumentError
 
 POSTGRES_SCHEME = "postgresql+asyncpg://"
 REDIS_SCHEMES = ("redis://", "rediss://")
+APP_ROLE = "synapse_app"
+MIGRATE_ROLE = "synapse_migrate"
+# The app must log in as the RLS-bound role, and migrations as the schema owner.
+_URL_ROLES = {"database_url": APP_ROLE, "migrate_database_url": MIGRATE_ROLE}
 
 OptionalUrl = Literal["migrate_database_url", "admin_database_url"]
 
@@ -37,9 +43,17 @@ class Settings(BaseSettings):
 
     @field_validator("database_url", "migrate_database_url", "admin_database_url")
     @classmethod
-    def _is_asyncpg_url(cls, value: SecretStr | None) -> SecretStr | None:
-        if value is not None and not value.get_secret_value().startswith(POSTGRES_SCHEME):
+    def _is_asyncpg_url(cls, value: SecretStr | None, info: ValidationInfo) -> SecretStr | None:
+        if value is None:
+            return None
+        if not value.get_secret_value().startswith(POSTGRES_SCHEME):
             raise PydanticCustomError("url_scheme", "Must start with postgresql+asyncpg://")
+        parsed = _parse(value.get_secret_value())
+        if parsed is None:
+            raise PydanticCustomError("url_parsing", "Not a valid database URL")
+        role = _URL_ROLES.get(str(info.field_name))
+        if role is not None and parsed.username != role:
+            raise PydanticCustomError("url_role", "Must connect as {role}", {"role": role})
         return value
 
     @field_validator("redis_url")
@@ -57,6 +71,14 @@ class Settings(BaseSettings):
         return value.get_secret_value()
 
 
+def _parse(url: str) -> URL | None:
+    # None instead of the parse error, whose message may hold parts of the URL.
+    try:
+        return make_url(url)
+    except (ArgumentError, ValueError):
+        return None
+
+
 def load_settings() -> Settings:
     try:
         return Settings()
@@ -71,6 +93,8 @@ def _describe(error: ValidationError) -> str:
     invalid: list[str] = []
     for item in error.errors(include_url=False, include_input=False):
         name = str(item["loc"][0]).upper()
+        if item["type"] == "url_role":
+            name += f" (must connect as {item.get('ctx', {}).get('role')})"
         (missing if item["type"] == "missing" else invalid).append(name)
     parts = []
     if missing:

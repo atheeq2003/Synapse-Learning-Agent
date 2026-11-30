@@ -12,10 +12,9 @@ from sqlalchemy.exc import ArgumentError
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from synapse.platform.settings import Settings, SettingsError
+from synapse.platform.settings import APP_ROLE, MIGRATE_ROLE, Settings, SettingsError
 
-APP_ROLE = "synapse_app"
-MIGRATE_ROLE = "synapse_migrate"
+__all__ = ["APP_ROLE", "MIGRATE_ROLE", "bootstrap_roles", "role_login"]
 
 _ATTRIBUTES = "LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE"
 _BUILD_ROLE = {

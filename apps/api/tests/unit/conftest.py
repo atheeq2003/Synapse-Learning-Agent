@@ -2,7 +2,7 @@ import pytest
 
 VALID_ENV = {
     "INSTANCE_MODE": "self_host",
-    "DATABASE_URL": "postgresql+asyncpg://localhost/canary",
+    "DATABASE_URL": "postgresql+asyncpg://synapse_app@localhost/canary",
     "REDIS_URL": "redis://localhost:6379/0",
 }
 OPTIONAL_ENV = ("MIGRATE_DATABASE_URL", "ADMIN_DATABASE_URL")

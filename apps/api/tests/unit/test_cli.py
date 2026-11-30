@@ -52,7 +52,18 @@ def test_bootstrap_rejects_url_for_another_role(
     role: str,
 ) -> None:
     full_env.setenv(name, url)
-    assert run_failing(capsys) == f"{name} must connect as {role}. See .env.example."
+    assert run_failing(capsys) == (
+        f"Cannot start: invalid settings: {name} (must connect as {role}). See .env.example."
+    )
+
+
+def test_bootstrap_with_unparsable_admin_url_names_it(
+    full_env: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    full_env.setenv("ADMIN_DATABASE_URL", "postgresql+asyncpg://postgres:canary@host:54x2/db")
+    assert run_failing(capsys) == (
+        "Cannot start: invalid settings: ADMIN_DATABASE_URL. See .env.example."
+    )
 
 
 def test_bootstrap_rejects_url_without_password(
@@ -129,3 +140,4 @@ def test_unknown_command_is_a_usage_error(argv: list[str]) -> None:
     with pytest.raises(SystemExit) as caught:
         main(argv)
     assert caught.value.code == 2
+
