@@ -58,6 +58,17 @@ async def test_app_role_owns_nothing_and_migrate_owns_the_schema(stack: Stack) -
     assert extension == [("vector",)]
 
 
+async def test_public_schema_is_closed_to_other_roles(stack: Stack) -> None:
+    privileges = await fetch(
+        stack.admin_url,
+        "SELECT has_schema_privilege('public', 'public', 'USAGE'),"
+        " has_schema_privilege('public', 'public', 'CREATE'),"
+        " has_schema_privilege('synapse_app', 'public', 'USAGE'),"
+        " has_schema_privilege('synapse_app', 'public', 'CREATE')",
+    )
+    assert privileges == [(False, False, True, False)]
+
+
 async def test_app_role_cannot_create_tables(stack: Stack) -> None:
     with pytest.raises(DBAPIError, match="permission denied"):
         await fetch(stack.app_url, "CREATE TABLE intruder (id int)")

@@ -1,3 +1,7 @@
+import shutil
+import subprocess
+import sysconfig
+
 import pytest
 from sqlalchemy.exc import DBAPIError
 
@@ -141,3 +145,12 @@ def test_unknown_command_is_a_usage_error(argv: list[str]) -> None:
         main(argv)
     assert caught.value.code == 2
 
+
+def test_console_script_runs() -> None:
+    executable = shutil.which("synapse", path=sysconfig.get_path("scripts"))
+    assert executable is not None, "the synapse console script is not installed"
+    result = subprocess.run(
+        [executable, "--help"], capture_output=True, text=True, encoding="utf-8", check=False
+    )
+    assert result.returncode == 0, result.stderr
+    assert "roles" in result.stdout
