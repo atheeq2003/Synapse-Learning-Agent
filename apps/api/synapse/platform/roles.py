@@ -65,6 +65,9 @@ async def bootstrap_roles(settings: Settings) -> None:
     engine = create_async_engine(admin_url, poolclass=NullPool)
     try:
         async with engine.begin() as connection:
+            # Role statements hold plaintext passwords: keep them out of the server log.
+            await connection.exec_driver_sql("SET LOCAL log_statement = 'none'")
+            await connection.exec_driver_sql("SET LOCAL log_min_error_statement = 'panic'")
             await connection.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS vector")
             for login in (migrate, app):
                 await _upsert_role(connection, login)

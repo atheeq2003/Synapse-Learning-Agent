@@ -1,4 +1,5 @@
 import pytest
+from sqlalchemy.exc import DBAPIError
 
 from synapse.cli.main import main
 from synapse.platform import roles
@@ -90,6 +91,37 @@ def test_bootstrap_success_prints_one_line(
     assert capsys.readouterr().out.splitlines() == [
         "Roles synapse_app and synapse_migrate are ready."
     ]
+
+
+class InvalidPasswordError(Exception):
+    pass
+
+
+@pytest.mark.parametrize(
+    ("error", "name"),
+    [
+        (
+            DBAPIError(
+                "ALTER ROLE synapse_app PASSWORD 'canary-app'",
+                None,
+                InvalidPasswordError("canary-app"),
+            ),
+            "InvalidPasswordError",
+        ),
+        (ConnectionRefusedError("canary-app at host"), "ConnectionRefusedError"),
+    ],
+)
+def test_bootstrap_database_failure_hides_its_text(
+    full_env: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    error: Exception,
+    name: str,
+) -> None:
+    async def failing_bootstrap(settings: Settings) -> None:
+        raise error
+
+    full_env.setattr("synapse.cli.main.bootstrap_roles", failing_bootstrap)
+    assert run_failing(capsys) == f"Roles bootstrap failed: {name}."
 
 
 @pytest.mark.parametrize("argv", [[], ["roles"], ["roles", "drop"], ["users"]])

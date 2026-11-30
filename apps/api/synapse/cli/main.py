@@ -5,6 +5,8 @@ import asyncio
 import sys
 from collections.abc import Sequence
 
+from sqlalchemy.exc import DBAPIError
+
 from synapse.platform.roles import bootstrap_roles
 from synapse.platform.settings import SettingsError, load_settings
 
@@ -27,6 +29,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         asyncio.run(bootstrap_roles(load_settings()))
     except SettingsError as error:
         print(error, file=sys.stderr)
+        return 1
+    except (DBAPIError, OSError) as error:
+        # Only the class name: database error text can quote statements holding passwords.
+        cause = error.orig if isinstance(error, DBAPIError) and error.orig else error
+        print(f"Roles bootstrap failed: {type(cause).__name__}.", file=sys.stderr)
         return 1
     print("Roles synapse_app and synapse_migrate are ready.")
     return 0
