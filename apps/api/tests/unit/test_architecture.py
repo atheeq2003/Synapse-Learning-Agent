@@ -70,6 +70,7 @@ def test_clean_tree_keeps_every_contract(project: Path) -> None:
         ("graph/core/bad.py", "import pydantic_settings", "core packages are pure"),
         ("graph/core/bad.py", "import celery", "core packages are pure"),
         ("graph/core/bad.py", "import uvicorn", "core packages are pure"),
+        ("graph/core/bad.py", "import alembic", "core packages are pure"),
         ("tutor/bad.py", "import anthropic", "provider SDKs only in LLM adapters"),
         ("tutor/bad.py", "import openai", "provider SDKs only in LLM adapters"),
         ("tutor/bad.py", "import langgraph", "langgraph only in the relate planner"),
