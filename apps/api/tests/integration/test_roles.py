@@ -69,7 +69,8 @@ async def test_app_role_cannot_change_the_version_table(stack: Stack) -> None:
 
 
 async def test_bootstrap_twice_updates_passwords_and_keeps_attributes(stack: Stack) -> None:
-    new_app_url = as_role(stack.app_url, APP_ROLE, "rotated-app-pw")
+    # Non-ASCII, with a no-break space: the verifier must match asyncpg's SASLprep at login.
+    new_app_url = as_role(stack.app_url, APP_ROLE, "rotated-pässwörd\u00a0pw")
     try:
         await bootstrap_roles(stack.settings(database_url=new_app_url))
         assert await fetch(new_app_url, "SELECT current_user") == [(APP_ROLE,)]
