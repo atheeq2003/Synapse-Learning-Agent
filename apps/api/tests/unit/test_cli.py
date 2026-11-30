@@ -1,0 +1,156 @@
+import shutil
+import subprocess
+import sysconfig
+
+import pytest
+from sqlalchemy.exc import DBAPIError
+
+from synapse.cli.main import main
+from synapse.platform import roles
+from synapse.platform.settings import Settings, SettingsError
+
+APP = "postgresql+asyncpg://synapse_app:canary-app@localhost/synapse"
+MIGRATE = "postgresql+asyncpg://synapse_migrate:canary-migrate@localhost/synapse"
+ADMIN = "postgresql+asyncpg://postgres:canary-admin@localhost/synapse"
+
+
+@pytest.fixture
+def full_env(env: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
+    env.setenv("DATABASE_URL", APP)
+    env.setenv("MIGRATE_DATABASE_URL", MIGRATE)
+    env.setenv("ADMIN_DATABASE_URL", ADMIN)
+    return env
+
+
+def run_failing(capsys: pytest.CaptureFixture[str]) -> str:
+    assert main(["roles", "bootstrap"]) == 1
+    captured = capsys.readouterr()
+    lines = captured.err.splitlines()
+    assert len(lines) == 1, lines
+    assert "canary" not in captured.err + captured.out
+    return lines[0]
+
+
+@pytest.mark.parametrize("name", ["ADMIN_DATABASE_URL", "MIGRATE_DATABASE_URL"])
+def test_bootstrap_without_url_names_it(
+    full_env: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    full_env.delenv(name)
+    assert run_failing(capsys) == f"Missing setting {name}. See .env.example."
+
+
+@pytest.mark.parametrize(
+    ("name", "url", "role"),
+    [
+        ("DATABASE_URL", ADMIN, "synapse_app"),
+        ("DATABASE_URL", MIGRATE, "synapse_app"),
+        ("MIGRATE_DATABASE_URL", APP, "synapse_migrate"),
+        ("MIGRATE_DATABASE_URL", ADMIN, "synapse_migrate"),
+    ],
+)
+def test_bootstrap_rejects_url_for_another_role(
+    full_env: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    url: str,
+    role: str,
+) -> None:
+    full_env.setenv(name, url)
+    assert run_failing(capsys) == (
+        f"Cannot start: invalid settings: {name} (must connect as {role}). See .env.example."
+    )
+
+
+def test_bootstrap_with_unparsable_admin_url_names_it(
+    full_env: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    full_env.setenv("ADMIN_DATABASE_URL", "postgresql+asyncpg://postgres:canary@host:54x2/db")
+    assert run_failing(capsys) == (
+        "Cannot start: invalid settings: ADMIN_DATABASE_URL. See .env.example."
+    )
+
+
+def test_bootstrap_rejects_url_without_password(
+    full_env: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    full_env.setenv("DATABASE_URL", "postgresql+asyncpg://synapse_app@localhost/synapse")
+    assert run_failing(capsys) == "DATABASE_URL has no password. See .env.example."
+
+
+def test_bootstrap_reports_invalid_settings(
+    full_env: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    full_env.delenv("INSTANCE_MODE")
+    assert "INSTANCE_MODE" in run_failing(capsys)
+
+
+def test_unparsable_url_is_named_without_value() -> None:
+    with pytest.raises(SettingsError) as caught:
+        roles.role_login("postgresql+asyncpg://canary:pw@host:notaport/db", "DATABASE_URL", "x")
+    assert str(caught.value) == "Invalid setting DATABASE_URL. See .env.example."
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
+
+
+def test_bootstrap_success_prints_one_line(
+    full_env: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    seen: list[Settings] = []
+
+    async def fake_bootstrap(settings: Settings) -> None:
+        seen.append(settings)
+
+    full_env.setattr("synapse.cli.main.bootstrap_roles", fake_bootstrap)
+    assert main(["roles", "bootstrap"]) == 0
+    assert len(seen) == 1
+    assert capsys.readouterr().out.splitlines() == [
+        "Roles synapse_app and synapse_migrate are ready."
+    ]
+
+
+class InvalidPasswordError(Exception):
+    pass
+
+
+@pytest.mark.parametrize(
+    ("error", "name"),
+    [
+        (
+            DBAPIError(
+                "ALTER ROLE synapse_app PASSWORD 'canary-app'",
+                None,
+                InvalidPasswordError("canary-app"),
+            ),
+            "InvalidPasswordError",
+        ),
+        (ConnectionRefusedError("canary-app at host"), "ConnectionRefusedError"),
+    ],
+)
+def test_bootstrap_database_failure_hides_its_text(
+    full_env: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    error: Exception,
+    name: str,
+) -> None:
+    async def failing_bootstrap(settings: Settings) -> None:
+        raise error
+
+    full_env.setattr("synapse.cli.main.bootstrap_roles", failing_bootstrap)
+    assert run_failing(capsys) == f"Roles bootstrap failed: {name}."
+
+
+@pytest.mark.parametrize("argv", [[], ["roles"], ["roles", "drop"], ["users"]])
+def test_unknown_command_is_a_usage_error(argv: list[str]) -> None:
+    with pytest.raises(SystemExit) as caught:
+        main(argv)
+    assert caught.value.code == 2
+
+
+def test_console_script_runs() -> None:
+    executable = shutil.which("synapse", path=sysconfig.get_path("scripts"))
+    assert executable is not None, "the synapse console script is not installed"
+    result = subprocess.run(
+        [executable, "--help"], capture_output=True, text=True, encoding="utf-8", check=False
+    )
+    assert result.returncode == 0, result.stderr
+    assert "roles" in result.stdout

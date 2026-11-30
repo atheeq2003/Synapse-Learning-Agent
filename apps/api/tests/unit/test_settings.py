@@ -7,7 +7,7 @@ from fastapi import FastAPI
 
 from synapse import __main__ as entry
 from synapse.http.app import create_app
-from synapse.platform.settings import Settings, SettingsError, load_settings
+from synapse.platform.settings import OptionalUrl, Settings, SettingsError, load_settings
 
 REPO = Path(__file__).resolve().parents[4]
 
@@ -77,3 +77,122 @@ def test_env_example_lists_every_setting_with_a_comment() -> None:
             names.add(match[1])
             assert previous.startswith("#"), f"{match[1]} has no comment"
     assert names == {name.upper() for name in Settings.model_fields}
+
+
+def test_optional_database_urls_default_to_none(env: pytest.MonkeyPatch) -> None:
+    settings = load_settings()
+    assert settings.migrate_database_url is None
+    assert settings.admin_database_url is None
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+@pytest.mark.parametrize("name", ["MIGRATE_DATABASE_URL", "ADMIN_DATABASE_URL"])
+def test_blank_optional_url_is_unset(env: pytest.MonkeyPatch, name: str, blank: str) -> None:
+    env.setenv(name, blank)
+    assert getattr(load_settings(), name.lower()) is None
+
+
+@pytest.mark.parametrize("name", ["DATABASE_URL", "MIGRATE_DATABASE_URL", "ADMIN_DATABASE_URL"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgres://user:canary@localhost/synapse",
+        "postgresql://user:canary@localhost/synapse",
+        "postgresql+psycopg://user:canary@localhost/synapse",
+        "canary",
+    ],
+)
+def test_database_url_needs_asyncpg(env: pytest.MonkeyPatch, name: str, url: str) -> None:
+    env.setenv(name, url)
+    with pytest.raises(SettingsError) as caught:
+        load_settings()
+    assert str(caught.value) == f"Cannot start: invalid settings: {name}. See .env.example."
+    assert "canary" not in "".join(traceback.format_exception(caught.value))
+
+
+@pytest.mark.parametrize("name", ["DATABASE_URL", "MIGRATE_DATABASE_URL", "ADMIN_DATABASE_URL"])
+@pytest.mark.parametrize("port", ["54x2", "[::1"])
+def test_unparsable_database_url_is_named_without_value(
+    env: pytest.MonkeyPatch, name: str, port: str
+) -> None:
+    env.setenv(name, f"postgresql+asyncpg://synapse_app:canary@host:{port}/db")
+    with pytest.raises(SettingsError) as caught:
+        load_settings()
+    assert str(caught.value) == f"Cannot start: invalid settings: {name}. See .env.example."
+    assert "canary" not in "".join(traceback.format_exception(caught.value))
+
+
+@pytest.mark.parametrize(
+    ("name", "role", "user"),
+    [
+        ("DATABASE_URL", "synapse_app", "postgres"),
+        ("DATABASE_URL", "synapse_app", "synapse_migrate"),
+        ("DATABASE_URL", "synapse_app", ""),
+        ("MIGRATE_DATABASE_URL", "synapse_migrate", "postgres"),
+        ("MIGRATE_DATABASE_URL", "synapse_migrate", "synapse_app"),
+    ],
+)
+def test_database_url_must_use_its_role(
+    env: pytest.MonkeyPatch, name: str, role: str, user: str
+) -> None:
+    login = f"{user}:canary@" if user else ""
+    env.setenv(name, f"postgresql+asyncpg://{login}localhost/synapse")
+    with pytest.raises(SettingsError) as caught:
+        load_settings()
+    assert str(caught.value) == (
+        f"Cannot start: invalid settings: {name} (must connect as {role}). See .env.example."
+    )
+    assert "canary" not in "".join(traceback.format_exception(caught.value))
+
+
+def test_admin_url_may_use_any_role(env: pytest.MonkeyPatch) -> None:
+    env.setenv("ADMIN_DATABASE_URL", "postgresql+asyncpg://postgres:pw@localhost/synapse")
+    assert load_settings().admin_database_url is not None
+
+
+def test_wrong_app_role_stops_startup(
+    env: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env.setenv("DATABASE_URL", "postgresql+asyncpg://postgres:canary@localhost/synapse")
+    assert entry.main() == 1
+    err = capsys.readouterr().err
+    assert "DATABASE_URL (must connect as synapse_app)" in err
+    assert "canary" not in err
+
+
+@pytest.mark.parametrize("url", ["http://canary:6379", "localhost:6379", "unix:///canary"])
+def test_redis_url_needs_redis_scheme(env: pytest.MonkeyPatch, url: str) -> None:
+    env.setenv("REDIS_URL", url)
+    with pytest.raises(SettingsError, match="invalid settings: REDIS_URL") as caught:
+        load_settings()
+    assert "canary" not in "".join(traceback.format_exception(caught.value))
+
+
+@pytest.mark.parametrize("url", ["redis://localhost:6379/0", "rediss://localhost:6380/0"])
+def test_redis_url_accepts_tls(env: pytest.MonkeyPatch, url: str) -> None:
+    env.setenv("REDIS_URL", url)
+    assert load_settings().redis_url.get_secret_value() == url
+
+
+def test_bad_url_stops_startup_naming_it(
+    env: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env.setenv("DATABASE_URL", "postgres://app:canary@localhost/synapse")
+    assert entry.main() == 1
+    err = capsys.readouterr().err
+    assert "DATABASE_URL" in err
+    assert "canary" not in err
+
+
+@pytest.mark.parametrize("name", ["migrate_database_url", "admin_database_url"])
+def test_require_names_the_missing_setting(env: pytest.MonkeyPatch, name: OptionalUrl) -> None:
+    settings = load_settings()
+    with pytest.raises(SettingsError) as caught:
+        settings.require(name)
+    assert str(caught.value) == f"Missing setting {name.upper()}. See .env.example."
+
+
+def test_require_returns_the_value(env: pytest.MonkeyPatch) -> None:
+    env.setenv("ADMIN_DATABASE_URL", "postgresql+asyncpg://postgres:pw@localhost/synapse")
+    url = load_settings().require("admin_database_url")
+    assert url == "postgresql+asyncpg://postgres:pw@localhost/synapse"

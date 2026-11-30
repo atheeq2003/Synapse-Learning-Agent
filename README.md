@@ -69,15 +69,34 @@ Read the [architecture overview](docs/architecture.md) and the
 
 ## Getting started
 
-You need [uv](https://docs.astral.sh/uv/) and Node.js 26 (see `.nvmrc`). uv installs Python 3.13.
+You need [uv](https://docs.astral.sh/uv/), Node.js 26 (see `.nvmrc`) and Docker. uv installs Python 3.13.
 
 ```sh
-cp .env.example .env                 # then fill in the values
+cp .env.example .env                                # then fill in the values
+cp infra/compose/.env.example infra/compose/.env    # Postgres superuser password and ports
 npm ci
 cd apps/api && uv sync
 ```
 
-Then start each app in its own terminal:
+Use the same superuser password in `infra/compose/.env` (`POSTGRES_PASSWORD`) and in
+`ADMIN_DATABASE_URL` in `.env`. If port 5432 or 6379 is taken, change `POSTGRES_PORT` or `REDIS_PORT`
+there and the ports in the URLs in `.env`. Passwords inside the URLs in `.env` must be
+percent-encoded if they contain `@ : / % #` (for example `@` as `%40`); `POSTGRES_PASSWORD` in
+`infra/compose/.env` is plain text, so encode it only in `ADMIN_DATABASE_URL`.
+
+Start Postgres (with pgvector) and Redis, bound to 127.0.0.1 only, then prepare the database once.
+Run these in `apps/api`:
+
+```sh
+docker compose -f ../../infra/compose/compose.dev.yml up -d --wait
+uv run --env-file ../../.env synapse roles bootstrap    # creates synapse_app and synapse_migrate
+uv run --env-file ../../.env alembic upgrade head       # runs migrations as synapse_migrate
+```
+
+`synapse roles bootstrap` is safe to run again: it keeps the roles' attributes and sets their
+passwords from `DATABASE_URL` and `MIGRATE_DATABASE_URL`. After bootstrap, remove
+`ADMIN_DATABASE_URL` from `.env` (add it back only to bootstrap again), because the API loads the same
+file and must not hold superuser credentials. Then start each app in its own terminal:
 
 ```sh
 # Terminal 1, repository root: web app on http://localhost:3000
@@ -87,7 +106,8 @@ npm run dev
 uv run --env-file ../../.env python -m synapse
 ```
 
-Both apps are skeletons today. The goal is a single `docker compose up` for local development.
+`GET /livez` says the API process is up; `GET /readyz` returns 200 only when Postgres, Redis and the
+database schema (migrated to the latest revision) are all ready, and 503 otherwise.
 
 ## Contributing
 
