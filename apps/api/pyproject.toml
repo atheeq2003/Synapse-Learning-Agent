@@ -1,0 +1,70 @@
+[project]
+name = "synapse-api"
+version = "0.0.0"
+description = "Synapse API and workers"
+readme = "README.md"
+requires-python = ">=3.13,<3.14"
+license = "AGPL-3.0-only"
+dependencies = [
+    "fastapi>=0.163,<0.164",
+    "pydantic>=2,<3",
+    "pydantic-settings>=2,<3",
+    "uvicorn>=0.55,<1",
+]
+
+[dependency-groups]
+dev = [
+    "import-linter>=2.17,<3",
+    "mypy>=2.4,<3",
+    "pytest>=9,<10",
+    "pytest-cov>=7,<8",
+    "ruff>=0.17,<0.18",
+]
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "synapse"
+module-root = ""
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["B", "E", "F", "I", "N", "RUF", "S", "SIM", "TID", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+# TID251 (banned calls) applies to core/ packages only.
+"!synapse/*/core/**" = ["TID251"]
+"tests/**" = ["S101", "S105", "S603"]
+
+# import-linter cannot see calls, so the clock and randomness rules for core/ live here.
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"datetime.datetime.now".msg = "core/ is pure: pass the time in."
+"datetime.datetime.today".msg = "core/ is pure: pass the time in."
+"datetime.datetime.utcnow".msg = "core/ is pure: pass the time in."
+"datetime.date.today".msg = "core/ is pure: pass the time in."
+"time".msg = "core/ is pure: pass the time in."
+"uuid.uuid1".msg = "core/ is pure: pass ids in."
+"uuid.uuid4".msg = "core/ is pure: pass ids in."
+"os.urandom".msg = "core/ is pure: pass a seed in."
+
+[tool.mypy]
+strict = true
+files = ["synapse", "tests"]
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers --strict-config --cov=synapse --cov-report=term-missing"
+xfail_strict = true
+
+[tool.coverage.run]
+branch = true
+
+[tool.coverage.report]
+fail_under = 85
+exclude_also = ["if __name__ == .__main__.:"]

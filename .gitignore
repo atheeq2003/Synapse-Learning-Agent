@@ -20,3 +20,10 @@ coverage/
 # Misc
 *.log
 .DS_Store
+
+# Test, build and tool output
+.coverage
+htmlcov/
+.import_linter_cache/
+next-env.d.ts
+*.tsbuildinfo
