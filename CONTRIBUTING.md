@@ -30,8 +30,8 @@ as CI before you push:
 ```sh
 # API (in apps/api)
 uv run ruff check . && uv run ruff format --check .
-uv run mypy . && uv run lint-imports
-uv run pytest
+uv run mypy && uv run lint-imports
+uv run pytest --cov=synapse          # plain `uv run pytest` skips coverage
 
 # Web (in the repository root)
 npm run lint && npm run typecheck && npm test && npm run build

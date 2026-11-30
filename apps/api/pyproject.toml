@@ -59,7 +59,8 @@ plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--strict-markers --strict-config --cov=synapse --cov-report=term-missing"
+# Coverage and its gate run only when asked (`--cov`), so single-test runs stay fast and green.
+addopts = "--strict-markers --strict-config --cov-report=term-missing"
 xfail_strict = true
 
 [tool.coverage.run]
