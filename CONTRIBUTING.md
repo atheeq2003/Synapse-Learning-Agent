@@ -24,7 +24,18 @@ By participating, you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 5. Address review comments. PRs are merged with a merge commit once CI is green and all
    conversations are resolved.
 
-Local setup instructions will be added here with the first release.
+Set up the project as described in the [README](README.md#getting-started), then run the same checks
+as CI before you push:
+
+```sh
+# API (in apps/api)
+uv run ruff check . && uv run ruff format --check .
+uv run mypy . && uv run lint-imports
+uv run pytest
+
+# Web (in the repository root)
+npm run lint && npm run typecheck && npm test && npm run build
+```
 
 ## Commit messages
 

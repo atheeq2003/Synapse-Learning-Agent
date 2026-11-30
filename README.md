@@ -69,7 +69,19 @@ Read the [architecture overview](docs/architecture.md) and the
 
 ## Getting started
 
-Setup instructions arrive with v0.1. The goal is a single `docker compose up` for local development.
+You need [uv](https://docs.astral.sh/uv/) and Node.js 24 or newer. uv installs Python 3.13.
+
+```sh
+cp .env.example .env                 # then fill in the values
+npm ci
+npm run dev                          # web app on http://localhost:3000
+
+cd apps/api
+uv sync
+uv run --env-file ../../.env python -m synapse   # API on http://127.0.0.1:8000
+```
+
+Both apps are skeletons today. The goal is a single `docker compose up` for local development.
 
 ## Contributing
 
