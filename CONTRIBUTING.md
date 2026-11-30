@@ -25,13 +25,15 @@ By participating, you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
    conversations are resolved.
 
 Set up the project as described in the [README](README.md#getting-started), then run the same checks
-as CI before you push:
+as CI before you push. The integration tests start their own throwaway Postgres and Redis containers
+with Testcontainers, so Docker must be running (the dev stack from the README is not needed):
 
 ```sh
 # API (in apps/api)
 uv run ruff check . && uv run ruff format --check .
 uv run mypy && uv run lint-imports
 uv run pytest --cov=synapse          # plain `uv run pytest` skips coverage
+uv run pytest -m "not integration"   # without Docker: skips the Postgres and Redis tests
 
 # Web (in the repository root)
 npm run lint && npm run typecheck && npm test && npm run build
