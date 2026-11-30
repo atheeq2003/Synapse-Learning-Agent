@@ -13,6 +13,11 @@ forbidden_modules =
     asyncpg
     redis
     httpx
+    fastapi
+    starlette
+    pydantic_settings
+    celery
+    uvicorn
     random
     secrets
 

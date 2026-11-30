@@ -62,10 +62,22 @@ def test_clean_tree_keeps_every_contract(project: Path) -> None:
         ("graph/core/bad.py", "import sqlalchemy", "core packages are pure"),
         ("graph/core/bad.py", "import redis", "core packages are pure"),
         ("graph/core/bad.py", "import httpx", "core packages are pure"),
+        ("graph/core/bad.py", "import asyncpg", "core packages are pure"),
         ("graph/core/bad.py", "import random", "core packages are pure"),
+        ("graph/core/bad.py", "import secrets", "core packages are pure"),
+        ("graph/core/bad.py", "import fastapi", "core packages are pure"),
+        ("graph/core/bad.py", "import starlette", "core packages are pure"),
+        ("graph/core/bad.py", "import pydantic_settings", "core packages are pure"),
+        ("graph/core/bad.py", "import celery", "core packages are pure"),
+        ("graph/core/bad.py", "import uvicorn", "core packages are pure"),
         ("tutor/bad.py", "import anthropic", "provider SDKs only in LLM adapters"),
+        ("tutor/bad.py", "import openai", "provider SDKs only in LLM adapters"),
         ("tutor/bad.py", "import langgraph", "langgraph only in the relate planner"),
         ("tutor/bad.py", "import langchain", "no LangChain anywhere"),
+        ("tutor/bad.py", "import langchain_core", "no LangChain anywhere"),
+        ("tutor/bad.py", "import langchain_community", "no LangChain anywhere"),
+        ("tutor/bad.py", "import langchain_anthropic", "no LangChain anywhere"),
+        ("tutor/bad.py", "import langchain_openai", "no LangChain anywhere"),
     ],
 )
 def test_bad_import_breaks_its_contract(
@@ -94,8 +106,13 @@ def test_allowed_import_is_accepted(project: Path, path: str, statement: str) ->
     "code",
     [
         "from datetime import UTC, datetime\n\nNOW = datetime.now(UTC)\n",
+        "from datetime import datetime\n\nTODAY = datetime.today()\n",
+        "from datetime import datetime\n\nNOW = datetime.utcnow()\n",
         "from datetime import date\n\nTODAY = date.today()\n",
         "import time\n\nNOW = time.time()\n",
+        "import uuid\n\nID = uuid.uuid1()\n",
+        "import uuid\n\nID = uuid.uuid4()\n",
+        "import os\n\nSEED = os.urandom(8)\n",
     ],
 )
 @pytest.mark.parametrize(("folder", "allowed"), [("graph/core", False), ("platform", True)])
