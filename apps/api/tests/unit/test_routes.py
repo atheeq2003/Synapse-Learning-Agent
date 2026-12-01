@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from fastapi import FastAPI, Request
+from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute, RouteContext, iter_route_contexts
 from fastapi.testclient import TestClient
 
@@ -17,6 +18,7 @@ from synapse.errors import DomainError
 from synapse.http.app import build_app, create_app
 from synapse.http.effects import ALL_EFFECTS, EFFECTS_KEY, effects
 from synapse.http.problems import STATUS_BY_CODE
+from synapse.http.session import CSRF_HEADER, SESSION_COOKIE, UNSAFE_METHODS, current_session
 
 REPO = Path(__file__).resolve().parents[4]
 CLIENT_SCHEMA = REPO / "packages" / "api-client" / "openapi.json"
@@ -125,6 +127,62 @@ def test_error_responses_are_documented_as_problems() -> None:
                 "application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}}
             }
     assert "HTTPValidationError" not in schema["components"]["schemas"]
+
+
+def session_routes(app: FastAPI) -> list[tuple[str, set[str], list[Dependant]]]:
+    """(path, methods, current_session dependencies) for every route that needs a session."""
+    found = []
+    for route in routes(app):
+        if not isinstance(route.original_route, APIRoute):
+            continue
+        uses = [
+            dependency
+            for dependency in route.original_route.dependant.dependencies
+            if dependency.call is current_session
+        ]
+        if uses:
+            found.append((str(route.path), set(route.original_route.methods or ()), uses))
+    return found
+
+
+def test_session_routes_are_the_expected_ones() -> None:
+    paths = {path for path, _, _ in session_routes(build_app())}
+    assert paths >= {"/v1/me", "/v1/auth/sign-out"}
+
+
+def test_session_dependency_ends_before_the_response() -> None:
+    # Function scope: the route's transaction commits (or its error is answered) before the
+    # client gets a success; request scope would commit after the response went out.
+    for path, _, uses in session_routes(build_app()):
+        assert [dependency.scope for dependency in uses] == ["function"], path
+
+
+def test_session_routes_document_the_cookie_and_the_csrf_header() -> None:
+    app = build_app()
+    schema = app.openapi()
+    scheme = schema["components"]["securitySchemes"]["session"]
+    assert scheme == {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": SESSION_COOKIE,
+        "description": scheme["description"],
+    }
+    for path, methods, _ in session_routes(app):
+        for method in methods:
+            operation = schema["paths"][path][method.lower()]
+            assert operation["security"] == [{"session": []}], path
+            headers = [p for p in operation.get("parameters", []) if p["in"] == "header"]
+            if method in UNSAFE_METHODS:
+                assert [(p["name"], p["required"]) for p in headers] == [(CSRF_HEADER, True)], path
+            else:
+                assert headers == [], path
+
+
+def test_pre_auth_routes_have_no_security() -> None:
+    schema = build_app().openapi()
+    for path in ("/v1/auth/sign-in", "/v1/auth/sign-up", "/v1/instance"):
+        for operation in schema["paths"][path].values():
+            assert "security" not in operation, path
 
 
 def domain_errors() -> list[type[DomainError]]:
