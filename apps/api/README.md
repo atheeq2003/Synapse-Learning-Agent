@@ -97,3 +97,20 @@ routes, only sign-out needs a session.
 - **Cookie settings.** `COOKIE_DOMAIN` (unset: host-only cookies) shares the cookies with
   subdomains. `COOKIE_SECURE=false` is only for a local setup over plain HTTP; browsers drop
   `Secure` cookies there.
+
+## Isolation between users
+
+- **Every route is classified.** `tests/integration/isolation.py` lists each served route as
+  `Owned` (one user's resource by id), `OwnOnly` (the caller's own data, no id), `PreAuth` (works
+  before sign-in, with a secret or the account's password) or `NoUserData`. A test fails and names
+  any route missing from the list, so a new route needs an entry; an `Owned` entry brings a
+  factory that creates the first user's resource through the API and returns its path params.
+  The module docstring lists each kind's fields (expected `status`, request `body`, `reason`).
+  Run these tests with `uv run pytest -m integration tests/integration/test_isolation.py`.
+- **What the harness checks.** It signs in users A and B and calls each route as B: an `Owned`
+  route given A's ids must answer 404 `not_found` (never 403 or 200), no response holds A's id or
+  email, and A's rows in every user table are the same after the call as before.
+- **User-owned tables.** A table with `user_id` or `owner_user_id` needs that column `NOT NULL`,
+  row-level security on, a policy `USING (<owner column> = app_current_user_id())`, and no other
+  permissive policy for the app role that lets other rows through (in `USING` or `WITH CHECK`).
+  A schema test fails and names any table that misses one.
