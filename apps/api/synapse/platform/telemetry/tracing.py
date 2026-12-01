@@ -15,7 +15,7 @@ from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.redis import RedisInstrumentor
 from opentelemetry.instrumentation.sqlalchemy.engine import EngineTracer
 from opentelemetry.instrumentation.sqlalchemy.version import __version__ as sqlalchemy_version
-from opentelemetry.metrics import get_meter
+from opentelemetry.metrics import NoOpMeterProvider
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import Event, ReadableSpan, Span, SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor, SpanExporter
@@ -52,6 +52,9 @@ HEADER_PREFIXES: Final = ("http.request.header.", "http.response.header.")
 _SQLALCHEMY_SCOPE: Final = "opentelemetry.instrumentation.sqlalchemy"
 
 _provider: TracerProvider | None = None
+# Instrumentation metrics stay off even after a global MeterProvider is set: metrics come only
+# from the fixed list in `platform/telemetry/metrics.py`.
+_NO_METRICS: Final = NoOpMeterProvider()
 
 
 class RedactingSpanProcessor(SpanProcessor):
@@ -150,6 +153,7 @@ def instrument_app(app: FastAPI) -> None:
     FastAPIInstrumentor.instrument_app(
         app,
         tracer_provider=tracer_provider(),
+        meter_provider=_NO_METRICS,
         exclude_spans=["receive", "send"],
     )
 
@@ -159,8 +163,7 @@ def instrument_engine(engine: Engine) -> None:
     # EngineTracer, not SQLAlchemyInstrumentor().instrument(): the instrumentor also patches
     # create_engine for the whole process, which would trace every other engine too.
     tracer = trace.get_tracer(_SQLALCHEMY_SCOPE, sqlalchemy_version, tracer_provider())
-    # No MeterProvider is set, so this counter is the API's no-op one.
-    connections = get_meter(_SQLALCHEMY_SCOPE, sqlalchemy_version).create_up_down_counter(
-        "db.client.connections.usage", unit="connections"
-    )
+    connections = _NO_METRICS.get_meter(
+        _SQLALCHEMY_SCOPE, sqlalchemy_version
+    ).create_up_down_counter("db.client.connections.usage", unit="connections")
     EngineTracer(tracer, engine, connections)  # type: ignore[no-untyped-call]

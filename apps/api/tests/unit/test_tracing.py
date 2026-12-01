@@ -89,9 +89,13 @@ def test_instrument_engine_traces_only_that_engine(spans: InMemorySpanExporter) 
     traced = create_engine("sqlite://")
     untraced = create_engine("sqlite://")
     instrument_engine(traced)
-    for engine in (traced, untraced):
-        with engine.connect() as connection:
-            connection.execute(text("SELECT 1"))
+    try:
+        for engine in (traced, untraced):
+            with engine.connect() as connection:
+                connection.execute(text("SELECT 1"))
+    finally:
+        traced.dispose()
+        untraced.dispose()
     statements = [span for span in spans.get_finished_spans() if span.kind is SpanKind.CLIENT]
     assert len(statements) == 1
     assert statements[0].instrumentation_scope is not None
