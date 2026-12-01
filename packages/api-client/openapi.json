@@ -1,0 +1,201 @@
+{
+  "components": {
+    "schemas": {
+      "Instance": {
+        "properties": {
+          "flags": {
+            "$ref": "#/components/schemas/InstanceFlags"
+          },
+          "mode": {
+            "enum": [
+              "hosted",
+              "self_host"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "oauth_providers": {
+            "items": {
+              "enum": [
+                "github",
+                "google"
+              ],
+              "type": "string"
+            },
+            "title": "Oauth Providers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "mode",
+          "flags",
+          "oauth_providers"
+        ],
+        "title": "Instance",
+        "type": "object"
+      },
+      "InstanceFlags": {
+        "description": "What this instance offers, derived from `INSTANCE_MODE` and `FEATURE_*` overrides.",
+        "properties": {
+          "billing": {
+            "title": "Billing",
+            "type": "boolean"
+          },
+          "budgets": {
+            "title": "Budgets",
+            "type": "boolean"
+          },
+          "byo_keys": {
+            "title": "Byo Keys",
+            "type": "boolean"
+          },
+          "demo": {
+            "title": "Demo",
+            "type": "boolean"
+          },
+          "email": {
+            "title": "Email",
+            "type": "boolean"
+          },
+          "push": {
+            "title": "Push",
+            "type": "boolean"
+          },
+          "reminders": {
+            "title": "Reminders",
+            "type": "boolean"
+          },
+          "require_email_confirmation": {
+            "title": "Require Email Confirmation",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "budgets",
+          "demo",
+          "byo_keys",
+          "email",
+          "require_email_confirmation",
+          "reminders",
+          "push",
+          "billing"
+        ],
+        "title": "InstanceFlags",
+        "type": "object"
+      },
+      "Problem": {
+        "description": "An RFC 9457 problem. `code` is the stable contract; `errors` only on validation_failed.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationIssue"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "title",
+          "status",
+          "detail",
+          "request_id",
+          "code"
+        ],
+        "title": "Problem",
+        "type": "object"
+      },
+      "ValidationIssue": {
+        "description": "Where a value was wrong and what kind of wrong; never the value or a message.",
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Loc",
+            "type": "array"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "type"
+        ],
+        "title": "ValidationIssue",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "title": "Synapse API",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/v1/instance": {
+      "get": {
+        "operationId": "get_instance",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Instance"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "summary": "Get Instance",
+        "x-synapse-effects": [
+          "read"
+        ]
+      }
+    }
+  }
+}

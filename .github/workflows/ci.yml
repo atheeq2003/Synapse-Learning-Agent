@@ -47,6 +47,32 @@ jobs:
       - run: uv sync --locked
       - run: uv run pytest --cov=synapse
 
+  api-client:
+    # The committed client must match a fresh generation from the API's OpenAPI document.
+    name: api-client
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: uv sync --locked
+        working-directory: apps/api
+      - run: uv run synapse openapi --output ../../packages/api-client/openapi.json
+        working-directory: apps/api
+      - run: npm ci
+      - run: npm run generate -w @synapse/api-client
+      - name: Fail if the committed client is stale
+        run: |
+          git diff --exit-code packages/api-client
+          test -z "$(git status --porcelain packages/api-client)" || {
+            git status --porcelain packages/api-client
+            exit 1
+          }
+
   web-lint:
     name: web-lint
     runs-on: ubuntu-latest

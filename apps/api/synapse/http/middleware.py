@@ -1,4 +1,7 @@
-"""Request context: a request id on every response and one `http_request` log line per request."""
+"""Request context: a request id on every response and one `http_request` log line per request.
+
+The id is also put in `scope["state"]` (`request.state.request_id`) for problem+json bodies.
+"""
 
 import asyncio
 import re
@@ -7,9 +10,11 @@ import uuid
 from typing import Final
 
 import structlog
+from fastapi.routing import iter_route_contexts
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from synapse.http.problems import internal_error
 from synapse.platform.telemetry import tag_current_trace
 
 REQUEST_ID_HEADER: Final = "X-Request-ID"
@@ -32,8 +37,15 @@ def request_id_from(scope: Scope) -> str:
 
 
 def _route_template(scope: Scope) -> str | None:
-    # The matched route's template (`/items/{id}`), never the raw path or the query.
-    path = getattr(scope.get("route"), "path", None)
+    # The matched route's template (`/v1/items/{id}`), never the raw path or the query.
+    route = scope.get("route")
+    if route is None:
+        return None
+    # A route from an included router knows only its own path; FastAPI adds the prefix.
+    for context in iter_route_contexts(getattr(scope.get("app"), "routes", [])):
+        if context.original_route is route:
+            return context.path
+    path = getattr(route, "path", None)
     return path if isinstance(path, str) else None
 
 
@@ -46,6 +58,7 @@ class RequestContextMiddleware:
             await self.app(scope, receive, send)
             return
         request_id = request_id_from(scope)
+        scope.setdefault("state", {})["request_id"] = request_id
         structlog.contextvars.clear_contextvars()
         structlog.contextvars.bind_contextvars(request_id=request_id)
         tag_current_trace()
@@ -73,16 +86,9 @@ class RequestContextMiddleware:
         except Exception as exc:
             error = type(exc).__name__
             if not started:
-                # Answer here so the 500 carries the id too; the error still propagates to the
-                # outer layers (tracing, Sentry), which see that a response was already sent.
-                await send_with_id(
-                    {
-                        "type": "http.response.start",
-                        "status": 500,
-                        "headers": [(b"content-type", b"text/plain; charset=utf-8")],
-                    }
-                )
-                await send({"type": "http.response.body", "body": b"Internal Server Error"})
+                # Answer here so the 500 is a problem with the id; the error still propagates to
+                # the outer layers (tracing, Sentry), which see that a response was already sent.
+                await internal_error(request_id)(scope, receive, send_with_id)
             raise
         finally:
             # 5xx at error, so failed requests still show with LOG_LEVEL=WARNING.

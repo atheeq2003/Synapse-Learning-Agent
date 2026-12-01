@@ -11,6 +11,8 @@ import structlog
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from synapse.http.effects import effects
+
 CHECK_TIMEOUT_SECONDS = 2.0
 
 Status = Literal["ok", "fail"]
@@ -55,12 +57,12 @@ async def _check(name: str, probe: Callable[[], Awaitable[bool]]) -> Status:
     return "fail"
 
 
-@router.get("/livez", include_in_schema=False)
+@router.get("/livez", include_in_schema=False, openapi_extra=effects("read"))
 async def livez() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@router.get("/readyz", include_in_schema=False)
+@router.get("/readyz", include_in_schema=False, openapi_extra=effects("read"))
 async def readyz(request: Request) -> JSONResponse:
     state = request.app.state
     checks = await readiness(state.database, state.redis, state.schema_head)

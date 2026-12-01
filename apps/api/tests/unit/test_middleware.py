@@ -4,10 +4,12 @@ import re
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.responses import PlainTextResponse
+from starlette.routing import Route
 from starlette.types import Message, Receive, Scope, Send
 
 from synapse.http.app import create_app
-from synapse.http.middleware import RequestContextMiddleware, request_id_from
+from synapse.http.middleware import RequestContextMiddleware, _route_template, request_id_from
 from tests.telemetry import NINE_FIELDS, LogCapture
 
 NEW_ID = re.compile(r"[0-9a-f]{32}")
@@ -140,3 +142,10 @@ def test_each_request_starts_with_a_fresh_context(logs: LogCapture) -> None:
         second = client.get("/livez").headers["X-Request-ID"]
     assert first != second
     assert [line["request_id"] for line in logs.events("http_request")] == [first, second]
+
+
+def test_route_template_without_the_app_uses_the_route_path() -> None:
+    route = Route("/items/{item_id}", PlainTextResponse("ok"))
+    assert _route_template({"route": route}) == "/items/{item_id}"
+    assert _route_template({"route": object()}) is None
+    assert _route_template({}) is None
