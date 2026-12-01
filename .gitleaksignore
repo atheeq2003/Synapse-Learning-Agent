@@ -1,0 +1,3 @@
+# Fake canary values in a privacy test, which checks they never reach logs, spans or Sentry.
+79d04dddaf209a95b0974f9b9875815fbc695fa7:apps/api/tests/unit/test_privacy_session.py:generic-api-key:23
+79d04dddaf209a95b0974f9b9875815fbc695fa7:apps/api/tests/unit/test_privacy_session.py:generic-api-key:26

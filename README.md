@@ -109,6 +109,24 @@ uv run --env-file ../../.env python -m synapse
 `GET /livez` says the API process is up; `GET /readyz` returns 200 only when Postgres, Redis and the
 database schema (migrated to the latest revision) are all ready, and 503 otherwise.
 
+### Logs, traces and errors
+
+The API writes one JSON object per line to stdout. Every line has `ts` (UTC), `level`, `event`,
+`logger`, `service` (`synapse-api`), `release`, `request_id`, `trace_id`, `span_id` and `user_ref`
+(null when not known). Each request gets one `http_request` line with its method, route template,
+status and `duration_ms`, plus `error` (the exception class) when the request failed. 5xx lines are
+logged at `error`, and a client that disconnects early is logged as status 499. The id comes back
+in the `X-Request-ID` response header. Logs never hold user ids (`user_ref` is an HMAC of the
+id), secrets, message text or email addresses.
+
+| Setting                       | Purpose                                                                          |
+| ----------------------------- | -------------------------------------------------------------------------------- |
+| `USER_REF_SECRET`             | Required, at least 32 characters: the key for `user_ref`                         |
+| `RELEASE`                     | Version label on logs, traces and error reports (default `dev`)                  |
+| `LOG_LEVEL`                   | Lowest level written (default `INFO`)                                            |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | OpenTelemetry collector (OTLP/HTTP); unset keeps traces in-process               |
+| `SENTRY_DSN`                  | Sentry error reports (errors only, no request or user data); unset sends nothing |
+
 ## Contributing
 
 Contributions are welcome once the foundations land. Please read [CONTRIBUTING.md](CONTRIBUTING.md) and

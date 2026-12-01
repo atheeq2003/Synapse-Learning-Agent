@@ -1,11 +1,27 @@
+from collections.abc import Iterator
+
 import pytest
+import structlog
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+from synapse.platform.settings import Settings, load_settings
+from synapse.platform.telemetry.logs import configure_logging
+from tests.telemetry import LogCapture, memory_spans
 
 VALID_ENV = {
     "INSTANCE_MODE": "self_host",
     "DATABASE_URL": "postgresql+asyncpg://synapse_app@localhost/canary",
     "REDIS_URL": "redis://localhost:6379/0",
+    "USER_REF_SECRET": "unit-test-user-ref-secret-0123456789abcdef",
 }
-OPTIONAL_ENV = ("MIGRATE_DATABASE_URL", "ADMIN_DATABASE_URL")
+OPTIONAL_ENV = (
+    "MIGRATE_DATABASE_URL",
+    "ADMIN_DATABASE_URL",
+    "RELEASE",
+    "LOG_LEVEL",
+    "OTEL_EXPORTER_OTLP_ENDPOINT",
+    "SENTRY_DSN",
+)
 
 
 @pytest.fixture
@@ -15,3 +31,21 @@ def env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
     for name in OPTIONAL_ENV:
         monkeypatch.delenv(name, raising=False)
     return monkeypatch
+
+
+@pytest.fixture
+def settings(env: pytest.MonkeyPatch) -> Settings:
+    return load_settings()
+
+
+@pytest.fixture
+def logs(settings: Settings) -> Iterator[LogCapture]:
+    capture = LogCapture(settings)
+    yield capture
+    structlog.contextvars.clear_contextvars()
+    configure_logging(settings)  # back to stdout
+
+
+@pytest.fixture
+def spans(settings: Settings) -> InMemorySpanExporter:
+    return memory_spans(settings)

@@ -7,6 +7,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Literal, Protocol
 
+import structlog
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
@@ -15,6 +16,7 @@ CHECK_TIMEOUT_SECONDS = 2.0
 Status = Literal["ok", "fail"]
 
 router = APIRouter()
+log = structlog.get_logger("synapse.health")
 
 
 class _Database(Protocol):
@@ -35,16 +37,22 @@ async def readiness(
     async def schema_ok() -> bool:
         return schema_head is not None and await database.schema_revision() == schema_head
 
-    results = await asyncio.gather(_check(database.ping), _check(redis_ok), _check(schema_ok))
-    return dict(zip(("postgres", "redis", "schema"), results, strict=True))
+    probes = {"postgres": database.ping, "redis": redis_ok, "schema": schema_ok}
+    results = await asyncio.gather(*(_check(name, probe) for name, probe in probes.items()))
+    return dict(zip(probes, results, strict=True))
 
 
-async def _check(probe: Callable[[], Awaitable[bool]]) -> Status:
+async def _check(name: str, probe: Callable[[], Awaitable[bool]]) -> Status:
+    error: str | None = None
     try:
         async with asyncio.timeout(CHECK_TIMEOUT_SECONDS):
-            return "ok" if await probe() else "fail"
-    except Exception:
-        return "fail"
+            if await probe():
+                return "ok"
+    except Exception as exc:
+        # Only the class name: error text can hold hosts, statements or credentials.
+        error = type(exc).__name__
+    log.warning("readiness_check_failed", check=name, error=error)
+    return "fail"
 
 
 @router.get("/livez", include_in_schema=False)

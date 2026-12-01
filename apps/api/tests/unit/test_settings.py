@@ -66,7 +66,12 @@ def test_entry_point_serves_the_app(env: pytest.MonkeyPatch) -> None:
     assert entry.main() == 0
     app, options = served[0]
     assert isinstance(app, FastAPI)
-    assert options == {"host": "127.0.0.1", "port": 8000}
+    assert options == {
+        "host": "127.0.0.1",
+        "port": 8000,
+        "access_log": False,
+        "log_config": None,
+    }
 
 
 def test_env_example_lists_every_setting_with_a_comment() -> None:
@@ -77,6 +82,15 @@ def test_env_example_lists_every_setting_with_a_comment() -> None:
             names.add(match[1])
             assert previous.startswith("#"), f"{match[1]} has no comment"
     assert names == {name.upper() for name in Settings.model_fields}
+
+
+def test_env_example_user_ref_secret_does_not_start_the_app(env: pytest.MonkeyPatch) -> None:
+    # A shared, public HMAC key would let anyone link user ids to `user_ref`s.
+    lines = (REPO / ".env.example").read_text(encoding="utf-8").splitlines()
+    (line,) = [line for line in lines if line.startswith("USER_REF_SECRET=")]
+    env.setenv("USER_REF_SECRET", line.split("=", 1)[1])
+    with pytest.raises(SettingsError, match="USER_REF_SECRET"):
+        load_settings()
 
 
 def test_optional_database_urls_default_to_none(env: pytest.MonkeyPatch) -> None:
@@ -196,3 +210,96 @@ def test_require_returns_the_value(env: pytest.MonkeyPatch) -> None:
     env.setenv("ADMIN_DATABASE_URL", "postgresql+asyncpg://postgres:pw@localhost/synapse")
     url = load_settings().require("admin_database_url")
     assert url == "postgresql+asyncpg://postgres:pw@localhost/synapse"
+
+
+def test_telemetry_settings_have_defaults(env: pytest.MonkeyPatch) -> None:
+    settings = load_settings()
+    assert settings.release == "dev"
+    assert settings.log_level == "INFO"
+    assert settings.otel_exporter_otlp_endpoint is None
+    assert settings.sentry_dsn is None
+
+
+@pytest.mark.parametrize("name", ["RELEASE", "LOG_LEVEL", "OTEL_EXPORTER_OTLP_ENDPOINT"])
+def test_blank_optional_telemetry_setting_uses_its_default(
+    env: pytest.MonkeyPatch, name: str
+) -> None:
+    env.setenv(name, "   ")
+    default = Settings.model_fields[name.lower()].default
+    assert getattr(load_settings(), name.lower()) == default
+
+
+def test_user_ref_secret_is_required(env: pytest.MonkeyPatch) -> None:
+    env.delenv("USER_REF_SECRET")
+    with pytest.raises(SettingsError, match="missing required settings: USER_REF_SECRET"):
+        load_settings()
+
+
+def test_matrix_short_user_ref_secret_is_named_without_value(env: pytest.MonkeyPatch) -> None:
+    env.setenv("USER_REF_SECRET", "canary-" + "x" * 24)  # 31 characters
+    with pytest.raises(SettingsError) as caught:
+        load_settings()
+    assert str(caught.value) == (
+        "Cannot start: invalid settings: USER_REF_SECRET (at least 32 characters). "
+        "See .env.example."
+    )
+    assert "canary" not in "".join(traceback.format_exception(caught.value))
+
+
+def test_short_user_ref_secret_stops_startup(
+    env: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env.setenv("USER_REF_SECRET", "canary")
+    assert entry.main() == 1
+    err = capsys.readouterr().err
+    assert "USER_REF_SECRET" in err
+    assert "canary" not in err
+
+
+@pytest.mark.parametrize("level", ["debug", "Warning", " ERROR "])
+def test_log_level_is_case_insensitive(env: pytest.MonkeyPatch, level: str) -> None:
+    env.setenv("LOG_LEVEL", level)
+    assert load_settings().log_level == level.strip().upper()
+
+
+def test_unknown_log_level_is_invalid(env: pytest.MonkeyPatch) -> None:
+    env.setenv("LOG_LEVEL", "LOUD")
+    with pytest.raises(SettingsError, match="invalid settings: LOG_LEVEL"):
+        load_settings()
+
+
+@pytest.mark.parametrize("url", ["http://localhost:4318", "https://otel.example.com/base/"])
+def test_otlp_endpoint_accepts_http_urls(env: pytest.MonkeyPatch, url: str) -> None:
+    env.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", url)
+    assert load_settings().otel_exporter_otlp_endpoint == url
+
+
+@pytest.mark.parametrize(
+    "url", ["grpc://canary:4317", "canary:4318", "http://", "http://[::1", "http://canary:abc"]
+)
+def test_otlp_endpoint_must_be_an_http_url(env: pytest.MonkeyPatch, url: str) -> None:
+    env.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", url)
+    with pytest.raises(SettingsError) as caught:
+        load_settings()
+    assert str(caught.value) == (
+        "Cannot start: invalid settings: OTEL_EXPORTER_OTLP_ENDPOINT. See .env.example."
+    )
+    assert "canary" not in "".join(traceback.format_exception(caught.value))
+
+
+def test_sentry_dsn_is_secret(env: pytest.MonkeyPatch) -> None:
+    env.setenv("SENTRY_DSN", "https://canary@sentry.invalid/1")
+    settings = load_settings()
+    assert settings.sentry_dsn is not None
+    assert "canary" not in repr(settings)
+
+
+@pytest.mark.parametrize(
+    "dsn", ["canary", "http://canary", "ftp://canary@host/1", "https://canary@host:abc/1"]
+)
+def test_malformed_sentry_dsn_is_named_without_value(env: pytest.MonkeyPatch, dsn: str) -> None:
+    env.setenv("SENTRY_DSN", dsn)
+    with pytest.raises(SettingsError) as caught:
+        load_settings()
+    assert str(caught.value) == "Cannot start: invalid settings: SENTRY_DSN. See .env.example."
+    assert "canary" not in "".join(traceback.format_exception(caught.value))
