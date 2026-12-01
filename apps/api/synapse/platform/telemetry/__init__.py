@@ -1,7 +1,11 @@
 """Logs, traces and error reports for the API process."""
 
 from synapse.platform.settings import Settings
-from synapse.platform.telemetry.errors import configure_sentry, tag_current_trace
+from synapse.platform.telemetry.errors import (
+    configure_sentry,
+    report_exception,
+    tag_current_trace,
+)
 from synapse.platform.telemetry.logs import (
     bind_user,
     configure_logging,
@@ -19,6 +23,7 @@ __all__ = [
     "configure_telemetry",
     "instrument_app",
     "instrument_engine",
+    "report_exception",
     "tag_current_trace",
     "user_ref",
 ]

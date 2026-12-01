@@ -42,6 +42,11 @@ def tag_current_trace() -> None:
         sentry_sdk.set_tag("trace_id", trace_id)
 
 
+def report_exception(error: BaseException) -> None:
+    """Send a handled error to Sentry (a no-op when Sentry is not configured)."""
+    sentry_sdk.capture_exception(error)
+
+
 def before_send(event: dict[str, Any], _hint: dict[str, Any]) -> dict[str, Any]:
     for field in DROPPED_FIELDS:
         event.pop(field, None)
