@@ -3,9 +3,14 @@ import asyncio
 import pytest
 from alembic import command
 from alembic.config import Config
+from sqlalchemy import text
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
 
 from synapse.platform.db import Database, migrations_head
-from tests.integration.conftest import API, Stack
+from synapse.platform.roles import bootstrap_roles
+from tests.integration.conftest import API, Stack, alembic_config
 
 pytestmark = pytest.mark.integration
 
@@ -39,3 +44,50 @@ def test_upgrade_without_migrate_url_names_it(
     with pytest.raises(SystemExit) as caught:
         command.upgrade(ini(), "head")
     assert caught.value.code == "Missing setting MIGRATE_DATABASE_URL. See .env.example."
+
+
+def test_identity_migration_downgrades_and_upgrades_on_a_fresh_database(stack: Stack) -> None:
+    name = "synapse_fresh"
+    asyncio.run(run_sql_autocommit(stack.admin_url, f"CREATE DATABASE {name}"))
+    fresh = Stack(
+        admin_url=with_database(stack.admin_url, name),
+        app_url=with_database(stack.app_url, name),
+        migrate_url=with_database(stack.migrate_url, name),
+        redis_url=stack.redis_url,
+    )
+    try:
+        asyncio.run(bootstrap_roles(fresh.settings()))
+        config = alembic_config(fresh.migrate_url)
+        command.upgrade(config, "head")
+        command.downgrade(config, "0001")
+        assert asyncio.run(tables(fresh.migrate_url)) == set()
+        command.upgrade(config, "head")
+        assert asyncio.run(tables(fresh.migrate_url)) == {"users", "email_tokens"}
+        command.downgrade(config, "base")
+    finally:
+        asyncio.run(run_sql_autocommit(stack.admin_url, f"DROP DATABASE {name} WITH (FORCE)"))
+
+
+def with_database(url: str, name: str) -> str:
+    return make_url(url).set(database=name).render_as_string(False)
+
+
+async def run_sql_autocommit(url: str, sql: str) -> None:
+    engine = create_async_engine(url, poolclass=NullPool, isolation_level="AUTOCOMMIT")
+    try:
+        async with engine.connect() as connection:
+            await connection.exec_driver_sql(sql)
+    finally:
+        await engine.dispose()
+
+
+async def tables(url: str) -> set[str]:
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with engine.connect() as connection:
+            rows = await connection.execute(
+                text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+            )
+            return {row.tablename for row in rows} - {"alembic_version"}
+    finally:
+        await engine.dispose()

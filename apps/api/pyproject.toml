@@ -7,8 +7,10 @@ requires-python = ">=3.13,<3.14"
 license = "AGPL-3.0-only"
 dependencies = [
     "alembic>=1,<2",
+    "argon2-cffi>=25,<26",
     "asyncpg>=0.30,<1",
     "fastapi>=0.163,<0.166",
+    "httpx>=0.28,<1",
     "opentelemetry-exporter-otlp-proto-http>=1.45.2,<1.46",
     "opentelemetry-instrumentation-fastapi>=0.66b2,<0.67",
     "opentelemetry-instrumentation-redis>=0.66b2,<0.67",
@@ -82,6 +84,8 @@ xfail_strict = true
 
 [tool.coverage.run]
 branch = true
+# SQLAlchemy's async engine switches greenlets; without this, lines after its awaits look unrun.
+concurrency = ["thread", "greenlet"]
 
 [tool.coverage.report]
 fail_under = 85

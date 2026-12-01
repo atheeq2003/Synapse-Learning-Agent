@@ -5,15 +5,16 @@ scopes row-level security to that user with `set_config('app.user_id', ..., true
 form of `SET LOCAL`, so the setting ends with the transaction and never leaks through the pool.
 """
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from sqlalchemy import text
+from sqlalchemy import Executable, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -56,6 +57,15 @@ class Database:
         async with self._sessions() as session, session.begin():
             await session.execute(_SCOPE_TO_USER, {"user_id": str(user_id)})
             yield UnitOfWork(session=session, scope=UserScope(user_id=user_id))
+
+    async def lookup(self, statement: Executable, params: Mapping[str, Any]) -> Any:
+        """One read with no user scope, rolled back at the end.
+
+        Row-level security hides every user-owned row here, so this is only useful for the
+        SECURITY DEFINER lookups that find which user a request is for (and return only an id).
+        """
+        async with self.engine.connect() as connection:
+            return await connection.scalar(statement, dict(params))
 
     async def ping(self) -> bool:
         async with self.engine.connect() as connection:
