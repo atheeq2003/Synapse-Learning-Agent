@@ -1,11 +1,13 @@
+import asyncio
 import re
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.types import Message, Receive, Scope, Send
 
 from synapse.http.app import create_app
-from synapse.http.middleware import request_id_from
+from synapse.http.middleware import RequestContextMiddleware, request_id_from
 from tests.telemetry import NINE_FIELDS, LogCapture
 
 NEW_ID = re.compile(r"[0-9a-f]{32}")
@@ -92,8 +94,28 @@ def test_matrix_500_still_carries_the_request_id(logs: LogCapture) -> None:
     assert (status, request_id) == (500, "req-500-abc")
     (line,) = logs.events("http_request")
     assert line["status"] == 500
+    assert line["level"] == "error"  # still written with LOG_LEVEL=WARNING
     assert line["error"] == "RuntimeError"
     assert line["route"] == "/boom"
+
+
+def test_client_disconnect_is_logged_as_499_not_500(logs: LogCapture) -> None:
+    async def disconnected(scope: Scope, receive: Receive, send: Send) -> None:
+        raise asyncio.CancelledError
+
+    async def nothing() -> Message:
+        return {"type": "http.disconnect"}
+
+    async def ignore(message: Message) -> None:
+        pass
+
+    scope: Scope = {"type": "http", "method": "GET", "headers": []}
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(RequestContextMiddleware(disconnected)(scope, nothing, ignore))
+    (line,) = logs.events("http_request")
+    assert line["status"] == 499
+    assert line["level"] == "info"
+    assert line["error"] == "CancelledError"
 
 
 def test_error_after_response_started_keeps_its_status(logs: LogCapture) -> None:

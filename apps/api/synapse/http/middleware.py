@@ -1,5 +1,6 @@
 """Request context: a request id on every response and one `http_request` log line per request."""
 
+import asyncio
 import re
 import time
 import uuid
@@ -12,6 +13,8 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from synapse.platform.telemetry import tag_current_trace
 
 REQUEST_ID_HEADER: Final = "X-Request-ID"
+# Logged (never sent) when the client disconnects before a response starts, as nginx does.
+CLIENT_CLOSED_REQUEST: Final = 499
 _VALID_REQUEST_ID: Final = re.compile(r"[A-Za-z0-9._-]{8,64}")
 
 log = structlog.get_logger("synapse.http")
@@ -61,6 +64,12 @@ class RequestContextMiddleware:
         error: str | None = None
         try:
             await self.app(scope, receive, send_with_id)
+        except asyncio.CancelledError:
+            # The client went away (or the server is stopping): not a server error.
+            error = "CancelledError"
+            if not started:
+                status = CLIENT_CLOSED_REQUEST
+            raise
         except Exception as exc:
             error = type(exc).__name__
             if not started:
@@ -76,7 +85,9 @@ class RequestContextMiddleware:
                 await send({"type": "http.response.body", "body": b"Internal Server Error"})
             raise
         finally:
-            log.info(
+            # 5xx at error, so failed requests still show with LOG_LEVEL=WARNING.
+            emit = log.error if status >= 500 else log.info
+            emit(
                 "http_request",
                 method=scope["method"],
                 route=_route_template(scope),

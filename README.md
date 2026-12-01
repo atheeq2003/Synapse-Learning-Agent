@@ -114,8 +114,9 @@ database schema (migrated to the latest revision) are all ready, and 503 otherwi
 The API writes one JSON object per line to stdout. Every line has `ts` (UTC), `level`, `event`,
 `logger`, `service` (`synapse-api`), `release`, `request_id`, `trace_id`, `span_id` and `user_ref`
 (null when not known). Each request gets one `http_request` line with its method, route template,
-status and `duration_ms`, plus `error` (the exception class) when the request failed; its id comes
-back in the `X-Request-ID` response header. Logs never hold user ids (`user_ref` is an HMAC of the
+status and `duration_ms`, plus `error` (the exception class) when the request failed. 5xx lines are
+logged at `error`, and a client that disconnects early is logged as status 499. The id comes back
+in the `X-Request-ID` response header. Logs never hold user ids (`user_ref` is an HMAC of the
 id), secrets, message text or email addresses.
 
 | Setting                       | Purpose                                                                          |
