@@ -1,15 +1,20 @@
 import pytest
 from fastapi.testclient import TestClient
 from opentelemetry import trace
+from opentelemetry import trace as otel_trace
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.instrumentation.redis import RedisInstrumentor
 from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
-from opentelemetry.trace import SpanKind
+from opentelemetry.trace import SpanKind, StatusCode
+from opentelemetry.util._once import Once
 from sqlalchemy import create_engine, text
 
 from synapse.http.app import create_app
 from synapse.platform.settings import Settings, load_settings
+from synapse.platform.telemetry import tracing
 from synapse.platform.telemetry.tracing import (
+    CLIENT_ATTRIBUTES,
     REDACTED,
     RedactingSpanProcessor,
     configure_tracing,
@@ -108,3 +113,54 @@ def test_redacting_processor_forwards_flush_and_shutdown() -> None:
     assert processor.force_flush(5)
     processor.shutdown()
     assert calls == ["flush 5", "shutdown"]
+
+
+def test_client_address_and_user_agent_are_not_exported(spans: InMemorySpanExporter) -> None:
+    client = {key: "canary" for key in CLIENT_ATTRIBUTES}
+    with trace.get_tracer("tests").start_as_current_span("request", attributes=client):
+        pass
+    (span,) = spans.get_finished_spans()
+    assert dict(span.attributes or {}) == {}
+
+
+def test_exception_text_is_not_exported(spans: InMemorySpanExporter) -> None:
+    with (
+        pytest.raises(RuntimeError),
+        trace.get_tracer("tests").start_as_current_span("work") as live,
+    ):
+        live.add_event("checkpoint", {"step": 1})
+        raise RuntimeError("canary detail")
+    (span,) = spans.get_finished_spans()
+    assert span.status.status_code is StatusCode.ERROR
+    assert span.status.description is None
+    checkpoint, exception = span.events
+    assert dict(checkpoint.attributes or {}) == {"step": 1}
+    assert exception.name == "exception"
+    assert dict(exception.attributes or {}) == {
+        "exception.type": "RuntimeError",
+        "exception.escaped": "False",
+    }
+    assert "canary" not in span.to_json()
+
+
+def test_otlp_branch_exports_redacted_spans(
+    env: pytest.MonkeyPatch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector:4318")
+    exported = InMemorySpanExporter()
+    monkeypatch.setattr(tracing, "_provider", None)
+    monkeypatch.setattr(tracing, "span_exporter", lambda settings: exported)
+    monkeypatch.setattr(RedisInstrumentor, "instrument", lambda self, **kwargs: None)
+    # The OTel global may be set only once per process; let this provider replace it for now.
+    monkeypatch.setattr(otel_trace, "_TRACER_PROVIDER_SET_ONCE", Once())
+    monkeypatch.setattr(otel_trace, "_TRACER_PROVIDER", None)
+    provider = configure_tracing(load_settings())
+    try:
+        attributes = {"http.url": "http://testserver/items?token=canary"}
+        with provider.get_tracer("tests").start_as_current_span("request", attributes=attributes):
+            pass
+        assert provider.force_flush()
+        (span,) = exported.get_finished_spans()
+        assert span.attributes == {"http.url": f"http://testserver/items?{REDACTED}"}
+    finally:
+        provider.shutdown()
