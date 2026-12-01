@@ -1,13 +1,19 @@
-"""FastAPI application factory."""
+"""FastAPI application factories.
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+`build_app()` is the API surface (routes, error handlers, OpenAPI) and needs no settings, so the
+OpenAPI document can be exported anywhere. `create_app(settings)` adds what a running server needs.
+"""
+
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from typing import Any, Final
 
 from fastapi import FastAPI
 from redis.asyncio import Redis
 
-from synapse.http import health
+from synapse.http import health, v1
 from synapse.http.middleware import RequestContextMiddleware
+from synapse.http.problems import PROBLEM_MEDIA_TYPE, install_problem_handlers
 from synapse.platform.db import Database, migrations_head
 from synapse.platform.settings import Settings, load_settings
 from synapse.platform.telemetry import configure_telemetry, instrument_app, instrument_engine
@@ -34,12 +40,52 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await database.dispose()
 
 
+TITLE: Final = "Synapse API"
+API_VERSION: Final = "1"
+
+
+def build_app(
+    lifespan: Callable[[FastAPI], AbstractAsyncContextManager[None]] | None = None,
+) -> FastAPI:
+    app = FastAPI(
+        title=TITLE,
+        version=API_VERSION,
+        openapi_url="/v1/openapi.json",
+        docs_url="/v1/docs",
+        redoc_url=None,
+        swagger_ui_oauth2_redirect_url=None,
+        generate_unique_id_function=lambda route: route.name,  # operation ids: function names
+        lifespan=lifespan,
+    )
+    app.include_router(health.router)
+    app.include_router(v1.router)
+    install_problem_handlers(app)
+
+    generate = app.openapi  # caches its result on the app; the rewrite below is idempotent
+
+    def openapi() -> dict[str, Any]:
+        return _problems_as_problem_json(generate())
+
+    app.openapi = openapi  # type: ignore[method-assign]
+    return app
+
+
+def _problems_as_problem_json(schema: dict[str, Any]) -> dict[str, Any]:
+    # FastAPI documents every response model as application/json; problems are not.
+    for operations in schema.get("paths", {}).values():
+        for operation in operations.values():
+            for status, response in operation.get("responses", {}).items():
+                content = response.get("content", {})
+                if (status == "default" or status[0] in "45") and "application/json" in content:
+                    content[PROBLEM_MEDIA_TYPE] = content.pop("application/json")
+    return schema
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or load_settings()
     configure_telemetry(settings)
-    app = FastAPI(title="Synapse API", lifespan=lifespan)
+    app = build_app(lifespan)
     app.state.settings = settings
     app.add_middleware(RequestContextMiddleware)
-    app.include_router(health.router)
     instrument_app(app)
     return app

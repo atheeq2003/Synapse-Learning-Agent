@@ -2,8 +2,10 @@
 
 import argparse
 import asyncio
+import json
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
 from sqlalchemy.exc import DBAPIError
 
@@ -20,11 +22,37 @@ def _parser() -> argparse.ArgumentParser:
         "bootstrap",
         help="create or update the app and migrate roles (connects with ADMIN_DATABASE_URL)",
     )
+    openapi = groups.add_parser(
+        "openapi", help="print the OpenAPI document (needs no settings or services)"
+    )
+    openapi.add_argument("--output", type=Path, help="write it to this file instead of stdout")
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    _parser().parse_args(argv)  # `roles bootstrap` is the only command so far.
+    args = _parser().parse_args(argv)
+    if args.group == "openapi":
+        return _openapi(args.output)
+    return _bootstrap_roles()
+
+
+def openapi_document() -> str:
+    """The OpenAPI document as stable text: sorted keys, two-space indent, final newline."""
+    from synapse.http.app import build_app  # the web stack is loaded only for this command
+
+    return json.dumps(build_app().openapi(), indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+
+
+def _openapi(output: Path | None) -> int:
+    document = openapi_document()
+    if output is None:
+        sys.stdout.write(document)
+    else:
+        output.write_text(document, encoding="utf-8", newline="\n")
+    return 0
+
+
+def _bootstrap_roles() -> int:
     try:
         asyncio.run(bootstrap_roles(load_settings()))
     except SettingsError as error:

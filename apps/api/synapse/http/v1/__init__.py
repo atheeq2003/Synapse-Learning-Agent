@@ -1,0 +1,17 @@
+"""The versioned API: every documented route lives under `/v1`."""
+
+from typing import Any, Final
+
+from fastapi import APIRouter
+
+from synapse.http.problems import Problem
+from synapse.http.v1 import instance
+
+# Documented on every `/v1` route. Declaring `default` also stops FastAPI from adding its own
+# 422 schema: validation errors are problems too.
+PROBLEM_RESPONSES: Final[dict[int | str, dict[str, Any]]] = {
+    "default": {"model": Problem, "description": "Problem (RFC 9457 problem+json)"},
+}
+
+router = APIRouter(prefix="/v1", responses=PROBLEM_RESPONSES)
+router.include_router(instance.router)
