@@ -18,6 +18,7 @@ from synapse.platform.roles import APP_ROLE, MIGRATE_ROLE, bootstrap_roles
 from synapse.platform.settings import Settings
 
 API = Path(__file__).resolve().parents[2]
+USER_REF_SECRET = "integration-test-user-ref-secret-0123456789"
 APP_PASSWORD = "app-pw-'quoted' $1"
 MIGRATE_PASSWORD = 'migrate-pw-"quoted" %s'
 
@@ -51,6 +52,7 @@ class Stack:
             "migrate_database_url": self.migrate_url,
             "admin_database_url": self.admin_url,
             "redis_url": self.redis_url,
+            "user_ref_secret": USER_REF_SECRET,
             **overrides,
         }
         return Settings(**values)  # type: ignore[arg-type]
@@ -62,6 +64,7 @@ class Stack:
             "MIGRATE_DATABASE_URL": self.migrate_url,
             "ADMIN_DATABASE_URL": self.admin_url,
             "REDIS_URL": self.redis_url,
+            "USER_REF_SECRET": USER_REF_SECRET,
         }.items():
             monkeypatch.setenv(name, value)
 

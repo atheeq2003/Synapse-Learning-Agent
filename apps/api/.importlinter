@@ -9,6 +9,9 @@ source_modules =
     synapse.*.core
 forbidden_modules =
     synapse.platform
+    structlog
+    opentelemetry
+    sentry_sdk
     sqlalchemy
     asyncpg
     redis

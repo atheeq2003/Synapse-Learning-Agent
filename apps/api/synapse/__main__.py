@@ -14,7 +14,10 @@ def main() -> int:
     except SettingsError as error:
         print(error, file=sys.stderr)
         return 1
-    uvicorn.run(create_app(settings), host="127.0.0.1", port=8000)
+    # Logging is ours (JSON via structlog); uvicorn's access log would repeat `http_request`.
+    uvicorn.run(
+        create_app(settings), host="127.0.0.1", port=8000, access_log=False, log_config=None
+    )
     return 0
 
 
