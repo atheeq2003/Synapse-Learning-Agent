@@ -59,10 +59,14 @@ def test_identity_migration_downgrades_and_upgrades_on_a_fresh_database(stack: S
         asyncio.run(bootstrap_roles(fresh.settings()))
         config = alembic_config(fresh.migrate_url)
         command.upgrade(config, "head")
+        command.downgrade(config, "0002")
+        assert asyncio.run(tables(fresh.migrate_url)) == {"users", "email_tokens"}
+        command.upgrade(config, "head")
+        assert asyncio.run(tables(fresh.migrate_url)) == {"users", "email_tokens", "sessions"}
         command.downgrade(config, "0001")
         assert asyncio.run(tables(fresh.migrate_url)) == set()
         command.upgrade(config, "head")
-        assert asyncio.run(tables(fresh.migrate_url)) == {"users", "email_tokens"}
+        assert asyncio.run(tables(fresh.migrate_url)) == {"users", "email_tokens", "sessions"}
         command.downgrade(config, "base")
     finally:
         asyncio.run(run_sql_autocommit(stack.admin_url, f"DROP DATABASE {name} WITH (FORCE)"))

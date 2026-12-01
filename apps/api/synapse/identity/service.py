@@ -1,12 +1,15 @@
 """Service functions of the identity module. The caller owns the transaction.
 
 Functions that take `uow` run under `user_tx` for the account they act on. Before sign-in the
-caller does not know that account yet: `find_user_by_email` and `user_for_token` (the
-pre-auth lookups, read only, an id and nothing else) tell it which `user_tx` to open. Functions
-that send mail return the message; the caller sends it after the transaction commits.
+caller does not know that account yet: `find_user_by_email`, `user_for_token` and
+`user_for_session` (the pre-auth lookups, read only, an id and nothing else) tell it which
+`user_tx` to open. Functions that send mail return the message; the caller sends it after the
+transaction commits.
 """
 
+from dataclasses import dataclass
 from datetime import datetime
+from typing import Final, NoReturn
 from uuid import UUID
 
 import structlog
@@ -15,17 +18,19 @@ from opentelemetry import trace
 from synapse.errors import NotFoundError
 from synapse.identity import mail, repository
 from synapse.identity.core import emails, passwords_policy
+from synapse.identity.core import sessions as session_rules
 from synapse.identity.core import tokens as token_rules
 from synapse.identity.core.tokens import TokenPurpose
 from synapse.identity.errors import (
     EmailNotConfirmedError,
+    InvalidCredentialsError,
     TokenExpiredError,
     TokenInvalidError,
     TokenUsedError,
 )
 from synapse.identity.mail import Links
-from synapse.identity.passwords import hash_password
-from synapse.identity.repository import TokenRow
+from synapse.identity.passwords import hash_password, verify_against_dummy, verify_password
+from synapse.identity.repository import TokenRow, UserRow
 from synapse.identity.tokens import hash_token, new_token
 from synapse.platform.db import Database, UnitOfWork
 from synapse.platform.email import EmailMessage
@@ -35,6 +40,27 @@ from synapse.platform.telemetry import bind_user
 
 log = structlog.get_logger("synapse.identity")
 tracer = trace.get_tracer("synapse.identity")
+
+# Kept for the sessions page; cut so a huge header cannot bloat the table.
+USER_AGENT_MAX_LENGTH: Final = 256
+
+
+@dataclass(frozen=True, slots=True)
+class Account:
+    """What a signed-in user may see about their own account."""
+
+    id: UUID
+    email: str
+    email_confirmed: bool
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class SignedIn:
+    """A new session: `token` goes into the cookie and nowhere else."""
+
+    token: str
+    account: Account
 
 
 # Pre-auth lookups: no unit of work exists yet.
@@ -52,6 +78,21 @@ async def user_for_token(database: Database, token: str) -> UUID:
     if user_id is None:
         raise TokenInvalidError
     return user_id
+
+
+async def user_for_session(database: Database, token: str) -> UUID | None:
+    """The account a session token belongs to, or None. Revoked and idle sessions still
+    answer; `authenticate` decides whether the session works."""
+    with tracer.start_as_current_span("identity.user_for_session"):
+        return await repository.user_id_by_session(database, hash_token(token))
+
+
+async def reject_sign_in(password: str) -> NoReturn:
+    """Sign-in with an address that has no account: as slow as a wrong password, same error."""
+    with tracer.start_as_current_span("identity.sign_in"):
+        await verify_against_dummy(password)
+        log.info("sign_in_failed")
+    raise InvalidCredentialsError
 
 
 # Under the account's own `user_tx`.
@@ -129,7 +170,7 @@ async def request_password_reset(
 
 
 async def reset_password(uow: UnitOfWork, *, token: str, new_password: str, now: datetime) -> None:
-    # Once sign-in sessions exist, a reset must also revoke them.
+    """Set the new password and sign the account out everywhere, so a thief's session ends."""
     if not passwords_policy.is_allowed(new_password):
         raise ValueError("reset_password needs a password within the length bounds")
     with tracer.start_as_current_span("identity.reset_password"):
@@ -139,7 +180,9 @@ async def reset_password(uow: UnitOfWork, *, token: str, new_password: str, now:
         await repository.set_password(uow.session, uow.scope.user_id, password_hash, now)
         # Following the emailed link proves control of the inbox, as a confirmation link does.
         await repository.confirm_email(uow.session, uow.scope.user_id, now)
+        revoked = await repository.revoke_user_sessions(uow.session, uow.scope.user_id, now)
         log.info("password_reset")
+        log.info("session_revoked", reason="password_reset", count=revoked)
 
 
 async def require_confirmed_email(uow: UnitOfWork, *, flags: InstanceFlags) -> None:
@@ -153,6 +196,81 @@ async def require_confirmed_email(uow: UnitOfWork, *, flags: InstanceFlags) -> N
             raise NotFoundError
         if user.email_confirmed_at is None:
             raise EmailNotConfirmedError
+
+
+async def sign_in(
+    uow: UnitOfWork, *, password: str, user_agent: str | None, now: datetime
+) -> SignedIn:
+    """Start a session for the account `uow` is scoped to, if the password matches.
+
+    Unconfirmed accounts may sign in: confirmation gates what they can do, not who they are.
+    """
+    with tracer.start_as_current_span("identity.sign_in"):
+        user = await repository.get_user(uow.session, uow.scope.user_id)
+        if user is None:
+            await reject_sign_in(password)
+        bind_user(user.id)
+        if not await verify_password(user.password_hash, password):
+            log.info("sign_in_failed")
+            raise InvalidCredentialsError
+        token = new_token()
+        await repository.insert_session(
+            uow.session,
+            session_id=new_id(),
+            user_id=user.id,
+            digest=hash_token(token),
+            user_agent=None if user_agent is None else user_agent[:USER_AGENT_MAX_LENGTH],
+            now=now,
+        )
+        log.info("session_created")
+        return SignedIn(token=token, account=_account(user))
+
+
+async def authenticate(uow: UnitOfWork, *, token: str, now: datetime) -> UUID | None:
+    """The id of the working session this token belongs to, or None.
+
+    An idle session is revoked here, so the caller must commit before it answers 401. A working
+    session records its use, at most once per `TOUCH_INTERVAL`.
+    """
+    with tracer.start_as_current_span("identity.authenticate"):
+        row = await repository.get_session(uow.session, hash_token(token))
+        if row is None:
+            return None
+        bind_user(row.user_id)
+        match session_rules.state(row.revoked_at, row.last_seen_at, now):
+            case "revoked":
+                return None
+            case "idle":
+                await repository.revoke_session(uow.session, row.id, now)
+                log.info("session_revoked", reason="idle")
+                return None
+            case "active":
+                if session_rules.needs_touch(row.last_seen_at, now):
+                    await repository.touch_session(uow.session, row.id, now)
+                return row.id
+
+
+async def sign_out(uow: UnitOfWork, *, session_id: UUID, now: datetime) -> None:
+    with tracer.start_as_current_span("identity.sign_out"):
+        await repository.revoke_session(uow.session, session_id, now)
+        log.info("session_revoked", reason="sign_out")
+
+
+async def me(uow: UnitOfWork) -> Account:
+    with tracer.start_as_current_span("identity.me"):
+        user = await repository.get_user(uow.session, uow.scope.user_id)
+        if user is None:
+            raise NotFoundError
+        return _account(user)
+
+
+def _account(user: UserRow) -> Account:
+    return Account(
+        id=user.id,
+        email=user.email,
+        email_confirmed=user.email_confirmed_at is not None,
+        created_at=user.created_at,
+    )
 
 
 async def _issue_token(uow: UnitOfWork, purpose: TokenPurpose, now: datetime) -> str:
