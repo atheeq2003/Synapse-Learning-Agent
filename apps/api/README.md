@@ -40,3 +40,33 @@ cd ../.. && npm run generate -w @synapse/api-client
 ```
 
 Commit both files. CI regenerates them and fails if they differ from the committed copies.
+
+## Accounts (`/v1/auth`)
+
+Email and password sign-up, address confirmation and password reset. None of these routes needs a
+session (sign-in arrives with sessions).
+
+| Route | Body | Answer |
+|-------|------|--------|
+| `POST /v1/auth/sign-up` | `{email, password}` | 202 |
+| `POST /v1/auth/confirm-email` | `{token}` | 204 |
+| `POST /v1/auth/confirm-email/resend` | `{email}` | 202 |
+| `POST /v1/auth/password-reset` | `{email}` | 202 |
+| `POST /v1/auth/password-reset/confirm` | `{token, new_password}` | 204 |
+
+- **Never says whether an address has an account.** Sign-up, resend and reset requests always
+  answer 202. Signing up with a taken address sends that address a "you already have an account"
+  email instead.
+- **Passwords** are 12 to 128 characters with no other rules, stored as argon2id hashes. Emails are
+  trimmed and lower-cased.
+- **Links** go to `{WEB_BASE_URL}/confirm?token=…` (valid 24 hours) and
+  `{WEB_BASE_URL}/reset-password?token=…` (valid 1 hour). Each works once, and a new link replaces
+  the older ones. The database keeps only each token's SHA-256. A completed reset also confirms
+  the address.
+- **Token errors** are 400 problems: `token_invalid`, `token_expired` or `token_used`. A route that
+  needs a confirmed address answers 403 `email_not_confirmed`.
+- **Email settings.** With `FEATURE_EMAIL` on (the default when hosted), the API sends mail through
+  [Resend](https://resend.com) and will not start without `WEB_BASE_URL`, `RESEND_API_KEY` and
+  `EMAIL_FROM`. With it off, no links are made or sent and new accounts count as confirmed. Mail
+  goes out after the response; a failed send is logged (`email_send_failed`) and reported to
+  Sentry, and the answer stays the same.

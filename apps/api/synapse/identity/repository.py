@@ -1,0 +1,170 @@
+"""SQL for `users` and `email_tokens`. Reads and writes run under the caller's `user_tx`, so
+row-level security limits them to that user; the two pre-auth lookups return only an id."""
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Final, cast
+from uuid import UUID
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from synapse.identity.core.tokens import TokenPurpose
+from synapse.platform.db import Database
+
+_USER_ID_BY_EMAIL: Final = text("SELECT auth_user_id_by_email(:email)")
+_USER_ID_BY_TOKEN: Final = text("SELECT auth_user_id_by_token(:digest)")
+
+# A conflict on the unique email means the address is taken, possibly by a sign-up that
+# committed a moment ago; nothing is returned then.
+_INSERT_USER: Final = text(
+    """
+    INSERT INTO users (id, email, password_hash, email_confirmed_at, created_at, updated_at)
+    VALUES (:id, :email, :password_hash, NULL, :now, :now)
+    ON CONFLICT (email) DO NOTHING
+    RETURNING id
+    """
+)
+_GET_USER: Final = text(
+    "SELECT id, email, password_hash, email_confirmed_at FROM users WHERE id = :id"
+)
+_CONFIRM_EMAIL: Final = text(
+    """
+    UPDATE users SET email_confirmed_at = coalesce(email_confirmed_at, :now), updated_at = :now
+    WHERE id = :id
+    """
+)
+_SET_PASSWORD: Final = text(
+    "UPDATE users SET password_hash = :password_hash, updated_at = :now WHERE id = :id"
+)
+_INSERT_TOKEN: Final = text(
+    """
+    INSERT INTO email_tokens
+        (id, user_id, purpose, token_hash, expires_at, used_at, created_at, updated_at)
+    VALUES (:id, :user_id, :purpose, :digest, :expires_at, NULL, :now, :now)
+    """
+)
+_RETIRE_TOKENS: Final = text(
+    """
+    UPDATE email_tokens SET used_at = :now, updated_at = :now
+    WHERE user_id = :user_id AND purpose = :purpose AND used_at IS NULL
+    """
+)
+_GET_TOKEN: Final = text(
+    """
+    SELECT id, user_id, purpose, expires_at, used_at FROM email_tokens
+    WHERE token_hash = :digest
+    """
+)
+_USE_TOKEN: Final = text(
+    "UPDATE email_tokens SET used_at = :now, updated_at = :now WHERE id = :id AND used_at IS NULL"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class UserRow:
+    id: UUID
+    email: str
+    password_hash: str
+    email_confirmed_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class TokenRow:
+    id: UUID
+    user_id: UUID
+    purpose: TokenPurpose
+    expires_at: datetime
+    used_at: datetime | None
+
+
+async def user_id_by_email(database: Database, email: str) -> UUID | None:
+    user_id: UUID | None = await database.lookup(_USER_ID_BY_EMAIL, {"email": email})
+    return user_id
+
+
+async def user_id_by_token(database: Database, digest: bytes) -> UUID | None:
+    user_id: UUID | None = await database.lookup(_USER_ID_BY_TOKEN, {"digest": digest})
+    return user_id
+
+
+async def insert_user(
+    session: AsyncSession, *, user_id: UUID, email: str, password_hash: str, now: datetime
+) -> bool:
+    """True when the row was made; False when the email already has an account."""
+    params = {"id": user_id, "email": email, "password_hash": password_hash, "now": now}
+    inserted = await session.scalar(_INSERT_USER, params)
+    return inserted is not None
+
+
+async def get_user(session: AsyncSession, user_id: UUID) -> UserRow | None:
+    row = (await session.execute(_GET_USER, {"id": user_id})).one_or_none()
+    if row is None:
+        return None
+    return UserRow(
+        id=row.id,
+        email=row.email,
+        password_hash=row.password_hash,
+        email_confirmed_at=row.email_confirmed_at,
+    )
+
+
+async def confirm_email(session: AsyncSession, user_id: UUID, now: datetime) -> None:
+    await session.execute(_CONFIRM_EMAIL, {"id": user_id, "now": now})
+
+
+async def set_password(
+    session: AsyncSession, user_id: UUID, password_hash: str, now: datetime
+) -> None:
+    await session.execute(
+        _SET_PASSWORD, {"id": user_id, "password_hash": password_hash, "now": now}
+    )
+
+
+async def insert_token(
+    session: AsyncSession,
+    *,
+    token_id: UUID,
+    user_id: UUID,
+    purpose: TokenPurpose,
+    digest: bytes,
+    expires_at: datetime,
+    now: datetime,
+) -> None:
+    await session.execute(
+        _INSERT_TOKEN,
+        {
+            "id": token_id,
+            "user_id": user_id,
+            "purpose": purpose,
+            "digest": digest,
+            "expires_at": expires_at,
+            "now": now,
+        },
+    )
+
+
+async def retire_tokens(
+    session: AsyncSession, user_id: UUID, purpose: TokenPurpose, now: datetime
+) -> None:
+    """Mark the user's unused tokens of this purpose used, so only the newest link works."""
+    await session.execute(_RETIRE_TOKENS, {"user_id": user_id, "purpose": purpose, "now": now})
+
+
+async def get_token(session: AsyncSession, digest: bytes) -> TokenRow | None:
+    row = (await session.execute(_GET_TOKEN, {"digest": digest})).one_or_none()
+    if row is None:
+        return None
+    return TokenRow(
+        id=row.id,
+        user_id=row.user_id,
+        purpose=cast(TokenPurpose, row.purpose),  # the table's check allows only these
+        expires_at=row.expires_at,
+        used_at=row.used_at,
+    )
+
+
+async def use_token(session: AsyncSession, token_id: UUID, now: datetime) -> bool:
+    """Mark one token used. False when another request used it first."""
+    result = await session.execute(_USE_TOKEN, {"id": token_id, "now": now})
+    return bool(getattr(result, "rowcount", 0) == 1)
