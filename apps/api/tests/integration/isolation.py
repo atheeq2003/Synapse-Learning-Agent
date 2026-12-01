@@ -1,0 +1,361 @@
+"""Two-user isolation harness: every served route says how it keeps users' data apart.
+
+`REGISTRY` maps each served route (`METHOD`, path template) to one kind:
+
+- `Owned`: a session route on one resource. User B asks for user A's resource and must get
+  404 `not_found`, never 200 or 403.
+- `OwnOnly`: a session route with no resource id (it acts on the caller's own data). Run as B,
+  the response holds nothing of A's.
+- `PreAuth`: no session needed. Run with B's cookies and B's own address or token (sign-in
+  with A's address and a wrong password).
+- `NoUserData`: reads no user data at all.
+
+Fields: `Owned(factory, body=None)`, where `factory(api, a)` returns the path params of A's new
+resource; `OwnOnly(status, body=None)`; `PreAuth(call, status, reason)`, where `call(api, a, b)`
+makes the request; `NoUserData(reason, status=200)`. For example:
+
+    ("GET", "/v1/topics/{topic_id}"): Owned(lambda api, a: {"topic_id": new_topic(api, a)}),
+
+Every case also checks that A's rows, in `users` and in every table with `user_id` or
+`owner_user_id`, are the same after B's call as before. A route missing from the registry
+fails `test_every_route_is_in_the_registry`: a new route that touches user data needs an
+entry (and for `Owned`, a factory that creates A's resource through the API).
+"""
+
+import asyncio
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass, field
+from typing import Any, Final
+from uuid import UUID
+
+from fastapi import FastAPI
+from fastapi.routing import APIRoute, iter_route_contexts
+from fastapi.testclient import TestClient
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
+from sqlalchemy.pool import NullPool
+
+from synapse.http.app import create_app
+from synapse.http.session import CSRF_COOKIE, CSRF_HEADER, SESSION_COOKIE
+from synapse.identity.tokens import csrf_value
+from synapse.platform.email import FakeMailer
+from synapse.platform.settings import APP_ROLE
+from tests.integration.conftest import Stack
+from tests.integration.test_identity import EMAIL_SETTINGS, PASSWORD, Api, unique_email
+
+# Secure cookies are sent back only over HTTPS.
+BASE_URL: Final = "https://testserver"
+WRONG_PASSWORD: Final = "not the right password"
+
+Key = tuple[str, str]  # (METHOD, path template)
+
+
+@dataclass(frozen=True)
+class User:
+    id: UUID
+    email: str
+    token: str  # session cookie
+    confirm_token: str | None = None  # set while the address is unconfirmed
+
+    def headers(self) -> dict[str, str]:
+        """Both cookies and the CSRF header, as the web app sends them."""
+        csrf = csrf_value(self.token)
+        return {
+            "Cookie": f"{SESSION_COOKIE}={self.token}; {CSRF_COOKIE}={csrf}",
+            CSRF_HEADER: csrf,
+        }
+
+
+@dataclass(frozen=True)
+class Owned:
+    """`factory(api, a)` creates A's resource through the API and returns the path params."""
+
+    factory: Callable[[Api, User], dict[str, Any]]
+    body: Mapping[str, Any] | None = None
+
+
+@dataclass(frozen=True)
+class OwnOnly:
+    status: int
+    body: Mapping[str, Any] | None = None
+
+
+@dataclass(frozen=True)
+class PreAuth:
+    """`call(api, a, b)` makes the request with B's cookies and B's own address or token."""
+
+    call: Callable[[Api, User, User], Any]
+    status: int
+    reason: str
+
+
+@dataclass(frozen=True)
+class NoUserData:
+    reason: str
+    status: int = 200
+
+
+Kind = Owned | OwnOnly | PreAuth | NoUserData
+
+
+def _post(api: Api, b: User, path: str, body: dict[str, Any]) -> Any:
+    return api.client.post(f"/v1/auth/{path}", json=body, headers=b.headers())
+
+
+def _confirm_own_email(api: Api, a: User, b: User) -> Any:
+    return _post(api, b, "confirm-email", {"token": b.confirm_token})
+
+
+def _reset_own_password(api: Api, a: User, b: User) -> Any:
+    assert _post(api, b, "password-reset", {"email": b.email}).status_code == 202
+    token = api.last_token("/reset-password")
+    return _post(api, b, "password-reset/confirm", {"token": token, "new_password": PASSWORD})
+
+
+REGISTRY: Final[dict[Key, Kind]] = {
+    ("GET", "/livez"): NoUserData("process check only"),
+    ("GET", "/readyz"): NoUserData("dependency checks only"),
+    ("GET", "/v1/instance"): NoUserData("instance flags only"),
+    ("GET", "/v1/me"): OwnOnly(200),
+    ("POST", "/v1/auth/sign-out"): OwnOnly(204),
+    ("POST", "/v1/auth/sign-up"): PreAuth(
+        lambda api, a, b: _post(api, b, "sign-up", {"email": b.email, "password": PASSWORD}),
+        202,
+        "creates a new account; an address in use only gets an email",
+    ),
+    ("POST", "/v1/auth/confirm-email"): PreAuth(
+        _confirm_own_email, 204, "acts only on the user the secret token belongs to"
+    ),
+    ("POST", "/v1/auth/confirm-email/resend"): PreAuth(
+        lambda api, a, b: _post(api, b, "confirm-email/resend", {"email": b.email}),
+        202,
+        "the link goes to the address's owner",
+    ),
+    ("POST", "/v1/auth/password-reset"): PreAuth(
+        lambda api, a, b: _post(api, b, "password-reset", {"email": b.email}),
+        202,
+        "the link goes to the address's owner",
+    ),
+    ("POST", "/v1/auth/password-reset/confirm"): PreAuth(
+        _reset_own_password, 204, "acts only on the user the secret token belongs to"
+    ),
+    ("POST", "/v1/auth/sign-in"): PreAuth(
+        lambda api, a, b: _post(api, b, "sign-in", {"email": a.email, "password": WRONG_PASSWORD}),
+        401,
+        "needs the account's password",
+    ),
+}
+
+
+def served(app: FastAPI) -> set[Key]:
+    """Every served API route; FastAPI's own docs routes are not `APIRoute`s."""
+    keys: set[Key] = set()
+    for route in iter_route_contexts(app.routes):
+        if isinstance(route.original_route, APIRoute):
+            methods = route.original_route.methods or set()
+            keys.update((method, str(route.path)) for method in methods)
+    return keys
+
+
+def unregistered(app: FastAPI, registry: Mapping[Key, Kind] = REGISTRY) -> list[str]:
+    return sorted(f"{method} {path}" for method, path in served(app) - set(registry))
+
+
+def stale(app: FastAPI, registry: Mapping[Key, Kind] = REGISTRY) -> list[str]:
+    return sorted(f"{method} {path}" for method, path in set(registry) - served(app))
+
+
+# Tables that hold user data: every table with `user_id` or `owner_user_id`, plus `users`
+# (keyed by `id`). Policies that apply to the app role (directly, through PUBLIC, or through a
+# role it inherits from) are OR'ed
+# when permissive, so the table needs one whose USING is exactly `(<owner> =
+# app_current_user_id())`, and no permissive one whose USING or WITH CHECK is anything else.
+_USER_TABLES = text(
+    """
+    WITH tables AS (
+        SELECT c.oid,
+               c.relname,
+               coalesce(a.attname, 'id') AS owner_column,
+               coalesce(a.attnotnull, true) AS not_null,
+               c.relrowsecurity AS rls
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        LEFT JOIN pg_attribute a
+               ON a.attrelid = c.oid
+              AND a.attname IN ('user_id', 'owner_user_id')
+              AND a.attnum > 0
+              AND NOT a.attisdropped
+        WHERE n.nspname = 'public'
+          AND c.relkind IN ('r', 'p')
+          AND (a.attname IS NOT NULL OR c.relname = 'users')
+    ),
+    app_policies AS (
+        SELECT p.polrelid,
+               p.polpermissive,
+               pg_get_expr(p.polqual, p.polrelid) AS using_expr,
+               pg_get_expr(p.polwithcheck, p.polrelid) AS check_expr
+        FROM pg_policy p
+        WHERE EXISTS (
+            SELECT 1 FROM unnest(p.polroles) AS r
+            -- 0 is PUBLIC; pg_has_role fails loudly when the app role does not exist.
+            WHERE CASE WHEN r = 0 THEN true
+                       ELSE pg_has_role(CAST(:app_role AS name), r, 'USAGE') END
+        )
+    )
+    SELECT t.relname,
+           t.owner_column,
+           t.not_null,
+           t.rls,
+           EXISTS (
+               SELECT 1 FROM app_policies p
+               WHERE p.polrelid = t.oid
+                 AND p.using_expr = format('(%I = app_current_user_id())', t.owner_column)
+           ) AS owner_policy,
+           EXISTS (
+               SELECT 1 FROM app_policies p
+               WHERE p.polrelid = t.oid
+                 AND p.polpermissive
+                 AND (
+                     p.using_expr <> format('(%I = app_current_user_id())', t.owner_column)
+                     OR p.check_expr <> format('(%I = app_current_user_id())', t.owner_column)
+                 )
+           ) AS open_policy
+    FROM tables t
+    ORDER BY t.relname, t.owner_column
+    """
+)
+
+
+@dataclass(frozen=True)
+class UserTable:
+    name: str
+    column: str
+    not_null: bool
+    rls: bool
+    owner_policy: bool
+    open_policy: bool
+
+    def problems(self) -> list[str]:
+        found = []
+        if not self.rls:
+            found.append(f"{self.name}: row-level security is off")
+        if not self.owner_policy:
+            found.append(f"{self.name}: no policy limits rows to app_current_user_id()")
+        if self.open_policy:
+            found.append(f"{self.name}: a permissive policy lets other rows through")
+        if not self.not_null:
+            found.append(f"{self.name}: {self.column} may be null")
+        return found
+
+
+async def user_tables(connection: AsyncConnection) -> list[UserTable]:
+    result = await connection.execute(_USER_TABLES, {"app_role": APP_ROLE})
+    return [UserTable(*row) for row in result]
+
+
+async def rls_problems(connection: AsyncConnection) -> list[str]:
+    """One line per user-owned table without RLS, a user policy, or a NOT NULL owner column."""
+    return [problem for table in await user_tables(connection) for problem in table.problems()]
+
+
+async def _snapshot(url: str, user_id: UUID) -> dict[str, list[str]]:
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with engine.connect() as connection:
+            rows: dict[str, list[str]] = {}
+            quote = connection.dialect.identifier_preparer.quote
+            for table in await user_tables(connection):
+                # Names come from pg_catalog, not from input, and are quoted as identifiers.
+                sql = f"SELECT * FROM {quote(table.name)} WHERE {quote(table.column)} = :id"  # noqa: S608
+                result = await connection.execute(text(sql), {"id": user_id})
+                rows[f"{table.name}.{table.column}"] = sorted(repr(tuple(row)) for row in result)
+            return rows
+    finally:
+        await engine.dispose()
+
+
+def snapshot(stack: Stack, user_id: UUID) -> dict[str, list[str]]:
+    """The user's rows in every user table, read as the table owner (row-level security skipped)."""
+    return asyncio.run(_snapshot(stack.migrate_url, user_id))
+
+
+@dataclass
+class Harness:
+    api: Api
+    registry: dict[Key, Kind] = field(default_factory=lambda: dict(REGISTRY))
+
+    def user(self, *, confirm: bool) -> User:
+        email = unique_email()
+        self.api.sign_up(email)
+        confirm_token = self.api.last_token("/confirm")
+        if confirm:
+            response = self.api.post("confirm-email", {"token": confirm_token})
+            assert response.status_code == 204, response.text
+        response = self.api.post("sign-in", {"email": email, "password": PASSWORD})
+        assert response.status_code == 200, response.text
+        token = response.cookies.get(SESSION_COOKIE)
+        self.api.client.cookies.clear()  # every call names its cookies
+        assert token
+        return User(
+            id=UUID(response.json()["id"]),
+            email=email,
+            token=str(token),
+            confirm_token=None if confirm else confirm_token,
+        )
+
+    def run(self, key: Key) -> str | None:
+        """Run one route as B against A. None when isolated, else what went wrong."""
+        method, path = key
+        kind = self.registry[key]
+        name = f"{method} {path}"
+        a = self.user(confirm=True)
+        # B is confirmed, so routes that need a confirmed address reach their ownership check;
+        # pre-auth cases get an unconfirmed B, whose own confirmation token they can use.
+        b = self.user(confirm=not isinstance(kind, PreAuth))
+        params: dict[str, Any] = {}
+        if isinstance(kind, Owned):
+            empty = snapshot(self.api.stack, a.id)
+            params = kind.factory(self.api, a)
+            if snapshot(self.api.stack, a.id) == empty:
+                return f"{name}: the factory created nothing for A"
+        before = snapshot(self.api.stack, a.id)
+
+        if isinstance(kind, PreAuth):
+            response = kind.call(self.api, a, b)
+        else:
+            body = None if isinstance(kind, NoUserData) else kind.body
+            response = self.api.client.request(
+                method, path.format(**params), json=body, headers=b.headers()
+            )
+
+        if isinstance(kind, Owned):
+            is_problem = response.headers.get("content-type") == "application/problem+json"
+            code = response.json().get("code") if is_problem else None
+            if response.status_code != 404 or code != "not_found":
+                got = f"{response.status_code} {code or 'without a problem code'}"
+                return f"{name}: B got {got} for A's resource, not 404 not_found"
+        elif response.status_code != kind.status:
+            return f"{name}: B got {response.status_code}, expected {kind.status}"
+        if str(a.id) in response.text or a.email in response.text:
+            return f"{name}: the response to B holds A's id or email"
+        if snapshot(self.api.stack, a.id) != before:
+            return f"{name}: B's call changed A's data"
+        if isinstance(kind, Owned):
+            # B's 404 means something only if A, asking the same way, is served.
+            own = self.api.client.request(
+                method, path.format(**params), json=kind.body, headers=a.headers()
+            )
+            if not 200 <= own.status_code < 300:
+                return f"{name}: A got {own.status_code} for A's own resource"
+        return None
+
+
+def harness_client(stack: Stack, extend: Callable[[FastAPI], None] | None = None) -> Iterator[Api]:
+    """The real app (plus any test routes from `extend`), with email on and a fake mailer."""
+    app = create_app(stack.settings(**EMAIL_SETTINGS))
+    if extend is not None:
+        extend(app)
+    with TestClient(app, base_url=BASE_URL) as client:
+        mailer = FakeMailer()
+        app.state.mailer = mailer
+        yield Api(client, mailer, app.state.settings, stack)
