@@ -29,7 +29,16 @@ OPTIONAL_ENV = (
     "FEATURE_REMINDERS",
     "FEATURE_PUSH",
     "FEATURE_BILLING",
+    "WEB_BASE_URL",
+    "RESEND_API_KEY",
+    "EMAIL_FROM",
 )
+# What an instance that sends email needs on top of VALID_ENV.
+EMAIL_ENV = {
+    "WEB_BASE_URL": "https://app.synapse.test",
+    "RESEND_API_KEY": "re_unit_test_key",
+    "EMAIL_FROM": "Synapse <no-reply@synapse.test>",
+}
 
 
 @pytest.fixture

@@ -15,6 +15,7 @@ from synapse.http import health, v1
 from synapse.http.middleware import RequestContextMiddleware
 from synapse.http.problems import PROBLEM_MEDIA_TYPE, install_problem_handlers
 from synapse.platform.db import Database, migrations_head
+from synapse.platform.email import Mailer, ResendMailer
 from synapse.platform.settings import Settings, load_settings
 from synapse.platform.telemetry import configure_telemetry, instrument_app, instrument_engine
 
@@ -31,13 +32,24 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         socket_connect_timeout=health.CHECK_TIMEOUT_SECONDS,
         socket_timeout=health.CHECK_TIMEOUT_SECONDS,
     )
+    mailer = _mailer(settings)
     app.state.database = database
     app.state.redis = redis
+    app.state.mailer = mailer  # tests put a FakeMailer here
     try:
         yield
     finally:
+        if mailer is not None:
+            await mailer.aclose()
         await redis.aclose()
         await database.dispose()
+
+
+def _mailer(settings: Settings) -> Mailer | None:
+    """Resend when the instance sends email, otherwise none (nothing is sent)."""
+    if not settings.flags().email or settings.resend_api_key is None or not settings.email_from:
+        return None
+    return ResendMailer(settings.resend_api_key.get_secret_value(), settings.email_from)
 
 
 TITLE: Final = "Synapse API"

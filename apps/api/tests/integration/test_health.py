@@ -43,7 +43,7 @@ def test_redis_down_is_not_ready_but_alive(stack: Stack) -> None:
 def test_schema_behind_head_is_not_ready(stack: Stack) -> None:
     app = create_app(stack.settings())
     with TestClient(app) as client:
-        app.state.schema_head = "0002"  # as if a newer migration shipped but was not applied
+        app.state.schema_head = "9999"  # as if a newer migration shipped but was not applied
         response = client.get("/readyz")
     assert response.status_code == 503
     assert response.json()["checks"] == {"postgres": "ok", "redis": "ok", "schema": "fail"}

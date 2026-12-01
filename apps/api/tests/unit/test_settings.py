@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from synapse import __main__ as entry
 from synapse.http.app import create_app
 from synapse.platform.settings import OptionalUrl, Settings, SettingsError, load_settings
+from tests.unit.conftest import EMAIL_ENV
 
 REPO = Path(__file__).resolve().parents[4]
 
@@ -303,3 +304,109 @@ def test_malformed_sentry_dsn_is_named_without_value(env: pytest.MonkeyPatch, ds
         load_settings()
     assert str(caught.value) == "Cannot start: invalid settings: SENTRY_DSN. See .env.example."
     assert "canary" not in "".join(traceback.format_exception(caught.value))
+
+
+EMAIL_SETTINGS = ["WEB_BASE_URL", "RESEND_API_KEY", "EMAIL_FROM"]
+
+
+def email_on(env: pytest.MonkeyPatch, **values: str) -> None:
+    env.setenv("FEATURE_EMAIL", "true")
+    for name, value in {**EMAIL_ENV, **values}.items():
+        env.setenv(name, value)
+
+
+def test_email_settings_are_optional_when_email_is_off(env: pytest.MonkeyPatch) -> None:
+    settings = load_settings()
+    assert settings.web_base_url is None
+    assert settings.resend_api_key is None
+    assert settings.email_from is None
+
+
+@pytest.mark.parametrize("mode", ["hosted", "self_host"])
+def test_email_on_without_its_settings_names_them_all(env: pytest.MonkeyPatch, mode: str) -> None:
+    env.setenv("INSTANCE_MODE", mode)
+    if mode == "self_host":
+        env.setenv("FEATURE_EMAIL", "true")
+    with pytest.raises(SettingsError) as caught:
+        load_settings()
+    assert str(caught.value) == (
+        "Cannot start: missing required settings: "
+        + ", ".join(f"{name} (needed when FEATURE_EMAIL is on)" for name in EMAIL_SETTINGS)
+        + ". See .env.example."
+    )
+
+
+@pytest.mark.parametrize("name", EMAIL_SETTINGS)
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_each_missing_email_setting_is_named(
+    env: pytest.MonkeyPatch, name: str, blank: str
+) -> None:
+    email_on(env, **{name: blank})
+    with pytest.raises(SettingsError) as caught:
+        load_settings()
+    assert str(caught.value) == (
+        f"Cannot start: missing required settings: {name} (needed when FEATURE_EMAIL is on). "
+        "See .env.example."
+    )
+
+
+def test_hosted_without_email_needs_no_email_settings(env: pytest.MonkeyPatch) -> None:
+    env.setenv("INSTANCE_MODE", "hosted")
+    env.setenv("FEATURE_EMAIL", "false")
+    assert load_settings().flags().email is False
+
+
+def test_email_settings_with_email_on(env: pytest.MonkeyPatch) -> None:
+    email_on(env, WEB_BASE_URL="https://app.synapse.test/")
+    settings = load_settings()
+    assert settings.web_base_url == "https://app.synapse.test"  # trailing slash dropped
+    assert settings.resend_api_key is not None
+    assert settings.email_from == EMAIL_ENV["EMAIL_FROM"]
+    assert "re_unit_test_key" not in repr(settings)
+
+
+def test_web_base_url_is_trimmed(env: pytest.MonkeyPatch) -> None:
+    email_on(env, WEB_BASE_URL="  https://app.synapse.test/ ")
+    assert load_settings().web_base_url == "https://app.synapse.test"
+
+
+def test_invalid_email_flag_skips_the_email_settings_check(env: pytest.MonkeyPatch) -> None:
+    env.setenv("FEATURE_EMAIL", "canary")
+    with pytest.raises(SettingsError) as caught:
+        load_settings()
+    assert str(caught.value) == "Cannot start: invalid settings: FEATURE_EMAIL. See .env.example."
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "app.synapse.test",
+        "ftp://canary.test",
+        "https://",
+        "https://canary.test:abc",
+        "https://canary.test/?a=1",
+        "https://canary.test/#x",
+        "https://canary:secret@app.synapse.test",
+        "https://canary@app.synapse.test",
+    ],
+)
+def test_web_base_url_must_be_a_plain_http_url(env: pytest.MonkeyPatch, url: str) -> None:
+    email_on(env, WEB_BASE_URL=url)
+    with pytest.raises(SettingsError) as caught:
+        load_settings()
+    assert str(caught.value) == "Cannot start: invalid settings: WEB_BASE_URL. See .env.example."
+
+
+def test_email_from_needs_an_address(env: pytest.MonkeyPatch) -> None:
+    email_on(env, EMAIL_FROM="Synapse")
+    with pytest.raises(SettingsError, match="invalid settings: EMAIL_FROM"):
+        load_settings()
+
+
+def test_missing_email_settings_stop_startup(
+    env: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env.setenv("INSTANCE_MODE", "hosted")
+    assert entry.main() == 1
+    err = capsys.readouterr().err
+    assert all(name in err for name in EMAIL_SETTINGS)
