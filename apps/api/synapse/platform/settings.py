@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 from pydantic import (
     BaseModel,
     ConfigDict,
+    Field,
     SecretStr,
     ValidationError,
     ValidationInfo,
@@ -29,6 +30,7 @@ InstanceMode = Literal["hosted", "self_host"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 USER_REF_SECRET_MIN_LENGTH = 32
 OTLP_SCHEMES = ("http", "https")
+WEB_SCHEMES = ("http", "https")
 
 
 class SettingsError(Exception):
@@ -79,6 +81,11 @@ class Settings(BaseSettings):
     feature_reminders: bool | None = None
     feature_push: bool | None = None
     feature_billing: bool | None = None
+    # Outgoing email. Needed when the `email` flag is on; then startup names any that are missing.
+    # Declared after the flags so the check can read them; checked even when unset.
+    web_base_url: str | None = Field(default=None, validate_default=True)
+    resend_api_key: SecretStr | None = Field(default=None, validate_default=True)
+    email_from: str | None = Field(default=None, validate_default=True)
 
     @field_validator("*", mode="before")
     @classmethod
@@ -168,6 +175,47 @@ class Settings(BaseSettings):
             raise PydanticCustomError("needs_email", "Needs FEATURE_EMAIL on")
         return value
 
+    @field_validator("web_base_url")
+    @classmethod
+    def _is_web_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        try:
+            parts = urlsplit(value)
+            _ = parts.port  # raises ValueError on a bad port
+            valid = (
+                parts.scheme in WEB_SCHEMES
+                and bool(parts.hostname)
+                and parts.username is None
+                and parts.password is None
+                and not parts.query
+                and not parts.fragment
+            )
+        except ValueError:
+            valid = False
+        if not valid:
+            raise PydanticCustomError("url_scheme", "Must start with http:// or https://")
+        return value.rstrip("/")
+
+    @field_validator("email_from")
+    @classmethod
+    def _has_address(cls, value: str | None) -> str | None:
+        if value is not None and "@" not in value:
+            raise PydanticCustomError("email_from", "Must hold an email address")
+        return value
+
+    @field_validator("web_base_url", "resend_api_key", "email_from")
+    @classmethod
+    def _needed_for_email(cls, value: Any, info: ValidationInfo) -> Any:
+        mode = info.data.get("instance_mode")
+        # An invalid mode or FEATURE_EMAIL is reported on its own; checking here would mislead.
+        if value is not None or mode is None or "feature_email" not in info.data:
+            return value
+        if _resolve(mode, info.data["feature_email"]):
+            raise PydanticCustomError("needed_for_email", "Needed when FEATURE_EMAIL is on")
+        return value
+
     def flags(self) -> InstanceFlags:
         """The instance flags: mode defaults, then explicit `FEATURE_*` overrides."""
         email = _resolve(self.instance_mode, self.feature_email)
@@ -220,7 +268,10 @@ def _describe(error: ValidationError) -> str:
             name += f" (at least {item.get('ctx', {}).get('length')} characters)"
         elif item["type"] == "needs_email":
             name += " (needs FEATURE_EMAIL on)"
-        (missing if item["type"] == "missing" else invalid).append(name)
+        elif item["type"] == "needed_for_email":
+            name += " (needed when FEATURE_EMAIL is on)"
+        is_missing = item["type"] in ("missing", "needed_for_email")
+        (missing if is_missing else invalid).append(name)
     parts = []
     if missing:
         parts.append(f"missing required settings: {', '.join(missing)}")

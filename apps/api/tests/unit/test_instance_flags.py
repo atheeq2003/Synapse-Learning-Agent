@@ -6,9 +6,17 @@ from fastapi.testclient import TestClient
 from synapse.http.app import create_app
 from synapse.platform.settings import InstanceFlags, SettingsError, load_settings
 from tests.telemetry import LogCapture
+from tests.unit.conftest import EMAIL_ENV
 
 FLAGS = list(InstanceFlags.model_fields)
 EMAIL_FOLLOWERS = {"require_email_confirmation", "reminders"}
+
+
+@pytest.fixture(autouse=True)
+def email_settings(env: pytest.MonkeyPatch) -> None:
+    # Hosted turns email on, which needs these; they change no flag.
+    for name, value in EMAIL_ENV.items():
+        env.setenv(name, value)
 
 
 def flags(env: pytest.MonkeyPatch, mode: str, **overrides: str) -> dict[str, bool]:
