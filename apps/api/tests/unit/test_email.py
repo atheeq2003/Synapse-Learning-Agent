@@ -116,6 +116,16 @@ def test_app_has_no_mailer_when_email_is_off(env: pytest.MonkeyPatch) -> None:
         assert client.app.state.mailer is None  # type: ignore[attr-defined]
 
 
+def test_app_has_no_mailer_when_email_is_off_even_if_configured(
+    env: pytest.MonkeyPatch,
+) -> None:
+    env.setenv("FEATURE_EMAIL", "false")
+    for name, value in EMAIL_ENV.items():
+        env.setenv(name, value)
+    with TestClient(create_app()) as client:
+        assert client.app.state.mailer is None  # type: ignore[attr-defined]
+
+
 def test_app_uses_resend_when_email_is_on(env: pytest.MonkeyPatch) -> None:
     env.setenv("FEATURE_EMAIL", "true")
     for name, value in EMAIL_ENV.items():
