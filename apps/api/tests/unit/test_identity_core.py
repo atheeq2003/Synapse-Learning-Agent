@@ -1,6 +1,7 @@
 """Pure identity rules, plus the small helpers around them (hashing, tokens, mail, ids)."""
 
 import asyncio
+import base64
 import hashlib
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -8,11 +9,12 @@ from uuid import UUID
 
 import pytest
 
-from synapse.identity import mail
+from synapse.identity import mail, passwords
 from synapse.identity.core import emails, passwords_policy
+from synapse.identity.core import sessions as session_rules
 from synapse.identity.core.tokens import LIFETIMES, TokenTimes, expires_at, state
-from synapse.identity.passwords import hash_password, verify_password
-from synapse.identity.tokens import TOKEN_BYTES, hash_token, new_token
+from synapse.identity.passwords import DUMMY_HASH, hash_password, verify_password
+from synapse.identity.tokens import TOKEN_BYTES, csrf_value, hash_token, new_token
 from synapse.platform.ids import id_time_ms, new_id
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
@@ -183,3 +185,60 @@ def test_new_id_keeps_order_when_the_counter_runs_out(monkeypatch: pytest.Monkey
     ids = [new_id() for _ in range(5000)]  # more than 2^12 in one frozen millisecond
     assert sorted(ids) == ids
     assert all(value.version == 7 for value in ids)
+
+
+# Sessions.
+
+
+def test_session_limits_are_thirty_idle_days_and_five_minute_touches() -> None:
+    assert timedelta(days=30) == session_rules.IDLE_LIMIT
+    assert timedelta(minutes=5) == session_rules.TOUCH_INTERVAL
+
+
+@pytest.mark.parametrize(
+    ("idle_for", "expected"),
+    [
+        (timedelta(0), "active"),
+        (timedelta(days=29), "active"),
+        (timedelta(days=30), "active"),
+        (timedelta(days=30, seconds=1), "idle"),
+        (timedelta(days=30, microseconds=1), "idle"),
+    ],
+)
+def test_session_is_idle_only_after_thirty_days(idle_for: timedelta, expected: str) -> None:
+    assert session_rules.state(None, NOW - idle_for, NOW) == expected
+
+
+@pytest.mark.parametrize("last_seen", [NOW, NOW - timedelta(days=31)])
+def test_revoked_wins_over_idle(last_seen: datetime) -> None:
+    assert session_rules.state(NOW - timedelta(days=40), last_seen, NOW) == "revoked"
+
+
+@pytest.mark.parametrize(
+    ("since", "expected"),
+    [
+        (timedelta(0), False),
+        (timedelta(minutes=5), False),
+        (timedelta(minutes=5, microseconds=1), True),
+        (timedelta(days=1), True),
+    ],
+)
+def test_needs_touch_after_five_minutes(since: timedelta, expected: bool) -> None:
+    assert session_rules.needs_touch(NOW - since, NOW) is expected
+
+
+def test_csrf_value_is_bound_to_the_session_token() -> None:
+    token = new_token()
+    expected = hashlib.sha256(b"csrf:" + token.encode()).digest()
+    value = csrf_value(token)
+    assert base64.urlsafe_b64decode(value + "=") == expected
+    assert "=" not in value
+    assert value == csrf_value(token)
+    assert value != csrf_value(new_token())
+    assert token not in value
+
+
+def test_dummy_hash_uses_the_current_hasher_parameters() -> None:
+    # Fails when argon2 parameters change: regenerate DUMMY_HASH so its verify costs the same.
+    assert passwords._hasher.check_needs_rehash(DUMMY_HASH) is False
+    assert DUMMY_HASH.startswith("$argon2id$")

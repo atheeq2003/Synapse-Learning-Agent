@@ -113,6 +113,36 @@
         "title": "InstanceFlags",
         "type": "object"
       },
+      "Me": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "email_confirmed": {
+            "title": "Email Confirmed",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "email_confirmed",
+          "created_at"
+        ],
+        "title": "Me",
+        "type": "object"
+      },
       "PasswordResetConfirm": {
         "properties": {
           "new_password": {
@@ -181,6 +211,30 @@
           "code"
         ],
         "title": "Problem",
+        "type": "object"
+      },
+      "SignIn": {
+        "properties": {
+          "email": {
+            "format": "email",
+            "maxLength": 254,
+            "title": "Email",
+            "type": "string"
+          },
+          "password": {
+            "format": "password",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ],
+        "title": "SignIn",
         "type": "object"
       },
       "SignUp": {
@@ -384,6 +438,73 @@
         ]
       }
     },
+    "/v1/auth/sign-in": {
+      "post": {
+        "description": "Start a session: sets the `synapse_session` and `synapse_csrf` cookies.\n\n401 `invalid_credentials` for an unknown address or a wrong password alike.",
+        "operationId": "sign_in",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "summary": "Sign In",
+        "x-synapse-effects": [
+          "write"
+        ]
+      }
+    },
+    "/v1/auth/sign-out": {
+      "post": {
+        "description": "End this session and clear its cookies. Needs the `X-Synapse-CSRF` header.",
+        "operationId": "sign_out",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "summary": "Sign Out",
+        "x-synapse-effects": [
+          "write"
+        ]
+      }
+    },
     "/v1/auth/sign-up": {
       "post": {
         "description": "Create an account. A confirmation link is emailed when the instance sends email.",
@@ -445,6 +566,38 @@
           }
         },
         "summary": "Get Instance",
+        "x-synapse-effects": [
+          "read"
+        ]
+      }
+    },
+    "/v1/me": {
+      "get": {
+        "description": "The account of the session's user. 401 `not_authenticated` without a working session.",
+        "operationId": "get_me",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "summary": "Get Me",
         "x-synapse-effects": [
           "read"
         ]

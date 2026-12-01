@@ -1,8 +1,10 @@
-"""`/v1/auth`: sign up, confirm the email address, and reset a forgotten password.
+"""`/v1/auth`: sign up, confirm the email address, reset a forgotten password, sign in and out.
 
-No route here needs a session. Answers never say whether an address has an account: sign-up,
-resend and reset requests all answer 202. Mail goes out after the transaction commits, as a
-background task, so a slow or failing provider changes neither the answer nor its timing.
+Only sign-out needs a session (and the CSRF header); the rest come before one exists. Answers
+never say whether an address has an account: sign-up, resend and reset requests all answer 202,
+and sign-in answers the same 401 for an unknown address and a wrong password. Mail goes out
+after the transaction commits, as a background task, so a slow or failing provider changes
+neither the answer nor its timing.
 """
 
 from dataclasses import dataclass
@@ -13,6 +15,8 @@ from fastapi import APIRouter, BackgroundTasks, Request, Response
 from pydantic import AfterValidator, BaseModel, Field, SecretStr
 
 from synapse.http.effects import effects
+from synapse.http.session import CurrentSession, clear_session_cookies, set_session_cookies
+from synapse.http.v1.me import Me
 from synapse.identity import service
 from synapse.identity.core import emails, passwords_policy
 from synapse.identity.mail import Links
@@ -47,6 +51,12 @@ Token = Annotated[str, Field(min_length=1, max_length=256)]
 class SignUp(BaseModel):
     email: Email
     password: Password
+
+
+class SignIn(BaseModel):
+    email: Email
+    # No length rule beyond the policy's maximum: a wrong password is a 401 like any other.
+    password: Annotated[SecretStr, Field(min_length=1, max_length=passwords_policy.MAX_LENGTH)]
 
 
 class ConfirmEmail(BaseModel):
@@ -171,3 +181,31 @@ async def reset_password(body: PasswordResetConfirm, request: Request) -> Respon
             now=_now(),
         )
     return Response(status_code=204)
+
+
+@router.post("/sign-in", openapi_extra=effects("write"))
+async def sign_in(body: SignIn, request: Request, response: Response) -> Me:
+    """Start a session: sets the `synapse_session` and `synapse_csrf` cookies.
+
+    401 `invalid_credentials` for an unknown address or a wrong password alike.
+    """
+    context = _context(request)
+    password = body.password.get_secret_value()
+    user_id = await service.find_user_by_email(context.database, body.email)
+    if user_id is None:
+        await service.reject_sign_in(password)
+    async with context.database.user_tx(user_id) as uow:
+        signed_in = await service.sign_in(
+            uow, password=password, user_agent=request.headers.get("user-agent"), now=_now()
+        )
+    set_session_cookies(response, request.app.state.settings, signed_in.token)
+    return Me.of(signed_in.account)
+
+
+@router.post("/sign-out", status_code=204, response_class=Response, openapi_extra=effects("write"))
+async def sign_out(principal: CurrentSession, request: Request) -> Response:
+    """End this session and clear its cookies. Needs the `X-Synapse-CSRF` header."""
+    await service.sign_out(principal.uow, session_id=principal.session_id, now=_now())
+    response = Response(status_code=204)
+    clear_session_cookies(response, request.app.state.settings)
+    return response

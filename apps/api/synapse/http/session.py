@@ -1,0 +1,110 @@
+"""Sessions at the HTTP edge: the session cookies and the one dependency that authenticates.
+
+`synapse_session` holds the random token (HttpOnly); the database keeps only its SHA-256.
+`synapse_csrf` holds a value derived from that token (readable by the web app's script), which
+unsafe requests echo in the `X-Synapse-CSRF` header. Another site can make the browser send the
+cookies but cannot read them, so it cannot send the header.
+
+`Max-Age` is the browser's cap on purpose: the session ends when the server says so (sign-out,
+password reset, or 30 idle days), which the server can see, revoke and test.
+"""
+
+import hmac
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Final
+from uuid import UUID
+
+from fastapi import Depends, Request, Response
+
+from synapse.identity import service
+from synapse.identity.errors import CsrfFailedError, NotAuthenticatedError
+from synapse.identity.tokens import csrf_value
+from synapse.platform.db import Database, UnitOfWork
+from synapse.platform.settings import Settings
+
+SESSION_COOKIE: Final = "synapse_session"
+CSRF_COOKIE: Final = "synapse_csrf"
+CSRF_HEADER: Final = "X-Synapse-CSRF"
+COOKIE_MAX_AGE: Final = int(timedelta(days=400).total_seconds())  # the browsers' cap
+UNSAFE_METHODS: Final = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+@dataclass(frozen=True, slots=True)
+class Principal:
+    """The signed-in caller, with the unit of work the route runs in (scoped to that user)."""
+
+    user_id: UUID
+    session_id: UUID
+    uow: UnitOfWork
+
+
+def now() -> datetime:
+    return datetime.now(UTC)
+
+
+def set_session_cookies(response: Response, settings: Settings, token: str) -> None:
+    for name, value, http_only in (
+        (SESSION_COOKIE, token, True),
+        (CSRF_COOKIE, csrf_value(token), False),
+    ):
+        response.set_cookie(
+            name,
+            value,
+            max_age=COOKIE_MAX_AGE,
+            path="/",
+            domain=settings.cookie_domain,
+            secure=settings.cookie_secure,
+            httponly=http_only,
+            samesite="lax",
+        )
+
+
+def clear_session_cookies(response: Response, settings: Settings) -> None:
+    for name, http_only in ((SESSION_COOKIE, True), (CSRF_COOKIE, False)):
+        response.delete_cookie(
+            name,
+            path="/",
+            domain=settings.cookie_domain,
+            secure=settings.cookie_secure,
+            httponly=http_only,
+            samesite="lax",
+        )
+
+
+def _csrf_ok(request: Request, token: str) -> bool:
+    sent = request.headers.get(CSRF_HEADER)
+    if sent is None:
+        return False
+    return hmac.compare_digest(sent.encode("utf-8"), csrf_value(token).encode("utf-8"))
+
+
+async def current_session(request: Request) -> AsyncIterator[Principal]:
+    """Authenticate the request and run the route inside the user's transaction.
+
+    401 `not_authenticated` when the cookie is missing or its session is unknown, revoked or
+    idle (all alike); then 403 `csrf_failed` on an unsafe method without the matching header.
+    The transaction commits when the route returns, before the response is sent.
+    """
+    token = request.cookies.get(SESSION_COOKIE)
+    if not token:
+        raise NotAuthenticatedError
+    database: Database = request.app.state.database
+    user_id = await service.user_for_session(database, token)
+    if user_id is None:
+        raise NotAuthenticatedError
+    async with database.user_tx(user_id) as uow:
+        session_id = await service.authenticate(uow, token=token, now=now())
+        if session_id is not None:
+            if request.method in UNSAFE_METHODS and not _csrf_ok(request, token):
+                raise CsrfFailedError
+            yield Principal(user_id=user_id, session_id=session_id, uow=uow)
+            return
+    # Outside the transaction, so an idle session's revocation is committed.
+    raise NotAuthenticatedError
+
+
+# `scope="function"`: the transaction ends before the response goes out, so a route's writes
+# are committed (or their error answered) before the client sees the result.
+CurrentSession = Annotated[Principal, Depends(current_session, scope="function")]

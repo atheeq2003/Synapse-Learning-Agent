@@ -43,8 +43,8 @@ Commit both files. CI regenerates them and fails if they differ from the committ
 
 ## Accounts (`/v1/auth`)
 
-Email and password sign-up, address confirmation and password reset. None of these routes needs a
-session (sign-in arrives with sessions).
+Email and password sign-up, address confirmation, password reset, sign-in and sign-out. Of these
+routes, only sign-out needs a session.
 
 | Route | Body | Answer |
 |-------|------|--------|
@@ -53,6 +53,8 @@ session (sign-in arrives with sessions).
 | `POST /v1/auth/confirm-email/resend` | `{email}` | 202 |
 | `POST /v1/auth/password-reset` | `{email}` | 202 |
 | `POST /v1/auth/password-reset/confirm` | `{token, new_password}` | 204 |
+| `POST /v1/auth/sign-in` | `{email, password}` | 200 `Me`, sets the session cookies |
+| `POST /v1/auth/sign-out` | none (session + CSRF header) | 204, clears the cookies |
 
 - **Never says whether an address has an account.** Sign-up, resend and reset requests always
   answer 202. Signing up with a taken address sends that address a "you already have an account"
@@ -72,3 +74,26 @@ session (sign-in arrives with sessions).
   forgotten password: `POST /v1/auth/password-reset` still answers 202 but sends nothing. Mail
   goes out after the response; a failed send is logged (`email_send_failed`) and reported to
   Sentry, and the answer stays the same.
+
+## Sessions and cookies
+
+- **Sign-in** answers 200 with `Me` and sets two cookies, both `Secure; SameSite=Lax; Path=/`:
+  `synapse_session` (HttpOnly) holds a random 256-bit token, and `synapse_csrf` (readable by the
+  web app) holds a value derived from it. The database keeps only the token's SHA-256. A wrong
+  password and an unknown address get the same 401 `invalid_credentials`. Unconfirmed accounts may
+  sign in; `Me.email_confirmed` tells the web app, and routes that need a confirmed address answer
+  403 `email_not_confirmed`.
+- **`GET /v1/me`** needs a session and answers 200 `Me` = `{id, email, email_confirmed,
+  created_at}` for the signed-in account.
+- **Every authenticated call** looks the session up. No cookie, an unknown token, or a revoked or
+  idle session all answer the same 401 `not_authenticated`. A session ends after 30 days without
+  use; each use keeps it going (recorded at most every 5 minutes). The cookies' `Max-Age` is the
+  browsers' 400-day cap: the server decides when a session ends.
+- **CSRF.** `POST`, `PUT`, `PATCH` and `DELETE` calls with a session must send the `synapse_csrf`
+  cookie's value in the `X-Synapse-CSRF` header, or get 403 `csrf_failed`. Routes used before
+  sign-in (sign-up, sign-in, confirmation, reset) need no header.
+- **Ending sessions.** Sign-out revokes that session and clears both cookies. A completed password
+  reset revokes every session of the account.
+- **Cookie settings.** `COOKIE_DOMAIN` (unset: host-only cookies) shares the cookies with
+  subdomains. `COOKIE_SECURE=false` is only for a local setup over plain HTTP; browsers drop
+  `Secure` cookies there.

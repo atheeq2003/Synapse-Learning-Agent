@@ -1,5 +1,6 @@
-"""SQL for `users` and `email_tokens`. Reads and writes run under the caller's `user_tx`, so
-row-level security limits them to that user; the two pre-auth lookups return only an id."""
+"""SQL for `users`, `email_tokens` and `sessions`. Reads and writes run under the caller's
+`user_tx`, so row-level security limits them to that user; the pre-auth lookups return only an
+id."""
 
 from dataclasses import dataclass
 from datetime import datetime
@@ -14,6 +15,7 @@ from synapse.platform.db import Database
 
 _USER_ID_BY_EMAIL: Final = text("SELECT auth_user_id_by_email(:email)")
 _USER_ID_BY_TOKEN: Final = text("SELECT auth_user_id_by_token(:digest)")
+_USER_ID_BY_SESSION: Final = text("SELECT auth_session_user_id(:digest)")
 
 # A conflict on the unique email means the address is taken, possibly by a sign-up that
 # committed a moment ago; nothing is returned then.
@@ -26,7 +28,7 @@ _INSERT_USER: Final = text(
     """
 )
 _GET_USER: Final = text(
-    "SELECT id, email, password_hash, email_confirmed_at FROM users WHERE id = :id"
+    "SELECT id, email, password_hash, email_confirmed_at, created_at FROM users WHERE id = :id"
 )
 _CONFIRM_EMAIL: Final = text(
     """
@@ -61,12 +63,33 @@ _USE_TOKEN: Final = text(
 )
 
 
+_INSERT_SESSION: Final = text(
+    """
+    INSERT INTO sessions (id, user_id, token_hash, user_agent, created_at, last_seen_at)
+    VALUES (:id, :user_id, :digest, :user_agent, :now, :now)
+    """
+)
+_GET_SESSION: Final = text(
+    "SELECT id, user_id, last_seen_at, revoked_at FROM sessions WHERE token_hash = :digest"
+)
+_TOUCH_SESSION: Final = text(
+    "UPDATE sessions SET last_seen_at = :now WHERE id = :id AND revoked_at IS NULL"
+)
+_REVOKE_SESSION: Final = text(
+    "UPDATE sessions SET revoked_at = :now WHERE id = :id AND revoked_at IS NULL"
+)
+_REVOKE_USER_SESSIONS: Final = text(
+    "UPDATE sessions SET revoked_at = :now WHERE user_id = :user_id AND revoked_at IS NULL"
+)
+
+
 @dataclass(frozen=True, slots=True)
 class UserRow:
     id: UUID
     email: str
     password_hash: str
     email_confirmed_at: datetime | None
+    created_at: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +101,14 @@ class TokenRow:
     used_at: datetime | None
 
 
+@dataclass(frozen=True, slots=True)
+class SessionRow:
+    id: UUID
+    user_id: UUID
+    last_seen_at: datetime
+    revoked_at: datetime | None
+
+
 async def user_id_by_email(database: Database, email: str) -> UUID | None:
     user_id: UUID | None = await database.lookup(_USER_ID_BY_EMAIL, {"email": email})
     return user_id
@@ -85,6 +116,11 @@ async def user_id_by_email(database: Database, email: str) -> UUID | None:
 
 async def user_id_by_token(database: Database, digest: bytes) -> UUID | None:
     user_id: UUID | None = await database.lookup(_USER_ID_BY_TOKEN, {"digest": digest})
+    return user_id
+
+
+async def user_id_by_session(database: Database, digest: bytes) -> UUID | None:
+    user_id: UUID | None = await database.lookup(_USER_ID_BY_SESSION, {"digest": digest})
     return user_id
 
 
@@ -106,6 +142,7 @@ async def get_user(session: AsyncSession, user_id: UUID) -> UserRow | None:
         email=row.email,
         password_hash=row.password_hash,
         email_confirmed_at=row.email_confirmed_at,
+        created_at=row.created_at,
     )
 
 
@@ -168,3 +205,47 @@ async def use_token(session: AsyncSession, token_id: UUID, now: datetime) -> boo
     """Mark one token used. False when another request used it first."""
     result = await session.execute(_USE_TOKEN, {"id": token_id, "now": now})
     return bool(getattr(result, "rowcount", 0) == 1)
+
+
+async def insert_session(
+    session: AsyncSession,
+    *,
+    session_id: UUID,
+    user_id: UUID,
+    digest: bytes,
+    user_agent: str | None,
+    now: datetime,
+) -> None:
+    await session.execute(
+        _INSERT_SESSION,
+        {
+            "id": session_id,
+            "user_id": user_id,
+            "digest": digest,
+            "user_agent": user_agent,
+            "now": now,
+        },
+    )
+
+
+async def get_session(session: AsyncSession, digest: bytes) -> SessionRow | None:
+    row = (await session.execute(_GET_SESSION, {"digest": digest})).one_or_none()
+    if row is None:
+        return None
+    return SessionRow(
+        id=row.id, user_id=row.user_id, last_seen_at=row.last_seen_at, revoked_at=row.revoked_at
+    )
+
+
+async def touch_session(session: AsyncSession, session_id: UUID, now: datetime) -> None:
+    await session.execute(_TOUCH_SESSION, {"id": session_id, "now": now})
+
+
+async def revoke_session(session: AsyncSession, session_id: UUID, now: datetime) -> None:
+    await session.execute(_REVOKE_SESSION, {"id": session_id, "now": now})
+
+
+async def revoke_user_sessions(session: AsyncSession, user_id: UUID, now: datetime) -> int:
+    """Revoke every unrevoked session of the user; the number revoked."""
+    result = await session.execute(_REVOKE_USER_SESSIONS, {"user_id": user_id, "now": now})
+    return int(getattr(result, "rowcount", 0))
