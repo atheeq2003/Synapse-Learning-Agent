@@ -8,7 +8,7 @@
     "dev": "npm run dev -w @synapse/web",
     "build": "npm run build -w @synapse/web",
     "lint": "npm run lint -w @synapse/web",
-    "typecheck": "npm run typecheck -w @synapse/web",
+    "typecheck": "npm run typecheck -w @synapse/web -w @synapse/api-client",
     "test": "npm run test -w @synapse/web"
   }
 }
