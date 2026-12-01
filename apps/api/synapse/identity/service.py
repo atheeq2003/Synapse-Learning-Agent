@@ -64,7 +64,8 @@ async def sign_up(
 
     An address that already has an account gets an email saying so and nothing else changes, so
     the caller answers the same either way. `links` is None when the instance sends no email:
-    then no token is made.
+    then no token is made and the account is confirmed at once, so turning email on later does
+    not lock it out.
     """
     email = emails.normalize(email)
     if not emails.is_valid(email):
@@ -85,6 +86,7 @@ async def sign_up(
         bind_user(user_id)
         log.info("user_signed_up")
         if links is None:
+            await repository.confirm_email(uow.session, user_id, now)
             return None
         token = await _issue_token(uow, "confirm_email", now)
         return mail.confirmation(email, links.confirm(token))
@@ -127,7 +129,7 @@ async def request_password_reset(
 
 
 async def reset_password(uow: UnitOfWork, *, token: str, new_password: str, now: datetime) -> None:
-    # Story 1.6 adds revoking the account's sessions here.
+    # Once sign-in sessions exist, a reset must also revoke them.
     if not passwords_policy.is_allowed(new_password):
         raise ValueError("reset_password needs a password within the length bounds")
     with tracer.start_as_current_span("identity.reset_password"):
@@ -143,13 +145,14 @@ async def reset_password(uow: UnitOfWork, *, token: str, new_password: str, now:
 async def require_confirmed_email(uow: UnitOfWork, *, flags: InstanceFlags) -> None:
     """Raise `EmailNotConfirmedError` unless the account may act: confirmed, or the instance
     does not require confirmation."""
-    if not flags.require_email_confirmation:
-        return
-    user = await repository.get_user(uow.session, uow.scope.user_id)
-    if user is None:
-        raise NotFoundError
-    if user.email_confirmed_at is None:
-        raise EmailNotConfirmedError
+    with tracer.start_as_current_span("identity.require_confirmed_email"):
+        if not flags.require_email_confirmation:
+            return
+        user = await repository.get_user(uow.session, uow.scope.user_id)
+        if user is None:
+            raise NotFoundError
+        if user.email_confirmed_at is None:
+            raise EmailNotConfirmedError
 
 
 async def _issue_token(uow: UnitOfWork, purpose: TokenPurpose, now: datetime) -> str:

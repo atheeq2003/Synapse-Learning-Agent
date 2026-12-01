@@ -22,11 +22,13 @@ from synapse.http.app import create_app
 from synapse.http.effects import effects
 from synapse.identity import service
 from synapse.identity.errors import EmailNotConfirmedError, TokenUsedError
+from synapse.identity.mail import Links
 from synapse.identity.passwords import verify_password
 from synapse.platform.db import Database
 from synapse.platform.email import EmailMessage, EmailSendError, FakeMailer
 from synapse.platform.ids import new_id
 from synapse.platform.settings import Settings
+from synapse.platform.telemetry import configure_telemetry
 from tests.integration.conftest import Stack
 from tests.telemetry import LogCapture
 
@@ -87,7 +89,7 @@ async def _owner_rows(url: str, sql: str, params: dict[str, Any]) -> list[Any]:
 def build(stack: Stack, **overrides: str) -> FastAPI:
     app = create_app(stack.settings(**overrides))
 
-    # Stands in for Epic 2's "start a map" route, which calls the same check.
+    # Stands in for the routes that will need a confirmed address (such as starting a map).
     @app.post("/v1/test/needs-confirmed-email", openapi_extra=effects("write"))
     async def needs_confirmed(request: Request) -> dict[str, bool]:
         user_id = UUID(request.headers["X-Test-User"])
@@ -110,6 +112,17 @@ def api(stack: Stack) -> Iterator[Api]:
 @pytest.fixture
 def no_email_api(stack: Stack) -> Iterator[Api]:
     app = build(stack)  # self_host: the email flag is off
+    with TestClient(app) as client:
+        assert app.state.mailer is None
+        mailer = FakeMailer()
+        app.state.mailer = mailer  # would record anything sent anyway
+        yield Api(client, mailer, app.state.settings, stack)
+
+
+@pytest.fixture
+def email_off_but_configured_api(stack: Stack) -> Iterator[Api]:
+    """Email off, with the email settings left in place: the flag alone must stop all mail."""
+    app = build(stack, **{**EMAIL_SETTINGS, "feature_email": "false"})
     with TestClient(app) as client:
         assert app.state.mailer is None
         mailer = FakeMailer()
@@ -179,11 +192,37 @@ def test_matrix_sign_up_without_email_counts_as_confirmed(no_email_api: Api) -> 
     user = user_row(api, email)
     assert token_rows(api, user.id) == []
     assert api.mailer.messages == []
+    assert user.email_confirmed_at is not None
     assert needs_confirmed(api, user.id).json() == {"ok": True}
+
+
+def test_account_made_without_email_stays_confirmed_when_email_is_turned_on(
+    no_email_api: Api, stack: Stack
+) -> None:
+    email = unique_email()
+    no_email_api.sign_up(email)
+    user_id = user_row(no_email_api, email).id
+    with TestClient(build(stack, **EMAIL_SETTINGS)) as client:
+        response = client.post(
+            "/v1/test/needs-confirmed-email", headers={"X-Test-User": str(user_id)}
+        )
+    assert response.json() == {"ok": True}
 
 
 def test_resend_and_reset_send_nothing_without_email(no_email_api: Api) -> None:
     api = no_email_api
+    email = unique_email()
+    api.sign_up(email)
+    assert api.post("confirm-email/resend", {"email": email}).status_code == 202
+    assert api.post("password-reset", {"email": email}).status_code == 202
+    assert token_rows(api, user_row(api, email).id) == []
+    assert api.mailer.messages == []
+
+
+def test_email_flag_off_sends_nothing_even_with_email_settings(
+    email_off_but_configured_api: Api,
+) -> None:
+    api = email_off_but_configured_api
     email = unique_email()
     api.sign_up(email)
     assert api.post("confirm-email/resend", {"email": email}).status_code == 202
@@ -572,18 +611,23 @@ async def test_unscoped_reads_see_nothing_but_lookups_find_ids(two_users: Databa
 
 @pytest.mark.anyio
 async def test_require_confirmed_email_raises_for_unconfirmed(stack: Stack) -> None:
+    settings = stack.settings(**EMAIL_SETTINGS)
+    configure_telemetry(settings)  # the service logs; no app has set this up in this test
     database = Database(stack.app_url)
-    flags = stack.settings(**EMAIL_SETTINGS).flags()
     user = new_id()
     try:
         async with database.user_tx(user) as uow:
             message = await service.sign_up(
-                uow, email=unique_email(), password=PASSWORD, now=datetime.now(UTC), links=None
+                uow,
+                email=unique_email(),
+                password=PASSWORD,
+                now=datetime.now(UTC),
+                links=Links(WEB),
             )
-            assert message is None
+            assert message is not None
         with pytest.raises(EmailNotConfirmedError):
             async with database.user_tx(user) as uow:
-                await service.require_confirmed_email(uow, flags=flags)
+                await service.require_confirmed_email(uow, flags=settings.flags())
     finally:
         await database.dispose()
 

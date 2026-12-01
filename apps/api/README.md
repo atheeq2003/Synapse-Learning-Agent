@@ -67,6 +67,8 @@ session (sign-in arrives with sessions).
   needs a confirmed address answers 403 `email_not_confirmed`.
 - **Email settings.** With `FEATURE_EMAIL` on (the default when hosted), the API sends mail through
   [Resend](https://resend.com) and will not start without `WEB_BASE_URL`, `RESEND_API_KEY` and
-  `EMAIL_FROM`. With it off, no links are made or sent and new accounts count as confirmed. Mail
+  `EMAIL_FROM`. With it off, no links are made or sent and new accounts are confirmed at sign-up,
+  so turning email on later locks no one out. Without email there is also no way to reset a
+  forgotten password: `POST /v1/auth/password-reset` still answers 202 but sends nothing. Mail
   goes out after the response; a failed send is logged (`email_send_failed`) and reported to
   Sentry, and the answer stays the same.
