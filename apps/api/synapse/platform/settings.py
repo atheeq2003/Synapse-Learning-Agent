@@ -94,7 +94,7 @@ class Settings(BaseSettings):
         try:
             Dsn(value.get_secret_value())
             valid = True
-        except BadDsn:  # its message quotes the DSN, so it is not chained
+        except (BadDsn, ValueError):  # BadDsn quotes the DSN; a bad port is a ValueError
             valid = False
         if not valid:
             raise PydanticCustomError("dsn_parsing", "Not a valid Sentry DSN")
@@ -112,8 +112,9 @@ class Settings(BaseSettings):
             return None
         try:
             parts = urlsplit(value)
+            _ = parts.port  # urlsplit accepts `host:abc`; reading the port raises ValueError
             valid = parts.scheme in OTLP_SCHEMES and bool(parts.hostname)
-        except ValueError:  # e.g. a bad port or an unclosed IPv6 bracket
+        except ValueError:  # a bad port or an unclosed IPv6 bracket
             valid = False
         if not valid:
             raise PydanticCustomError("url_scheme", "Must start with http:// or https://")

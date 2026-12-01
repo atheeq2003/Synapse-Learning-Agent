@@ -84,6 +84,15 @@ def test_env_example_lists_every_setting_with_a_comment() -> None:
     assert names == {name.upper() for name in Settings.model_fields}
 
 
+def test_env_example_user_ref_secret_does_not_start_the_app(env: pytest.MonkeyPatch) -> None:
+    # A shared, public HMAC key would let anyone link user ids to `user_ref`s.
+    lines = (REPO / ".env.example").read_text(encoding="utf-8").splitlines()
+    (line,) = [line for line in lines if line.startswith("USER_REF_SECRET=")]
+    env.setenv("USER_REF_SECRET", line.split("=", 1)[1])
+    with pytest.raises(SettingsError, match="USER_REF_SECRET"):
+        load_settings()
+
+
 def test_optional_database_urls_default_to_none(env: pytest.MonkeyPatch) -> None:
     settings = load_settings()
     assert settings.migrate_database_url is None
@@ -265,7 +274,9 @@ def test_otlp_endpoint_accepts_http_urls(env: pytest.MonkeyPatch, url: str) -> N
     assert load_settings().otel_exporter_otlp_endpoint == url
 
 
-@pytest.mark.parametrize("url", ["grpc://canary:4317", "canary:4318", "http://", "http://[::1"])
+@pytest.mark.parametrize(
+    "url", ["grpc://canary:4317", "canary:4318", "http://", "http://[::1", "http://canary:abc"]
+)
 def test_otlp_endpoint_must_be_an_http_url(env: pytest.MonkeyPatch, url: str) -> None:
     env.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", url)
     with pytest.raises(SettingsError) as caught:
@@ -283,7 +294,9 @@ def test_sentry_dsn_is_secret(env: pytest.MonkeyPatch) -> None:
     assert "canary" not in repr(settings)
 
 
-@pytest.mark.parametrize("dsn", ["canary", "http://canary", "ftp://canary@host/1"])
+@pytest.mark.parametrize(
+    "dsn", ["canary", "http://canary", "ftp://canary@host/1", "https://canary@host:abc/1"]
+)
 def test_malformed_sentry_dsn_is_named_without_value(env: pytest.MonkeyPatch, dsn: str) -> None:
     env.setenv("SENTRY_DSN", dsn)
     with pytest.raises(SettingsError) as caught:
