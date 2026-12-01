@@ -39,6 +39,7 @@ from synapse.http.app import create_app
 from synapse.http.session import CSRF_COOKIE, CSRF_HEADER, SESSION_COOKIE
 from synapse.identity.tokens import csrf_value
 from synapse.platform.email import FakeMailer
+from synapse.platform.settings import APP_ROLE
 from tests.integration.conftest import Stack
 from tests.integration.test_identity import EMAIL_SETTINGS, PASSWORD, Api, unique_email
 
@@ -165,7 +166,8 @@ def stale(app: FastAPI, registry: Mapping[Key, Kind] = REGISTRY) -> list[str]:
 
 
 # Tables that hold user data: every table with `user_id` or `owner_user_id`, plus `users`
-# (keyed by `id`). Policies that apply to the app role (directly or through PUBLIC) are OR'ed
+# (keyed by `id`). Policies that apply to the app role (directly, through PUBLIC, or through a
+# role it inherits from) are OR'ed
 # when permissive, so the table needs one whose USING is exactly `(<owner> =
 # app_current_user_id())`, and no permissive one whose USING or WITH CHECK is anything else.
 _USER_TABLES = text(
@@ -193,8 +195,12 @@ _USER_TABLES = text(
                pg_get_expr(p.polqual, p.polrelid) AS using_expr,
                pg_get_expr(p.polwithcheck, p.polrelid) AS check_expr
         FROM pg_policy p
-        WHERE 0 = ANY (p.polroles)
-           OR (SELECT oid FROM pg_roles WHERE rolname = 'synapse_app') = ANY (p.polroles)
+        WHERE EXISTS (
+            SELECT 1 FROM unnest(p.polroles) AS r
+            -- 0 is PUBLIC; pg_has_role fails loudly when the app role does not exist.
+            WHERE CASE WHEN r = 0 THEN true
+                       ELSE pg_has_role(CAST(:app_role AS name), r, 'USAGE') END
+        )
     )
     SELECT t.relname,
            t.owner_column,
@@ -243,7 +249,7 @@ class UserTable:
 
 
 async def user_tables(connection: AsyncConnection) -> list[UserTable]:
-    result = await connection.execute(_USER_TABLES)
+    result = await connection.execute(_USER_TABLES, {"app_role": APP_ROLE})
     return [UserTable(*row) for row in result]
 
 
