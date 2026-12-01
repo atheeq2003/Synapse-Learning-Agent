@@ -5,11 +5,29 @@ import json
 from typing import Any
 
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from sentry_sdk.envelope import Envelope
+from sentry_sdk.transport import Transport
 
 from synapse.platform.settings import Settings
 from synapse.platform.telemetry import configure_telemetry
 from synapse.platform.telemetry.logs import configure_logging
 from synapse.platform.telemetry.tracing import configure_tracing
+
+DSN = "https://public-key@sentry.invalid/1"
+
+
+class FakeTransport(Transport):
+    """Keeps events in memory instead of sending them."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.events: list[dict[str, Any]] = []
+
+    def capture_envelope(self, envelope: Envelope) -> None:
+        event = envelope.get_event()
+        if event is not None:
+            self.events.append(dict(event))
+
 
 NINE_FIELDS = {
     "ts",

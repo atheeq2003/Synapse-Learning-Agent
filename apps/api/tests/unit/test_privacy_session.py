@@ -14,8 +14,7 @@ from synapse.http.app import create_app
 from synapse.platform.settings import load_settings
 from synapse.platform.telemetry import bind_user
 from synapse.platform.telemetry.errors import configure_sentry
-from tests.telemetry import NINE_FIELDS, LogCapture
-from tests.unit.test_errors import DSN, FakeTransport
+from tests.telemetry import DSN, NINE_FIELDS, FakeTransport, LogCapture
 
 USER_ID = uuid.UUID("0f0e0d0c-0b0a-4908-8706-050403020100")
 CANARIES = {

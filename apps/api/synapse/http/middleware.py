@@ -5,12 +5,11 @@ import time
 import uuid
 from typing import Final
 
-import sentry_sdk
 import structlog
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from synapse.platform.telemetry.errors import current_trace_id
+from synapse.platform.telemetry import tag_current_trace
 
 REQUEST_ID_HEADER: Final = "X-Request-ID"
 _VALID_REQUEST_ID: Final = re.compile(r"[A-Za-z0-9._-]{8,64}")
@@ -46,8 +45,7 @@ class RequestContextMiddleware:
         request_id = request_id_from(scope)
         structlog.contextvars.clear_contextvars()
         structlog.contextvars.bind_contextvars(request_id=request_id)
-        if (trace_id := current_trace_id()) is not None:
-            sentry_sdk.set_tag("trace_id", trace_id)
+        tag_current_trace()
         status = 500
         started = False
         start = time.perf_counter()

@@ -24,12 +24,21 @@ def current_trace_id() -> str | None:
     return bound if isinstance(bound, str) else None
 
 
+def tag_current_trace() -> None:
+    """Tag error reports from the current request with its trace id."""
+    if (trace_id := current_trace_id()) is not None:
+        sentry_sdk.set_tag("trace_id", trace_id)
+
+
 def before_send(event: dict[str, Any], _hint: dict[str, Any]) -> dict[str, Any]:
     for field in DROPPED_FIELDS:
         event.pop(field, None)
     tags = event.setdefault("tags", {})
     if "trace_id" not in tags and (trace_id := current_trace_id()) is not None:
         tags["trace_id"] = trace_id
+    request_id = structlog.contextvars.get_contextvars().get("request_id")
+    if "request_id" not in tags and isinstance(request_id, str):
+        tags["request_id"] = request_id
     return event
 
 

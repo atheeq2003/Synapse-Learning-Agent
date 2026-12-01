@@ -4,33 +4,17 @@ from typing import Any
 
 import pytest
 import sentry_sdk
+import structlog
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from opentelemetry import trace
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import SpanKind
-from sentry_sdk.envelope import Envelope
-from sentry_sdk.transport import Transport
 
 from synapse.http.app import create_app
 from synapse.platform.settings import Settings, load_settings
 from synapse.platform.telemetry.errors import before_send, configure_sentry
-from tests.telemetry import LogCapture
-
-DSN = "https://public-key@sentry.invalid/1"
-
-
-class FakeTransport(Transport):
-    """Keeps events in memory instead of sending them."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.events: list[dict[str, Any]] = []
-
-    def capture_envelope(self, envelope: Envelope) -> None:
-        event = envelope.get_event()
-        if event is not None:
-            self.events.append(dict(event))
+from tests.telemetry import DSN, FakeTransport, LogCapture
 
 
 @pytest.fixture
@@ -88,6 +72,14 @@ def test_before_send_without_trace_adds_no_tag() -> None:
     assert before_send({}, {})["tags"] == {}
 
 
+def test_before_send_tags_the_bound_request_id() -> None:
+    structlog.contextvars.bind_contextvars(request_id="req-bound-1")
+    try:
+        assert before_send({}, {})["tags"] == {"request_id": "req-bound-1"}
+    finally:
+        structlog.contextvars.clear_contextvars()
+
+
 def test_matrix_error_in_route_reaches_sentry_without_request_data(
     sentry: tuple[Settings, FakeTransport], spans: InMemorySpanExporter, logs: LogCapture
 ) -> None:
@@ -106,6 +98,7 @@ def test_matrix_error_in_route_reaches_sentry_without_request_data(
     assert event["release"] == "v9.9.9"
     (server,) = [span for span in spans.get_finished_spans() if span.kind is SpanKind.SERVER]
     assert event["tags"]["trace_id"] == format(server.context.trace_id, "032x")
+    assert event["tags"]["request_id"] == "req-sentry-1"
     for field in ("request", "user", "breadcrumbs", "extra", "server_name"):
         assert field not in event
     assert event["exception"]["values"][-1]["type"] == "RuntimeError"
