@@ -13,15 +13,27 @@ from sentry_sdk.transport import Transport
 from synapse.platform.settings import Settings
 
 # Removed from every event: they can hold headers, cookies, bodies, user ids or log text.
-DROPPED_FIELDS: Final = ("request", "user", "breadcrumbs", "extra", "server_name")
+DROPPED_FIELDS: Final = ("request", "user", "breadcrumbs", "extra", "server_name", "logentry")
+
+# What the SDK may collect, every field set: any field left out of `data_collection` means
+# "collect it". Together with `before_send` this sends no user, request or local-variable data.
+DATA_COLLECTION: Final[dict[str, Any]] = {
+    "user_info": False,
+    "cookies": {"mode": "off"},
+    "http_headers": {"request": {"mode": "off"}},
+    "http_bodies": [],
+    "url_query_params": {"mode": "off"},
+    "graphql": {"document": False, "variables": False},
+    "gen_ai": {"inputs": False, "outputs": False},
+    "database_query_data": False,
+    "queues": False,
+    "stack_frame_variables": False,
+}
 
 
 def current_trace_id() -> str | None:
     context = trace.get_current_span().get_span_context()
-    if context.is_valid:
-        return format(context.trace_id, "032x")
-    bound = structlog.contextvars.get_contextvars().get("trace_id")
-    return bound if isinstance(bound, str) else None
+    return format(context.trace_id, "032x") if context.is_valid else None
 
 
 def tag_current_trace() -> None:
@@ -50,9 +62,9 @@ def configure_sentry(settings: Settings, transport: Transport | None = None) -> 
         dsn=settings.sentry_dsn.get_secret_value(),
         release=settings.release,
         transport=transport,
-        send_default_pii=False,
+        data_collection=DATA_COLLECTION,  # type: ignore[arg-type]
         max_request_body_size="never",
-        include_local_variables=False,
+        include_local_variables=False,  # still read directly by some SDK paths
         traces_sample_rate=None,
         profiles_sample_rate=None,
         before_send=before_send,  # type: ignore[arg-type]
