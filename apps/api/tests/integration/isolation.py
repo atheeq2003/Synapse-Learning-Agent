@@ -340,6 +340,13 @@ class Harness:
             return f"{name}: the response to B holds A's id or email"
         if snapshot(self.api.stack, a.id) != before:
             return f"{name}: B's call changed A's data"
+        if isinstance(kind, Owned):
+            # B's 404 means something only if A, asking the same way, is served.
+            own = self.api.client.request(
+                method, path.format(**params), json=kind.body, headers=a.headers()
+            )
+            if not 200 <= own.status_code < 300:
+                return f"{name}: A got {own.status_code} for A's own resource"
         return None
 
 

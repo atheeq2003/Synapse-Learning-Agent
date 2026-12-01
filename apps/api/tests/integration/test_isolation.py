@@ -119,8 +119,13 @@ def notes_api(stack: Stack) -> Iterator[Api]:
 
 def test_every_route_is_in_the_registry(stack: Stack) -> None:
     app = create_app(stack.settings())
-    assert unregistered(app) == [], "add these routes to tests/integration/isolation.py"
-    assert stale(app) == []
+    missing, gone = unregistered(app), stale(app)
+    assert not (missing or gone), (
+        "tests/integration/isolation.py REGISTRY: add "
+        + (", ".join(missing) or "nothing")
+        + "; remove "
+        + (", ".join(gone) or "nothing")
+    )
 
 
 def complete(app: FastAPI) -> dict[Key, Kind]:
@@ -196,6 +201,17 @@ def test_a_factory_that_creates_nothing_is_caught(notes_api: Api) -> None:
     registry = {**NOTE_REGISTRY, READ: Owned(lambda api, a: {"note_id": 2**31 - 1})}
     assert Harness(notes_api, registry).run(READ) == (
         "GET /v1/test/notes/{note_id}: the factory created nothing for A"
+    )
+
+
+def test_a_route_that_hides_the_resource_from_its_owner_is_caught(notes_api: Api) -> None:
+    def wrong_id(api: Api, a: User) -> dict[str, Any]:
+        a_note(api, a)
+        return {"note_id": 2**31 - 1}  # A's note exists, but this is not its id
+
+    registry = {**NOTE_REGISTRY, READ: Owned(wrong_id)}
+    assert Harness(notes_api, registry).run(READ) == (
+        "GET /v1/test/notes/{note_id}: A got 404 for A's own resource"
     )
 
 
