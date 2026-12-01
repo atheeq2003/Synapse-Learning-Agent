@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 from pydantic import SecretStr, ValidationError, ValidationInfo, field_validator
 from pydantic_core import PydanticCustomError
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sentry_sdk.utils import BadDsn, Dsn
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
 
@@ -83,6 +84,20 @@ class Settings(BaseSettings):
                 "Must be at least {length} characters",
                 {"length": USER_REF_SECRET_MIN_LENGTH},
             )
+        return value
+
+    @field_validator("sentry_dsn")
+    @classmethod
+    def _is_sentry_dsn(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
+        try:
+            Dsn(value.get_secret_value())
+            valid = True
+        except BadDsn:  # its message quotes the DSN, so it is not chained
+            valid = False
+        if not valid:
+            raise PydanticCustomError("dsn_parsing", "Not a valid Sentry DSN")
         return value
 
     @field_validator("log_level", mode="before")

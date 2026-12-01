@@ -281,3 +281,12 @@ def test_sentry_dsn_is_secret(env: pytest.MonkeyPatch) -> None:
     settings = load_settings()
     assert settings.sentry_dsn is not None
     assert "canary" not in repr(settings)
+
+
+@pytest.mark.parametrize("dsn", ["canary", "http://canary", "ftp://canary@host/1"])
+def test_malformed_sentry_dsn_is_named_without_value(env: pytest.MonkeyPatch, dsn: str) -> None:
+    env.setenv("SENTRY_DSN", dsn)
+    with pytest.raises(SettingsError) as caught:
+        load_settings()
+    assert str(caught.value) == "Cannot start: invalid settings: SENTRY_DSN. See .env.example."
+    assert "canary" not in "".join(traceback.format_exception(caught.value))
