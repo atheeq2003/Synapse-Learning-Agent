@@ -1,6 +1,7 @@
 """The identity emails: fixed templates. The only user text in them is the address."""
 
 from dataclasses import dataclass
+from datetime import timedelta
 from urllib.parse import quote
 
 from synapse.identity.core.tokens import LIFETIMES, TokenPurpose
@@ -26,8 +27,15 @@ class Links:
         return f"{self.web_base_url}/reset-password"
 
 
-def _hours(purpose: TokenPurpose) -> int:
-    return int(LIFETIMES[purpose].total_seconds() // 3600)
+def duration(delta: timedelta) -> str:
+    """`1 hour`, `24 hours`, `30 minutes`: whole hours when it divides evenly, else minutes."""
+    minutes = int(delta.total_seconds() // 60)
+    count, unit = (minutes // 60, "hour") if minutes % 60 == 0 else (minutes, "minute")
+    return f"{count} {unit}" if count == 1 else f"{count} {unit}s"
+
+
+def _lifetime(purpose: TokenPurpose) -> str:
+    return duration(LIFETIMES[purpose])
 
 
 def confirmation(to: str, link: str) -> EmailMessage:
@@ -37,7 +45,7 @@ def confirmation(to: str, link: str) -> EmailMessage:
         text=(
             "Confirm your email address to start learning with Synapse:\n\n"
             f"{link}\n\n"
-            f"The link works once and expires in {_hours('confirm_email')} hours. "
+            f"The link works once and expires in {_lifetime('confirm_email')}. "
             "If you did not sign up, ignore this email.\n"
         ),
     )
@@ -50,7 +58,7 @@ def password_reset(to: str, link: str) -> EmailMessage:
         text=(
             "Set a new password for your Synapse account:\n\n"
             f"{link}\n\n"
-            f"The link works once and expires in {_hours('reset_password')} hour. "
+            f"The link works once and expires in {_lifetime('reset_password')}. "
             "If you did not ask for this, ignore this email; your password stays the same.\n"
         ),
     )

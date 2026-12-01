@@ -143,6 +143,20 @@ def test_mail_templates_hold_only_the_address_and_the_link() -> None:
         assert "ada@example.com" not in message.text
 
 
+@pytest.mark.parametrize(
+    ("delta", "text"),
+    [
+        (timedelta(hours=1), "1 hour"),
+        (timedelta(hours=24), "24 hours"),
+        (timedelta(minutes=30), "30 minutes"),
+        (timedelta(minutes=1), "1 minute"),
+        (timedelta(minutes=90), "90 minutes"),
+    ],
+)
+def test_mail_duration_wording_follows_the_value(delta: timedelta, text: str) -> None:
+    assert mail.duration(delta) == text
+
+
 def test_new_id_is_a_uuid_v7() -> None:
     value = new_id()
     assert isinstance(value, UUID)
