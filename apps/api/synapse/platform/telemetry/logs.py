@@ -38,11 +38,21 @@ SECRET_KEYS: Final = frozenset(
         "secret",
         "dsn",
         "user_id",
+        "user_ids",
         "email",
     }
 )
 MESSAGE_TEXT_KEYS: Final = frozenset({"text", "content", "body", "message", "prompt", "answer"})
-SECRET_SUFFIXES: Final = ("_token", "_password", "_secret", "_key", "_dsn", "_cookie")
+SECRET_SUFFIXES: Final = (
+    "_token",
+    "_password",
+    "_secret",
+    "_key",
+    "_dsn",
+    "_cookie",
+    "_user_id",  # owner_user_id and the like: raw user ids
+    "_user_ids",
+)
 # `scheme://user:pass@host`: the credentials part, masked before emails are looked for.
 URL_CREDENTIALS: Final = re.compile(r"(?<![A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]*://)[^/\s@]+@")
 URL_CREDENTIALS_MARK: Final = r"\g<1>[redacted]@"

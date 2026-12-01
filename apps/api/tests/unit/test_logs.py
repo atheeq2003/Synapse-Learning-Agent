@@ -24,6 +24,7 @@ def test_every_line_has_the_nine_fields(logs: LogCapture) -> None:
     (line,) = logs.lines()
     assert line.keys() >= NINE_FIELDS
     assert line["event"] == "something_happened"
+    assert line["logger"] == "tests.logs"  # documented in the README next to the nine
     assert line["level"] == "info"
     assert line["service"] == "synapse-api"
     assert line["release"] == "dev"
@@ -79,6 +80,9 @@ def test_stdlib_loggers_share_the_format(logs: LogCapture) -> None:
         "dsn",
         "sentry_dsn",
         "user_id",
+        "user_ids",
+        "owner_user_id",
+        "Owner-User-Ids",
         "email",
         "session",
         "set_cookie",
