@@ -13,10 +13,11 @@ import hmac
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Final
+from typing import Annotated, Any, Final
 from uuid import UUID
 
 from fastapi import Depends, Request, Response
+from fastapi.security import APIKeyCookie
 
 from synapse.identity import service
 from synapse.identity.errors import CsrfFailedError, NotAuthenticatedError
@@ -29,6 +30,35 @@ CSRF_COOKIE: Final = "synapse_csrf"
 CSRF_HEADER: Final = "X-Synapse-CSRF"
 COOKIE_MAX_AGE: Final = int(timedelta(days=400).total_seconds())  # the browsers' cap
 UNSAFE_METHODS: Final = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+# Reads the cookie and documents it as the `session` security scheme of every session route.
+# No auto error: a missing cookie gets the same 401 problem as a dead one.
+_session_cookie = APIKeyCookie(
+    name=SESSION_COOKIE,
+    scheme_name="session",
+    description="Set by sign-in. Unsafe methods also need the `X-Synapse-CSRF` header.",
+    auto_error=False,
+)
+
+
+def csrf_header() -> dict[str, Any]:
+    """`openapi_extra` for an unsafe session route: documents the required CSRF header.
+
+    The check itself is in `current_session` (403 `csrf_failed`, not FastAPI's 422); this puts
+    the header into the generated client's types. A unit test fails on an unsafe session route
+    without it.
+    """
+    return {
+        "parameters": [
+            {
+                "name": CSRF_HEADER,
+                "in": "header",
+                "required": True,
+                "description": f"The value of the `{CSRF_COOKIE}` cookie.",
+                "schema": {"type": "string"},
+            }
+        ]
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,14 +110,15 @@ def _csrf_ok(request: Request, token: str) -> bool:
     return hmac.compare_digest(sent.encode("utf-8"), csrf_value(token).encode("utf-8"))
 
 
-async def current_session(request: Request) -> AsyncIterator[Principal]:
+async def current_session(
+    request: Request, token: Annotated[str | None, Depends(_session_cookie)]
+) -> AsyncIterator[Principal]:
     """Authenticate the request and run the route inside the user's transaction.
 
     401 `not_authenticated` when the cookie is missing or its session is unknown, revoked or
     idle (all alike); then 403 `csrf_failed` on an unsafe method without the matching header.
     The transaction commits when the route returns, before the response is sent.
     """
-    token = request.cookies.get(SESSION_COOKIE)
     if not token:
         raise NotAuthenticatedError
     database: Database = request.app.state.database

@@ -15,7 +15,12 @@ from fastapi import APIRouter, BackgroundTasks, Request, Response
 from pydantic import AfterValidator, BaseModel, Field, SecretStr
 
 from synapse.http.effects import effects
-from synapse.http.session import CurrentSession, clear_session_cookies, set_session_cookies
+from synapse.http.session import (
+    CurrentSession,
+    clear_session_cookies,
+    csrf_header,
+    set_session_cookies,
+)
 from synapse.http.v1.me import Me
 from synapse.identity import service
 from synapse.identity.core import emails, passwords_policy
@@ -202,7 +207,12 @@ async def sign_in(body: SignIn, request: Request, response: Response) -> Me:
     return Me.of(signed_in.account)
 
 
-@router.post("/sign-out", status_code=204, response_class=Response, openapi_extra=effects("write"))
+@router.post(
+    "/sign-out",
+    status_code=204,
+    response_class=Response,
+    openapi_extra={**effects("write"), **csrf_header()},
+)
 async def sign_out(principal: CurrentSession, request: Request) -> Response:
     """End this session and clear its cookies. Needs the `X-Synapse-CSRF` header."""
     await service.sign_out(principal.uow, session_id=principal.session_id, now=_now())

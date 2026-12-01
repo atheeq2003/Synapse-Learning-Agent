@@ -290,6 +290,14 @@
         "title": "ValidationIssue",
         "type": "object"
       }
+    },
+    "securitySchemes": {
+      "session": {
+        "description": "Set by sign-in. Unsafe methods also need the `X-Synapse-CSRF` header.",
+        "in": "cookie",
+        "name": "synapse_session",
+        "type": "apiKey"
+      }
     }
   },
   "info": {
@@ -484,6 +492,17 @@
       "post": {
         "description": "End this session and clear its cookies. Needs the `X-Synapse-CSRF` header.",
         "operationId": "sign_out",
+        "parameters": [
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "204": {
             "description": "Successful Response"
@@ -499,6 +518,11 @@
             "description": "Problem (RFC 9457 problem+json)"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Sign Out",
         "x-synapse-effects": [
           "write"
@@ -597,6 +621,11 @@
             "description": "Problem (RFC 9457 problem+json)"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Get Me",
         "x-synapse-effects": [
           "read"
