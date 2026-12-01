@@ -3,7 +3,14 @@
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from pydantic import SecretStr, ValidationError, ValidationInfo, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    SecretStr,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+)
 from pydantic_core import PydanticCustomError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sentry_sdk.utils import BadDsn, Dsn
@@ -18,6 +25,7 @@ MIGRATE_ROLE = "synapse_migrate"
 _URL_ROLES = {"database_url": APP_ROLE, "migrate_database_url": MIGRATE_ROLE}
 
 OptionalUrl = Literal["migrate_database_url", "admin_database_url"]
+InstanceMode = Literal["hosted", "self_host"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 USER_REF_SECRET_MIN_LENGTH = 32
 OTLP_SCHEMES = ("http", "https")
@@ -27,10 +35,29 @@ class SettingsError(Exception):
     """Settings are missing or invalid. The message never contains a value."""
 
 
+class InstanceFlags(BaseModel):
+    """What this instance offers, derived from `INSTANCE_MODE` and `FEATURE_*` overrides."""
+
+    model_config = ConfigDict(frozen=True)
+
+    budgets: bool
+    demo: bool
+    byo_keys: bool
+    email: bool
+    require_email_confirmation: bool
+    reminders: bool
+    push: bool
+    billing: bool
+
+
+# Flags that need email: unset, they follow the resolved `email` flag; set on without it, invalid.
+_NEEDS_EMAIL = ("require_email_confirmation", "reminders")
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_ignore_empty=True, frozen=True, extra="ignore")
 
-    instance_mode: Literal["hosted", "self_host"]
+    instance_mode: InstanceMode
     database_url: SecretStr
     # Needed only by `alembic` (migrate role) and `synapse roles bootstrap` (admin role).
     migrate_database_url: SecretStr | None = None
@@ -42,6 +69,16 @@ class Settings(BaseSettings):
     log_level: LogLevel = "INFO"
     otel_exporter_otlp_endpoint: str | None = None
     sentry_dsn: SecretStr | None = None
+    # Feature flags. Unset, each follows INSTANCE_MODE: all on when hosted, all off on self-host.
+    # `feature_email` comes before the flags that need it, so their validator can read it.
+    feature_budgets: bool | None = None
+    feature_demo: bool | None = None
+    feature_byo_keys: bool | None = None
+    feature_email: bool | None = None
+    feature_require_email_confirmation: bool | None = None
+    feature_reminders: bool | None = None
+    feature_push: bool | None = None
+    feature_billing: bool | None = None
 
     @field_validator("*", mode="before")
     @classmethod
@@ -120,12 +157,39 @@ class Settings(BaseSettings):
             raise PydanticCustomError("url_scheme", "Must start with http:// or https://")
         return value
 
+    @field_validator("feature_require_email_confirmation", "feature_reminders")
+    @classmethod
+    def _needs_email(cls, value: bool | None, info: ValidationInfo) -> bool | None:
+        mode = info.data.get("instance_mode")
+        # An invalid mode or FEATURE_EMAIL is reported on its own; checking here would mislead.
+        if mode is None or "feature_email" not in info.data:
+            return value
+        if value and not _resolve(mode, info.data["feature_email"]):
+            raise PydanticCustomError("needs_email", "Needs FEATURE_EMAIL on")
+        return value
+
+    def flags(self) -> InstanceFlags:
+        """The instance flags: mode defaults, then explicit `FEATURE_*` overrides."""
+        email = _resolve(self.instance_mode, self.feature_email)
+        values = {
+            name: _resolve(self.instance_mode, getattr(self, f"feature_{name}"))
+            for name in InstanceFlags.model_fields
+        }
+        for name in _NEEDS_EMAIL:
+            override: bool | None = getattr(self, f"feature_{name}")
+            values[name] = email if override is None else override
+        return InstanceFlags(**values)
+
     def require(self, name: OptionalUrl) -> str:
         """Return an optional setting that this command needs, or fail naming it."""
         value: SecretStr | None = getattr(self, name)
         if value is None:
             raise SettingsError(f"Missing setting {name.upper()}. See .env.example.")
         return value.get_secret_value()
+
+
+def _resolve(mode: InstanceMode, override: bool | None) -> bool:
+    return mode == "hosted" if override is None else override
 
 
 def _parse(url: str) -> URL | None:
@@ -154,6 +218,8 @@ def _describe(error: ValidationError) -> str:
             name += f" (must connect as {item.get('ctx', {}).get('role')})"
         elif item["type"] == "secret_too_short":
             name += f" (at least {item.get('ctx', {}).get('length')} characters)"
+        elif item["type"] == "needs_email":
+            name += " (needs FEATURE_EMAIL on)"
         (missing if item["type"] == "missing" else invalid).append(name)
     parts = []
     if missing:
