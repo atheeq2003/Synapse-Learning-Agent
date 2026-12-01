@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import json
 import logging
 import re
 import uuid
@@ -12,7 +13,7 @@ from opentelemetry import trace
 from synapse.platform.settings import Settings, load_settings
 from synapse.platform.telemetry import bind_user, user_ref
 from synapse.platform.telemetry import logs as telemetry_logs
-from synapse.platform.telemetry.logs import redact
+from synapse.platform.telemetry.logs import configure_logging, redact
 from tests.telemetry import NINE_FIELDS, LogCapture
 
 log = structlog.get_logger("tests.logs")
@@ -75,6 +76,19 @@ def test_stdlib_loggers_share_the_format(logs: LogCapture) -> None:
         "message",
         "prompt",
         "answer",
+        "dsn",
+        "sentry_dsn",
+        "user_id",
+        "email",
+        "session",
+        "set_cookie",
+        "Set-Cookie",
+        "session_cookie",
+        "apikey",
+        "private_key",
+        "signing_key",
+        "X-Api-Key",
+        "refresh-token",
     ],
 )
 def test_denylisted_key_is_dropped(logs: LogCapture, key: str) -> None:
@@ -109,6 +123,37 @@ def test_email_is_masked_everywhere(logs: LogCapture) -> None:
     (line,) = logs.lines()
     assert line["event"] == "sent to [email]"
     assert line["items"] == ["x [email]", ["[email]"]]
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (
+            "dial postgresql+asyncpg://app:canary@db:5432/synapse",
+            "dial postgresql+asyncpg://[redacted]@db:5432/synapse",
+        ),
+        ("redis://:canary@cache:6379/0", "redis://[redacted]@cache:6379/0"),
+        ("https://canary@sentry.invalid/1", "https://[redacted]@sentry.invalid/1"),
+        ("see https://example.com/a?b=c", "see https://example.com/a?b=c"),
+    ],
+)
+def test_url_credentials_are_masked(logs: LogCapture, value: str, expected: str) -> None:
+    log.info("x", target=value)
+    assert logs.lines()[0]["target"] == expected
+    assert "canary" not in logs.text
+
+
+def test_default_stream_is_stdout(settings: Settings, capsys: pytest.CaptureFixture[str]) -> None:
+    configure_logging(settings)
+    try:
+        log.info("to_stdout")
+        captured = capsys.readouterr()
+    finally:
+        structlog.contextvars.clear_contextvars()
+        configure_logging(settings)
+    (line,) = [json.loads(text) for text in captured.out.splitlines()]
+    assert line["event"] == "to_stdout"
+    assert captured.err == ""
 
 
 def test_matrix_message_text_is_dropped(logs: LogCapture) -> None:

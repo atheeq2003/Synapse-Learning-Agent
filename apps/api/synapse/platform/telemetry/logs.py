@@ -22,12 +22,30 @@ from synapse.platform.settings import Settings
 
 SERVICE: Final = "synapse-api"
 
-# Keys dropped at any depth (compared lower-cased): secrets, and text a user typed or a model wrote.
+# Keys dropped at any depth (lower-cased, `-` as `_`): secrets, personal data, and text a user
+# typed or a model wrote.
 SECRET_KEYS: Final = frozenset(
-    {"password", "token", "api_key", "cookie", "authorization", "secret"}
+    {
+        "password",
+        "token",
+        "api_key",
+        "apikey",
+        "private_key",
+        "cookie",
+        "set_cookie",
+        "session",
+        "authorization",
+        "secret",
+        "dsn",
+        "user_id",
+        "email",
+    }
 )
 MESSAGE_TEXT_KEYS: Final = frozenset({"text", "content", "body", "message", "prompt", "answer"})
-SECRET_SUFFIXES: Final = ("_token", "_password", "_secret")
+SECRET_SUFFIXES: Final = ("_token", "_password", "_secret", "_key", "_dsn", "_cookie")
+# `scheme://user:pass@host`: the credentials part, masked before emails are looked for.
+URL_CREDENTIALS: Final = re.compile(r"(?<![A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]*://)[^/\s@]+@")
+URL_CREDENTIALS_MARK: Final = r"\g<1>[redacted]@"
 EMAIL: Final = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 EMAIL_MARK: Final = "[email]"
 
@@ -55,13 +73,13 @@ def bind_user(user_id: UUID) -> None:
 
 
 def _is_denied(key: object) -> bool:
-    name = str(key).lower()
+    name = str(key).lower().replace("-", "_")
     return name in SECRET_KEYS or name in MESSAGE_TEXT_KEYS or name.endswith(SECRET_SUFFIXES)
 
 
 def _scrub(value: Any) -> Any:
     if isinstance(value, str):
-        return EMAIL.sub(EMAIL_MARK, value)
+        return EMAIL.sub(EMAIL_MARK, URL_CREDENTIALS.sub(URL_CREDENTIALS_MARK, value))
     if isinstance(value, Mapping):
         return {key: _scrub(item) for key, item in value.items() if not _is_denied(key)}
     if isinstance(value, list | tuple | set | frozenset):
@@ -70,7 +88,7 @@ def _scrub(value: Any) -> Any:
 
 
 def redact(_logger: WrappedLogger, _method: str, event_dict: EventDict) -> EventDict:
-    """Drop denylisted keys at any depth and mask email addresses in every string."""
+    """Drop denylisted keys at any depth; mask URL credentials and emails in every string."""
     return {key: _scrub(value) for key, value in event_dict.items() if not _is_denied(key)}
 
 
