@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from synapse.http import health
 from synapse.http.app import create_app
 from synapse.platform.db import migrations_head
+from tests.telemetry import LogCapture
 
 SECRET = "canary: secret detail"
 
@@ -90,3 +91,26 @@ def test_readyz_reports_failures_without_error_text(env: pytest.MonkeyPatch) -> 
         "checks": {"postgres": "fail", "redis": "fail", "schema": "fail"},
     }
     assert "canary" not in response.text
+
+
+def test_failed_checks_are_logged_without_error_text(logs: LogCapture) -> None:
+    check(FakeDatabase(up=False), FakeRedis(), head=None)
+    failed = {line["check"]: line for line in logs.events("readiness_check_failed")}
+    assert failed.keys() == {"postgres", "schema"}
+    assert failed["postgres"]["error"] == "ConnectionRefusedError"
+    assert failed["postgres"]["level"] == "warning"
+    assert "canary" not in logs.text
+
+
+def test_check_that_says_no_is_logged_without_error(logs: LogCapture) -> None:
+    check(FakeDatabase(revision="0000"), FakeRedis())
+    (line,) = logs.events("readiness_check_failed")
+    assert line["check"] == "schema"
+    assert line["error"] is None
+
+
+def test_timed_out_check_is_logged(logs: LogCapture, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(health, "CHECK_TIMEOUT_SECONDS", 0.05)
+    check(FakeDatabase(delay=5), FakeRedis())
+    (line,) = logs.events("readiness_check_failed")
+    assert (line["check"], line["error"]) == ("postgres", "TimeoutError")
