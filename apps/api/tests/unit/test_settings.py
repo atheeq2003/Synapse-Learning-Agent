@@ -410,3 +410,62 @@ def test_missing_email_settings_stop_startup(
     assert entry.main() == 1
     err = capsys.readouterr().err
     assert all(name in err for name in EMAIL_SETTINGS)
+
+
+def test_cookie_settings_default_to_host_only_and_secure(env: pytest.MonkeyPatch) -> None:
+    settings = load_settings()
+    assert settings.cookie_domain is None
+    assert settings.cookie_secure is True
+
+
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_blank_cookie_settings_use_their_defaults(env: pytest.MonkeyPatch, blank: str) -> None:
+    env.setenv("COOKIE_DOMAIN", blank)
+    env.setenv("COOKIE_SECURE", blank)
+    settings = load_settings()
+    assert (settings.cookie_domain, settings.cookie_secure) == (None, True)
+
+
+@pytest.mark.parametrize(
+    ("raw", "stored"),
+    [
+        ("synapse.test", "synapse.test"),
+        (" .Synapse.Test ", ".synapse.test"),
+        ("localhost", "localhost"),
+    ],
+)
+def test_cookie_domain_is_trimmed_and_lower_cased(
+    env: pytest.MonkeyPatch, raw: str, stored: str
+) -> None:
+    env.setenv("COOKIE_DOMAIN", raw)
+    assert load_settings().cookie_domain == stored
+
+
+@pytest.mark.parametrize(
+    "domain",
+    [
+        "https://canary.test",
+        "canary.test:8000",
+        "canary.test/path",
+        "canary test",
+        "-canary.test",
+        "a;b",
+    ],
+)
+def test_cookie_domain_must_be_a_bare_domain(env: pytest.MonkeyPatch, domain: str) -> None:
+    env.setenv("COOKIE_DOMAIN", domain)
+    with pytest.raises(SettingsError) as caught:
+        load_settings()
+    assert str(caught.value) == "Cannot start: invalid settings: COOKIE_DOMAIN. See .env.example."
+    assert "canary" not in "".join(traceback.format_exception(caught.value))
+
+
+def test_cookie_secure_can_be_turned_off(env: pytest.MonkeyPatch) -> None:
+    env.setenv("COOKIE_SECURE", "false")
+    assert load_settings().cookie_secure is False
+
+
+def test_cookie_secure_must_be_a_boolean(env: pytest.MonkeyPatch) -> None:
+    env.setenv("COOKIE_SECURE", "canary")
+    with pytest.raises(SettingsError, match="invalid settings: COOKIE_SECURE"):
+        load_settings()

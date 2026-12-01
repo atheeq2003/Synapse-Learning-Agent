@@ -32,6 +32,8 @@ OPTIONAL_ENV = (
     "WEB_BASE_URL",
     "RESEND_API_KEY",
     "EMAIL_FROM",
+    "COOKIE_DOMAIN",
+    "COOKIE_SECURE",
 )
 # What an instance that sends email needs on top of VALID_ENV.
 EMAIL_ENV = {

@@ -1,5 +1,6 @@
 """The one settings class. Values come only from environment variables."""
 
+import re
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -31,6 +32,8 @@ LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 USER_REF_SECRET_MIN_LENGTH = 32
 OTLP_SCHEMES = ("http", "https")
 WEB_SCHEMES = ("http", "https")
+# A host name, optionally with the leading dot browsers ignore: no scheme, port, path or spaces.
+_COOKIE_DOMAIN = re.compile(r"\.?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*")
 
 
 class SettingsError(Exception):
@@ -86,6 +89,9 @@ class Settings(BaseSettings):
     web_base_url: str | None = Field(default=None, validate_default=True)
     resend_api_key: SecretStr | None = Field(default=None, validate_default=True)
     email_from: str | None = Field(default=None, validate_default=True)
+    # Session cookies. Unset domain: host-only cookies. Secure off only for plain-HTTP local use.
+    cookie_domain: str | None = None
+    cookie_secure: bool = True
 
     @field_validator("*", mode="before")
     @classmethod
@@ -214,6 +220,16 @@ class Settings(BaseSettings):
             return value
         if _resolve(mode, info.data["feature_email"]):
             raise PydanticCustomError("needed_for_email", "Needed when FEATURE_EMAIL is on")
+        return value
+
+    @field_validator("cookie_domain")
+    @classmethod
+    def _is_domain(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip().lower()
+        if not _COOKIE_DOMAIN.fullmatch(value):
+            raise PydanticCustomError("cookie_domain", "Must be a bare domain name")
         return value
 
     def flags(self) -> InstanceFlags:
