@@ -19,10 +19,10 @@ from tests.telemetry import DSN, NINE_FIELDS, FakeTransport, LogCapture
 USER_ID = uuid.UUID("0f0e0d0c-0b0a-4908-8706-050403020100")
 CANARIES = {
     "email": "learner.canary@example.com",
-    "password": "pw-canary-hunter2",
+    "password": "pw-canary-hunter2",  # gitleaks:allow (fake canary)
     "token": "tok-canary-7f3a",
     "message text": "why does my canary gradient vanish",
-    "query token": "qtok-canary-91b2",
+    "query token": "qtok-canary-91b2",  # gitleaks:allow (fake canary)
     "user id": str(USER_ID),
     "user id hex": USER_ID.hex,
 }
