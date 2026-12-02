@@ -130,6 +130,25 @@ A provider is on when both its client id and secret are set (`GITHUB_CLIENT_ID`,
   subdomains. `COOKIE_SECURE=false` is only for a local setup over plain HTTP; browsers drop
   `Secure` cookies there.
 
+## Audit log and rate limits
+
+- **Audit log.** `audit_events` records sign-in success and failure, session created and revoked,
+  password changed, and OAuth linked: time, event type, actor (a user id, or null when the attempt
+  names no account), result and a keyed hash of the client IP. Never an email, a raw IP or text.
+  `audit.service.record` is the only writer; event types are the enum in `audit/core/events.py`.
+  The app role has `SELECT` and `INSERT` only, so Postgres refuses `UPDATE`, `DELETE` and
+  `TRUNCATE`; a user sees only their own rows. Success rows commit with the change; a refused
+  sign-in is written in a transaction of its own.
+- **Rate limits.** Sign-in, sign-up, password reset and confirmation resend are limited per client
+  IP and, where the body has an email, per address (`config/limits.yaml`, one rule per route and
+  subject; a mistake stops startup naming it). Over the limit: 429 `rate_limited` with
+  `Retry-After` in seconds. Redis holds a sliding window per subject under
+  `syn:rl:<route>:<ip|account>:<hash>`; only keyed hashes are used. If Redis cannot be reached the
+  request goes through and `rate_limit_unavailable` is logged.
+- **Client IP.** `TRUSTED_PROXY_HOPS` says how many proxies sit in front of the API (Railway: 1).
+  The client is the entry that many places from the right of `X-Forwarded-For`; with 0 the header
+  is ignored. `LIMITS_FILE` swaps in another limits file (the tests use one).
+
 ## Isolation between users
 
 - **Every route is classified.** `tests/integration/isolation.py` lists each served route as

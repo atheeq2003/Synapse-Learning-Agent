@@ -343,7 +343,7 @@
     },
     "/v1/auth/confirm-email/resend": {
       "post": {
-        "description": "Email a new confirmation link, if the address has an unconfirmed account.",
+        "description": "Email a new confirmation link, if the address has an unconfirmed account.\n\n429 `rate_limited` above the per-IP or per-address limit.",
         "operationId": "resend_confirmation",
         "requestBody": {
           "content": {
@@ -498,7 +498,7 @@
     },
     "/v1/auth/password-reset": {
       "post": {
-        "description": "Email a password reset link, if the address has an account.",
+        "description": "Email a password reset link, if the address has an account.\n\n429 `rate_limited` above the per-IP or per-address limit.",
         "operationId": "request_password_reset",
         "requestBody": {
           "content": {
@@ -568,7 +568,7 @@
     },
     "/v1/auth/sign-in": {
       "post": {
-        "description": "Start a session: sets the `synapse_session` and `synapse_csrf` cookies.\n\n401 `invalid_credentials` for an unknown address or a wrong password alike.",
+        "description": "Start a session: sets the `synapse_session` and `synapse_csrf` cookies.\n\n401 `invalid_credentials` for an unknown address or a wrong password alike; 429\n`rate_limited` above the per-IP or per-address limit. Every refusal is audited.",
         "operationId": "sign_in",
         "requestBody": {
           "content": {
@@ -651,7 +651,7 @@
     },
     "/v1/auth/sign-up": {
       "post": {
-        "description": "Create an account. A confirmation link is emailed when the instance sends email.",
+        "description": "Create an account. A confirmation link is emailed when the instance sends email.\n\n429 `rate_limited` above the per-IP limit.",
         "operationId": "sign_up",
         "requestBody": {
           "content": {

@@ -36,6 +36,8 @@ export interface paths {
         /**
          * Resend Confirmation
          * @description Email a new confirmation link, if the address has an unconfirmed account.
+         *
+         *     429 `rate_limited` above the per-IP or per-address limit.
          */
         post: operations["resend_confirmation"];
         delete?: never;
@@ -100,6 +102,8 @@ export interface paths {
         /**
          * Request Password Reset
          * @description Email a password reset link, if the address has an account.
+         *
+         *     429 `rate_limited` above the per-IP or per-address limit.
          */
         post: operations["request_password_reset"];
         delete?: never;
@@ -141,7 +145,8 @@ export interface paths {
          * Sign In
          * @description Start a session: sets the `synapse_session` and `synapse_csrf` cookies.
          *
-         *     401 `invalid_credentials` for an unknown address or a wrong password alike.
+         *     401 `invalid_credentials` for an unknown address or a wrong password alike; 429
+         *     `rate_limited` above the per-IP or per-address limit. Every refusal is audited.
          */
         post: operations["sign_in"];
         delete?: never;
@@ -182,6 +187,8 @@ export interface paths {
         /**
          * Sign Up
          * @description Create an account. A confirmation link is emailed when the instance sends email.
+         *
+         *     429 `rate_limited` above the per-IP limit.
          */
         post: operations["sign_up"];
         delete?: never;
