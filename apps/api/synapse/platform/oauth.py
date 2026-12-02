@@ -11,6 +11,7 @@ addresses, so none of it is kept.
 
 import hashlib
 import json
+import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Final
@@ -154,7 +155,7 @@ class OAuthClient:
         self, provider: OAuthProviderName, link_user_id: UUID | None
     ) -> tuple[str, str]:
         """The URL to send the browser to, and the state to put in the browser's cookie."""
-        state = generate_token(32)
+        state = secrets.token_urlsafe(32)
         verifier = generate_token(48)
         async with self._client(provider) as client:
             url, _ = client.create_authorization_url(
