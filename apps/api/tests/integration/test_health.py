@@ -18,7 +18,7 @@ def get(stack: Stack, path: str, **overrides: str) -> tuple[int, object]:
 
 
 def test_ready_when_everything_is_up(stack: Stack) -> None:
-    assert get(stack, "/readyz") == (200, {"status": "ok", "checks": ALL_OK})
+    assert get(stack, "/readyz") == (200, {"status": "ok", "release": "dev", "checks": ALL_OK})
 
 
 def test_livez_is_ok(stack: Stack) -> None:
@@ -28,14 +28,14 @@ def test_livez_is_ok(stack: Stack) -> None:
 def test_postgres_down_is_not_ready(stack: Stack) -> None:
     checks = {"postgres": "fail", "redis": "ok", "schema": "fail"}
     status = get(stack, "/readyz", database_url=CLOSED_POSTGRES)
-    assert status == (503, {"status": "fail", "checks": checks})
+    assert status == (503, {"status": "fail", "release": "dev", "checks": checks})
 
 
 def test_redis_down_is_not_ready_but_alive(stack: Stack) -> None:
     checks = {"postgres": "ok", "redis": "fail", "schema": "ok"}
     assert get(stack, "/readyz", redis_url=CLOSED_REDIS) == (
         503,
-        {"status": "fail", "checks": checks},
+        {"status": "fail", "release": "dev", "checks": checks},
     )
     assert get(stack, "/livez", redis_url=CLOSED_REDIS) == (200, {"status": "ok"})
 

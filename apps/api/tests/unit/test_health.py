@@ -88,6 +88,7 @@ def test_readyz_reports_failures_without_error_text(env: pytest.MonkeyPatch) -> 
     assert response.status_code == 503
     assert response.json() == {
         "status": "fail",
+        "release": "dev",
         "checks": {"postgres": "fail", "redis": "fail", "schema": "fail"},
     }
     assert "canary" not in response.text
