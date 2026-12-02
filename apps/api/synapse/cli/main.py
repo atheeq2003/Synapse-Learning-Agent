@@ -12,6 +12,7 @@ from sqlalchemy.exc import DBAPIError
 
 from synapse.cli.smoke import main as smoke_main
 from synapse.identity.core.emails import normalize
+from synapse.platform.llm.prompt_check import DEFAULT_BASE, PromptCheckError, check_prompts
 from synapse.platform.maint import delete_user, migrate_url_from_env
 from synapse.platform.roles import bootstrap_roles
 from synapse.platform.settings import SettingsError, load_settings
@@ -37,6 +38,18 @@ def _parser() -> argparse.ArgumentParser:
         help="sign up, sign in and read /v1/me on a running API "
         "(env API_BASE_URL, SMOKE_EMAIL, SMOKE_PASSWORD, optional WEB_BASE_URL)",
     )
+    prompts = groups.add_parser("prompts", help="check the versioned prompt files")
+    prompt_actions = prompts.add_subparsers(dest="action", required=True, metavar="ACTION")
+    check = prompt_actions.add_parser(
+        "check",
+        help="prompt files parse and none was edited since the base (a change is a new version)",
+    )
+    check.add_argument(
+        "--base", default=DEFAULT_BASE, help=f"compare with this ref ({DEFAULT_BASE})"
+    )
+    check.add_argument(
+        "--skip-history", action="store_true", help="only check the files, not what changed"
+    )
     openapi = groups.add_parser(
         "openapi", help="print the OpenAPI document (needs no settings or services)"
     )
@@ -50,6 +63,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _openapi(args.output)
     if args.group == "smoke":
         return smoke_main(os.environ)
+    if args.group == "prompts":
+        return _check_prompts(None if args.skip_history else args.base)
     if args.group == "maint":
         return _delete_user(args.email)
     return _bootstrap_roles()
@@ -69,6 +84,19 @@ def _openapi(output: Path | None) -> int:
     else:
         output.write_text(document, encoding="utf-8", newline="\n")
     return 0
+
+
+def _check_prompts(base: str | None) -> int:
+    try:
+        problems = check_prompts(base=base)
+    except PromptCheckError as error:
+        print(error, file=sys.stderr)
+        return 2
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    if not problems:
+        print("Prompt files are fine.")
+    return 1 if problems else 0
 
 
 def _delete_user(email: str) -> int:

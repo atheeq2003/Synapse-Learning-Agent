@@ -27,12 +27,24 @@ jobs:
         working-directory: apps/api
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The prompt check compares with the base branch.
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v10.4.0
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy
       - run: uv run lint-imports
+      - name: Prompt files parse and no existing version was edited
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ -n "$BASE_REF" ]; then
+            uv run synapse prompts check --base "origin/$BASE_REF"
+          else
+            uv run synapse prompts check --skip-history
+          fi
 
   api-test:
     name: api-test
