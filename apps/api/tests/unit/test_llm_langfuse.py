@@ -144,6 +144,8 @@ def test_finishing_fails_quietly_when_the_update_raises(logs: LogCapture) -> Non
     recorder(client).start(INFO).finish(OK)
     assert len(logs.events("llm_trace_failed")) == 1
     assert "canary" not in logs.text
+    # The observation is still ended, so it is not left open in Langfuse.
+    assert client.observation.ended == 1
 
 
 def test_noop_recorder_does_nothing() -> None:

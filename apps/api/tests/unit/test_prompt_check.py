@@ -91,7 +91,6 @@ def test_a_base_that_looks_like_an_option_is_refused(repo: Path) -> None:
 def test_the_command_exits_one_on_an_edit_and_zero_on_an_addition(
     repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr("synapse.platform.llm.prompt_check.DEFAULT_ROOT", repo)
     monkeypatch.setattr(
         "synapse.cli.main.check_prompts",
         lambda base: check_prompts(repo, base=base),

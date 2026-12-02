@@ -23,6 +23,10 @@ class Facts(BaseModel):
     points: list[str]
 
 
+class Tags(BaseModel):
+    labels: dict[str, int]
+
+
 class Inner(BaseModel):
     mastery_level: int
 
@@ -75,6 +79,7 @@ def schemas(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
     module = types.ModuleType(SCHEMAS_MODULE)
     module.Facts = Facts  # type: ignore[attr-defined]
     module.Graded = Graded  # type: ignore[attr-defined]
+    module.Tags = Tags  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, SCHEMAS_MODULE, module)
     return module
 

@@ -29,8 +29,14 @@ def status_error(cls: type[anthropic.APIStatusError], status: int) -> anthropic.
 
 
 class Stream:
-    def __init__(self, parts: list[str], usage: Usage, fail: Exception | None = None) -> None:
-        self.parts, self.usage, self.fail = parts, usage, fail
+    def __init__(
+        self,
+        parts: list[str],
+        usage: Usage,
+        fail: Exception | None = None,
+        stop_reason: str = "end_turn",
+    ) -> None:
+        self.parts, self.usage, self.fail, self.stop_reason = parts, usage, fail, stop_reason
 
     async def __aenter__(self) -> "Stream":
         return self
@@ -50,9 +56,10 @@ class Stream:
 
     async def get_final_message(self) -> Any:
         return SimpleNamespace(
+            stop_reason=self.stop_reason,
             usage=SimpleNamespace(
                 input_tokens=self.usage.input_tokens, output_tokens=self.usage.output_tokens
-            )
+            ),
         )
 
 
@@ -85,6 +92,7 @@ async def test_complete_joins_text_blocks_and_reads_usage() -> None:
             SimpleNamespace(type="tool_use", text="ignored"),
             SimpleNamespace(type="text", text="world"),
         ],
+        stop_reason="end_turn",
         usage=SimpleNamespace(input_tokens=11, output_tokens=7),
     )
     messages = StubMessages(answer)
@@ -99,7 +107,9 @@ async def test_complete_joins_text_blocks_and_reads_usage() -> None:
 
 
 async def test_no_system_text_is_left_out() -> None:
-    answer = SimpleNamespace(content=[], usage=SimpleNamespace(input_tokens=1, output_tokens=0))
+    answer = SimpleNamespace(
+        content=[], stop_reason="end_turn", usage=SimpleNamespace(input_tokens=1, output_tokens=0)
+    )
     messages = StubMessages(answer)
     request = LlmRequest("m", None, (Message("user", "hi"),), 10, "p@v1")
     await adapter(messages).complete(request)
@@ -136,6 +146,33 @@ async def test_provider_failures_become_a_fixed_reason(
     assert LEAK not in str(caught.value)
     assert caught.value.__cause__ is None
     assert caught.value.__suppress_context__
+
+
+@pytest.mark.parametrize(
+    ("stop_reason", "reason"), [("max_tokens", "truncated"), ("refusal", "refused")]
+)
+async def test_a_cut_off_or_refused_answer_is_an_error_that_keeps_its_usage(
+    stop_reason: str, reason: str
+) -> None:
+    answer = SimpleNamespace(
+        content=[SimpleNamespace(type="text", text="partial")],
+        stop_reason=stop_reason,
+        usage=SimpleNamespace(input_tokens=9, output_tokens=4),
+    )
+    with pytest.raises(LlmProviderError) as caught:
+        await adapter(StubMessages(answer)).complete(REQUEST)
+    assert str(caught.value) == f"llm_provider: {reason}"
+    assert caught.value.usage == Usage(9, 4)
+
+
+async def test_a_cut_off_stream_is_an_error_after_its_text() -> None:
+    messages = StubMessages()
+    messages.streams.append(Stream(["a"], Usage(3, 2), stop_reason="max_tokens"))
+    stream = adapter(messages).stream(REQUEST)
+    assert (await anext(stream)).text == "a"
+    with pytest.raises(LlmProviderError, match="truncated") as caught:
+        await anext(stream)
+    assert caught.value.usage == Usage(3, 2)
 
 
 async def test_stream_failure_becomes_a_fixed_reason() -> None:

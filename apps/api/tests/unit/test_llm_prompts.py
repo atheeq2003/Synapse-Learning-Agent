@@ -2,7 +2,7 @@ import types
 from pathlib import Path
 
 import pytest
-from pydantic import BaseModel
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from synapse.platform.llm.errors import LlmPromptError
 from synapse.platform.llm.prompt_check import check_prompts
@@ -147,6 +147,48 @@ def test_a_prompt_file_with_windows_line_endings_loads(tmp_path: Path) -> None:
     # write_text already uses the platform's line ending; make it CRLF everywhere.
     path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
     assert PromptStore(tmp_path).get("greet@v1").body == "Hello.\nBye."
+
+
+class Aliased(BaseModel):
+    note: str = Field(alias="due_date")
+
+
+class Camel(BaseModel):
+    dueDate: str  # noqa: N815 - the camelCase name is the point
+    masteryLevel: int  # noqa: N815
+
+
+class Plural(BaseModel):
+    states: list[str]
+
+
+class Choices(BaseModel):
+    note: str = Field(validation_alias=AliasChoices("text", "learnedFlag"))
+
+
+class Open(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    title: str
+
+
+class OpenInside(BaseModel):
+    items: list[Open]
+
+
+def test_aliases_camel_case_plurals_and_open_models_do_not_hide_state() -> None:
+    assert forbidden_fields(Aliased) == ["note"]
+    assert forbidden_fields(Camel) == ["dueDate", "masteryLevel"]
+    assert forbidden_fields(Plural) == ["states"]
+    assert forbidden_fields(Choices) == ["note"]
+    assert forbidden_fields(Open) == ["<extra keys allowed>"]
+    assert forbidden_fields(OpenInside) == ["items.<extra keys allowed>"]
+
+
+def test_words_that_only_contain_a_forbidden_word_pass() -> None:
+    model = type(
+        "M", (BaseModel,), {"__annotations__": {"address": str, "statement": str, "dueness": str}}
+    )
+    assert forbidden_fields(model) == []
 
 
 def test_labels_a_question_may_carry_are_content_not_state() -> None:

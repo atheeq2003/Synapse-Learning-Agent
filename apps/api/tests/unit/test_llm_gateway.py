@@ -17,7 +17,7 @@ from synapse.platform.llm.errors import (
 from synapse.platform.llm.gateway import LlmGateway
 from synapse.platform.llm.langfuse import NoopRecorder
 from synapse.platform.llm.prompts import PromptStore
-from tests.llm import GOOD_SCHEMA, Facts, FakeRecorder, Graded, config, gateway, write_prompt
+from tests.llm import GOOD_SCHEMA, Facts, FakeRecorder, Graded, Tags, config, gateway, write_prompt
 from tests.telemetry import LogCapture
 
 pytestmark = pytest.mark.anyio
@@ -31,6 +31,7 @@ def root(tmp_path: Path, schemas: types.ModuleType) -> Path:
     write_prompt(tmp_path, "facts", 1, "Give facts about {{topic}}.", schema=GOOD_SCHEMA)
     write_prompt(tmp_path, "plain", 1, "Say hi.", role="large")
     write_prompt(tmp_path, "graded", 1, "Grade it.", schema="synapse.fake_schemas.Graded")
+    write_prompt(tmp_path, "tags", 1, "Tag it.", schema="synapse.fake_schemas.Tags")
     return tmp_path
 
 
@@ -165,13 +166,60 @@ async def test_provider_error_is_recorded_and_carries_no_provider_text(root: Pat
     )
 
 
-async def test_unexpected_error_is_recorded_by_class_only(root: Path) -> None:
+async def test_unexpected_error_is_recorded_by_class_only_and_raised_without_its_text(
+    root: Path,
+) -> None:
     recorder = FakeRecorder()
-    with pytest.raises(ValueError):
+    with pytest.raises(LlmProviderError) as caught:
         await gateway(root, recorder, Surprising()).generate("plain@v1")
+    assert str(caught.value) == "llm_provider: unexpected"
+    assert SECRET_TEXT not in repr(caught.value)
+    assert caught.value.__cause__ is None
+    assert caught.value.__suppress_context__
     code = recorder.only.results[0].error_code
     assert code == "unexpected: ValueError"
     assert SECRET_TEXT not in str(code)
+
+
+async def test_a_truncated_answer_is_an_error_but_still_costs(root: Path) -> None:
+    class Truncated:
+        async def complete(self, request: LlmRequest) -> Completion:
+            raise LlmProviderError("truncated", Usage(100, 50))
+
+        def stream(self, request: LlmRequest) -> AsyncGenerator[Chunk]:
+            raise NotImplementedError
+
+    recorder = FakeRecorder()
+    with pytest.raises(LlmProviderError, match="truncated"):
+        await gateway(root, recorder, Truncated()).generate("plain@v1")
+    done = recorder.only.results[0]
+    assert done.error_code == "llm_provider: truncated"
+    assert done.usage == Usage(100, 50)
+    assert done.cost_micro_usd == 700
+
+
+async def test_a_failed_call_marks_its_span_as_an_error(
+    root: Path, spans: InMemorySpanExporter
+) -> None:
+    from opentelemetry.trace import StatusCode
+
+    with pytest.raises(LlmProviderError):
+        await gateway(root, FakeRecorder(), Failing()).generate("plain@v1")
+    await gateway(root, FakeRecorder(), FixtureAdapter({"plain@v1": "ok"})).generate("plain@v1")
+    failed, ok = [s for s in spans.get_finished_spans() if s.name == "llm.call"]
+    assert failed.status.status_code == StatusCode.ERROR
+    assert ok.status.status_code == StatusCode.UNSET
+
+
+async def test_invalid_output_paths_stop_before_keys_the_model_wrote(root: Path) -> None:
+    answer = json.dumps({"labels": {"canary-key-the-model-chose": "not a number"}})
+    recorder = FakeRecorder()
+    with pytest.raises(LlmOutputInvalid) as caught:
+        await gateway(root, recorder, FixtureAdapter({"tags@v1": answer})).structured(
+            Tags, "tags@v1"
+        )
+    assert str(caught.value) == "llm_output_invalid: Tags at labels"
+    assert "canary" not in str(recorder.only.results[0].error_code)
 
 
 async def test_stream_yields_text_then_one_result_and_one_generation(root: Path) -> None:
@@ -189,7 +237,9 @@ async def test_stream_yields_text_then_one_result_and_one_generation(root: Path)
     assert done.cost_micro_usd == final.cost_micro_usd
 
 
-async def test_stream_closed_early_still_records_the_generation(root: Path) -> None:
+async def test_stream_closed_early_still_records_the_generation_with_its_usage(
+    root: Path,
+) -> None:
     recorder = FakeRecorder()
     gw = gateway(root, recorder, FixtureAdapter({"plain@v1": "x" * 100}))
     stream = gw.stream("plain@v1")
@@ -198,6 +248,42 @@ async def test_stream_closed_early_still_records_the_generation(root: Path) -> N
     await stream.aclose()
     done = recorder.only.results[0]
     assert (done.outcome, done.error_code) == ("error", "cancelled")
+    # The provider bills what it generated, so the usage is read on and recorded.
+    assert done.usage is not None
+    assert done.usage.output_tokens > 0
+    assert done.cost_micro_usd is not None
+
+
+class Watched:
+    """A streaming adapter that notes when its generator is closed."""
+
+    def __init__(self) -> None:
+        self.closed = False
+
+    async def complete(self, request: LlmRequest) -> Completion:
+        raise NotImplementedError
+
+    async def stream(self, request: LlmRequest) -> AsyncGenerator[Chunk]:
+        try:
+            yield Chunk(text="one")
+            yield Chunk(text="two")
+            yield Chunk(usage=Usage(3, 3))
+        finally:
+            self.closed = True
+
+
+async def test_a_stream_that_fails_in_the_consumer_closes_the_provider_stream(
+    root: Path,
+) -> None:
+    adapter = Watched()
+    recorder = FakeRecorder()
+    stream = gateway(root, recorder, adapter).stream("plain@v1")
+    assert (await anext(stream)).text == "one"
+    assert not adapter.closed
+    with pytest.raises(LlmProviderError, match="unexpected"):
+        await stream.athrow(RuntimeError("consumer gave up"))
+    assert adapter.closed
+    assert recorder.only.results[0].error_code == "unexpected: RuntimeError"
 
 
 async def test_stream_error_keeps_what_was_known(root: Path) -> None:
@@ -225,17 +311,22 @@ async def test_messages_make_the_prompt_the_system_text(root: Path) -> None:
     assert seen[0].max_tokens == 1024
 
 
-async def test_missing_provider_adapter_is_a_config_error(root: Path) -> None:
+async def test_missing_provider_adapter_is_a_config_error(
+    root: Path, spans: InMemorySpanExporter
+) -> None:
+    recorder = FakeRecorder()
     gw = LlmGateway(
         config=config(),
         prompts=PromptStore(root),
         adapters={},
-        recorder=NoopRecorder(),
+        recorder=recorder,
         trace_text=False,
     )
     with pytest.raises(LlmConfigError, match="provider fixture is not set up"):
         await gw.generate("plain@v1")
     # Refused before a span or a Langfuse generation starts.
+    assert recorder.generations == []
+    assert [s for s in spans.get_finished_spans() if s.name == "llm.call"] == []
 
 
 @pytest.mark.parametrize(("trace_text", "expect_text"), [(False, False), (True, True)])
