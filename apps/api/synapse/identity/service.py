@@ -24,6 +24,9 @@ from synapse.identity.core.tokens import TokenPurpose
 from synapse.identity.errors import (
     EmailNotConfirmedError,
     InvalidCredentialsError,
+    OAuthAccountInUseError,
+    OAuthEmailInUseError,
+    OAuthFailedError,
     TokenExpiredError,
     TokenInvalidError,
     TokenUsedError,
@@ -85,6 +88,12 @@ async def user_for_session(database: Database, token: str) -> UUID | None:
     answer; `authenticate` decides whether the session works."""
     with tracer.start_as_current_span("identity.user_for_session"):
         return await repository.user_id_by_session(database, hash_token(token))
+
+
+async def user_for_oauth(database: Database, provider: str, subject: str) -> UUID | None:
+    """The account a provider account is linked to, or None."""
+    with tracer.start_as_current_span("identity.user_for_oauth"):
+        return await repository.user_id_by_oauth(database, provider, subject)
 
 
 async def reject_sign_in(password: str) -> NoReturn:
@@ -207,23 +216,86 @@ async def sign_in(
     """
     with tracer.start_as_current_span("identity.sign_in"):
         user = await repository.get_user(uow.session, uow.scope.user_id)
-        if user is None:
+        if user is None or user.password_hash is None:
+            # No password to check (an account made through a provider) looks like no account.
             await reject_sign_in(password)
         bind_user(user.id)
         if not await verify_password(user.password_hash, password):
             log.info("sign_in_failed")
             raise InvalidCredentialsError
-        token = new_token()
-        await repository.insert_session(
-            uow.session,
-            session_id=new_id(),
-            user_id=user.id,
-            digest=hash_token(token),
-            user_agent=None if user_agent is None else user_agent[:USER_AGENT_MAX_LENGTH],
-            now=now,
-        )
-        log.info("session_created")
+        token = await _open_session(uow, user_agent=user_agent, now=now)
         return SignedIn(token=token, account=_account(user))
+
+
+async def oauth_sign_in(
+    uow: UnitOfWork, *, provider: str, user_agent: str | None, now: datetime
+) -> SignedIn:
+    """Start a session for the account `uow` is scoped to, which has linked this provider."""
+    with tracer.start_as_current_span("identity.oauth_sign_in"):
+        user = await repository.get_user(uow.session, uow.scope.user_id)
+        if user is None:
+            raise OAuthFailedError
+        bind_user(user.id)
+        token = await _open_session(uow, user_agent=user_agent, now=now)
+        log.info("oauth_signed_in", provider=provider)
+        return SignedIn(token=token, account=_account(user))
+
+
+async def oauth_sign_up(
+    uow: UnitOfWork,
+    *,
+    provider: str,
+    subject: str,
+    email: str,
+    email_verified: bool,
+    user_agent: str | None,
+    now: datetime,
+    links: Links | None,
+) -> tuple[SignedIn, EmailMessage | None]:
+    """Create the account `uow` is scoped to from a provider profile, and sign it in.
+
+    An address that already has an account is refused, whatever the provider says about it: it
+    links only after the owner signs in with their existing method. A provider that does not
+    vouch for the address leaves the account unconfirmed, as after a password sign-up (confirmed
+    at once when the instance sends no email).
+    """
+    email = emails.normalize(email)
+    if not emails.is_valid(email):
+        log.info("oauth_failed", provider=provider)
+        raise OAuthFailedError
+    with tracer.start_as_current_span("identity.oauth_sign_up"):
+        user_id = uow.scope.user_id
+        created = await repository.insert_user(
+            uow.session, user_id=user_id, email=email, password_hash=None, now=now
+        )
+        if not created:
+            # No user_ref: the id chosen for this request belongs to no account.
+            log.info("oauth_email_in_use", provider=provider)
+            raise OAuthEmailInUseError
+        bind_user(user_id)
+        await _link(uow, provider=provider, subject=subject, now=now)
+        confirmed = email_verified or links is None
+        message = None
+        if confirmed:
+            await repository.confirm_email(uow.session, user_id, now)
+        elif links is not None:
+            token = await _issue_token(uow, "confirm_email", now)
+            message = mail.confirmation(email, links.confirm(token))
+        session_token = await _open_session(uow, user_agent=user_agent, now=now)
+        log.info("oauth_signed_up", provider=provider)
+        account = Account(id=user_id, email=email, email_confirmed=confirmed, created_at=now)
+        return SignedIn(token=session_token, account=account), message
+
+
+async def link_oauth(uow: UnitOfWork, *, provider: str, subject: str, now: datetime) -> None:
+    """Link a provider account to the signed-in user `uow` is scoped to.
+
+    One linked to someone else, or a second account of the same provider, is
+    `OAuthAccountInUseError`.
+    """
+    with tracer.start_as_current_span("identity.link_oauth"):
+        await _link(uow, provider=provider, subject=subject, now=now)
+        log.info("oauth_linked", provider=provider)
 
 
 async def authenticate(uow: UnitOfWork, *, token: str, now: datetime) -> UUID | None:
@@ -262,6 +334,34 @@ async def me(uow: UnitOfWork) -> Account:
         if user is None:
             raise NotFoundError
         return _account(user)
+
+
+async def _open_session(uow: UnitOfWork, *, user_agent: str | None, now: datetime) -> str:
+    """Insert a session for the account `uow` is scoped to; the token for its cookie."""
+    token = new_token()
+    await repository.insert_session(
+        uow.session,
+        session_id=new_id(),
+        user_id=uow.scope.user_id,
+        digest=hash_token(token),
+        user_agent=None if user_agent is None else user_agent[:USER_AGENT_MAX_LENGTH],
+        now=now,
+    )
+    log.info("session_created")
+    return token
+
+
+async def _link(uow: UnitOfWork, *, provider: str, subject: str, now: datetime) -> None:
+    linked = await repository.insert_oauth_account(
+        uow.session,
+        account_id=new_id(),
+        user_id=uow.scope.user_id,
+        provider=provider,
+        subject=subject,
+        now=now,
+    )
+    if not linked:  # taken by another account, or this user already has one for the provider
+        raise OAuthAccountInUseError
 
 
 def _account(user: UserRow) -> Account:

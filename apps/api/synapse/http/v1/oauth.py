@@ -1,0 +1,161 @@
+"""`/v1/auth/oauth/{provider}`: sign in with GitHub or Google, or link one to a signed-in account.
+
+Both routes are visited by the browser itself (a redirect out, a redirect back), so they answer
+with redirects, not JSON; a failure is still a problem+json body. `start` sends the browser to the
+provider. If the browser holds a working session the flow is a *link* for that user; otherwise it
+is a sign-in or sign-up. `callback` checks the `state` against the cookie `start` set and against
+Redis (single use), reads the provider's profile and then either links, signs in or signs up.
+
+An email that already has an account is never linked on the provider's word: the person signs in
+with their existing method first, then runs this flow again.
+"""
+
+import hmac
+from dataclasses import dataclass
+from typing import Annotated, Final
+
+import structlog
+from fastapi import APIRouter, Query, Request, Response
+from fastapi.responses import RedirectResponse
+from starlette.background import BackgroundTask
+
+from synapse.errors import NotFoundError
+from synapse.http.effects import effects
+from synapse.http.session import now, session_user, set_session_cookies
+from synapse.http.v1.auth import links_for
+from synapse.identity import service
+from synapse.identity.errors import OAuthAccountInUseError, OAuthFailedError
+from synapse.platform.db import Database
+from synapse.platform.email import send_quietly
+from synapse.platform.ids import new_id
+from synapse.platform.oauth import OAuthClient, OAuthError
+from synapse.platform.settings import OAuthProviderName, Settings
+
+STATE_COOKIE: Final = "synapse_oauth_state"
+STATE_COOKIE_PATH: Final = "/v1/auth/oauth"
+STATE_COOKIE_MAX_AGE: Final = 600
+
+log = structlog.get_logger("synapse.http")
+
+router = APIRouter(prefix="/auth/oauth")
+
+
+@dataclass(frozen=True, slots=True)
+class _Parts:
+    settings: Settings
+    database: Database
+    client: OAuthClient
+    provider: OAuthProviderName
+
+
+def _parts(request: Request, provider: str) -> _Parts:
+    """The provider if this instance has it on; 404 otherwise (off and unknown look alike)."""
+    client: OAuthClient = request.app.state.oauth
+    if not client.is_on(provider):
+        raise NotFoundError
+    name: OAuthProviderName = "github" if provider == "github" else "google"
+    return _Parts(request.app.state.settings, request.app.state.database, client, name)
+
+
+@router.get(
+    "/{provider}/start", status_code=302, response_class=Response, openapi_extra=effects("write")
+)
+async def start(provider: str, request: Request) -> Response:
+    """Send the browser to the provider. With a working session, the flow links the provider to
+    that account."""
+    parts = _parts(request, provider)
+    link_user_id = await session_user(request)
+    url, state = await parts.client.start(parts.provider, link_user_id)
+    log.info("oauth_started", provider=parts.provider, link=link_user_id is not None)
+    response = RedirectResponse(url, status_code=302)
+    response.set_cookie(
+        STATE_COOKIE,
+        state,
+        max_age=STATE_COOKIE_MAX_AGE,
+        path=STATE_COOKIE_PATH,
+        secure=parts.settings.cookie_secure,
+        httponly=True,
+        samesite="lax",
+    )
+    return response
+
+
+@router.get(
+    "/{provider}/callback", status_code=303, response_class=Response, openapi_extra=effects("write")
+)
+async def callback(
+    provider: str,
+    request: Request,
+    code: Annotated[str | None, Query(max_length=2048)] = None,
+    state: Annotated[str | None, Query(max_length=512)] = None,
+    error: Annotated[str | None, Query(max_length=256)] = None,
+) -> Response:
+    """Finish the flow the provider sent the browser back from.
+
+    400 `oauth_failed` for anything that is not a clean, fresh, matching answer; 409
+    `oauth_email_in_use` when the address has an account that has not linked this provider.
+    """
+    parts = _parts(request, provider)
+    cookie = request.cookies.get(STATE_COOKIE)
+    if error or not code or not state or not cookie or not _same(state, cookie):
+        log.info("oauth_failed", provider=parts.provider)
+        raise OAuthFailedError
+    try:
+        profile, flow = await parts.client.finish(parts.provider, code=code, state=state)
+    except OAuthError:
+        log.info("oauth_failed", provider=parts.provider)
+        raise OAuthFailedError from None
+
+    destination = parts.settings.web_base_url or "/"
+    response = RedirectResponse(destination, status_code=303)
+    response.delete_cookie(
+        STATE_COOKIE,
+        path=STATE_COOKIE_PATH,
+        secure=parts.settings.cookie_secure,
+        httponly=True,
+        samesite="lax",
+    )
+    owner = await service.user_for_oauth(parts.database, parts.provider, profile.subject)
+
+    if flow.link_user_id is not None:
+        # The session that started the link must still be the one asking, or anyone holding a
+        # callback URL could attach their provider account to someone else's sign-in.
+        if await session_user(request) != flow.link_user_id:
+            log.info("oauth_failed", provider=parts.provider)
+            raise OAuthFailedError
+        if owner is None:
+            async with parts.database.user_tx(flow.link_user_id) as uow:
+                await service.link_oauth(
+                    uow, provider=parts.provider, subject=profile.subject, now=now()
+                )
+        elif owner != flow.link_user_id:
+            raise OAuthAccountInUseError
+        return response  # already linked to this user: nothing to change
+
+    agent = request.headers.get("user-agent")
+    message = None
+    if owner is not None:
+        async with parts.database.user_tx(owner) as uow:
+            signed_in = await service.oauth_sign_in(
+                uow, provider=parts.provider, user_agent=agent, now=now()
+            )
+    else:
+        async with parts.database.user_tx(new_id()) as uow:
+            signed_in, message = await service.oauth_sign_up(
+                uow,
+                provider=parts.provider,
+                subject=profile.subject,
+                email=profile.email,
+                email_verified=profile.email_verified,
+                user_agent=agent,
+                now=now(),
+                links=links_for(parts.settings),
+            )
+    set_session_cookies(response, parts.settings, signed_in.token)
+    # After the response, so a slow mail provider changes neither the answer nor its timing.
+    response.background = BackgroundTask(send_quietly, request.app.state.mailer, message)
+    return response
+
+
+def _same(left: str, right: str) -> bool:
+    return hmac.compare_digest(left.encode("utf-8"), right.encode("utf-8"))

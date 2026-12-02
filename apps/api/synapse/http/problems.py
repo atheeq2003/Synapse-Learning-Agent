@@ -30,6 +30,7 @@ VALIDATION_FAILED: Final = "validation_failed"
 # The one place an error code gets its HTTP status. Every `DomainError` subclass's code must be
 # here (a unit test checks); HTTP-level codes are here so their status never drifts either.
 STATUS_BY_CODE: Final[Mapping[str, int]] = {
+    "oauth_failed": 400,
     "token_invalid": 400,
     "token_expired": 400,
     "token_used": 400,
@@ -39,6 +40,8 @@ STATUS_BY_CODE: Final[Mapping[str, int]] = {
     "csrf_failed": 403,
     "not_found": 404,
     "method_not_allowed": 405,
+    "oauth_email_in_use": 409,
+    "oauth_account_in_use": 409,
     VALIDATION_FAILED: 422,
     INTERNAL_ERROR: 500,
 }

@@ -84,14 +84,18 @@ class _Context:
     links: Links | None
 
 
-def _context(request: Request) -> _Context:
-    settings: Settings = request.app.state.settings
+def links_for(settings: Settings) -> Links | None:
+    """Where emailed links point; None when the instance sends no email."""
     # Settings refuse to start with email on and no WEB_BASE_URL; the second check is for mypy.
     sends_email = settings.flags().email and settings.web_base_url is not None
+    return Links(settings.web_base_url) if sends_email and settings.web_base_url else None
+
+
+def _context(request: Request) -> _Context:
     return _Context(
         database=request.app.state.database,
         mailer=request.app.state.mailer,
-        links=Links(settings.web_base_url) if sends_email and settings.web_base_url else None,
+        links=links_for(request.app.state.settings),
     )
 
 

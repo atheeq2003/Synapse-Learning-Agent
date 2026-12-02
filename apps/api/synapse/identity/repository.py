@@ -16,6 +16,7 @@ from synapse.platform.db import Database
 _USER_ID_BY_EMAIL: Final = text("SELECT auth_user_id_by_email(:email)")
 _USER_ID_BY_TOKEN: Final = text("SELECT auth_user_id_by_token(:digest)")
 _USER_ID_BY_SESSION: Final = text("SELECT auth_session_user_id(:digest)")
+_USER_ID_BY_OAUTH: Final = text("SELECT auth_user_id_by_oauth(:provider, :subject)")
 
 # A conflict on the unique email means the address is taken, possibly by a sign-up that
 # committed a moment ago; nothing is returned then.
@@ -83,11 +84,22 @@ _REVOKE_USER_SESSIONS: Final = text(
 )
 
 
+# A conflict means the provider account, or this provider for this user, is already linked.
+_INSERT_OAUTH_ACCOUNT: Final = text(
+    """
+    INSERT INTO oauth_accounts (id, user_id, provider, provider_subject, created_at)
+    VALUES (:id, :user_id, :provider, :subject, :now)
+    ON CONFLICT DO NOTHING
+    RETURNING id
+    """
+)
+
+
 @dataclass(frozen=True, slots=True)
 class UserRow:
     id: UUID
     email: str
-    password_hash: str
+    password_hash: str | None  # None: the account signed up with a provider, no password
     email_confirmed_at: datetime | None
     created_at: datetime
 
@@ -124,8 +136,35 @@ async def user_id_by_session(database: Database, digest: bytes) -> UUID | None:
     return user_id
 
 
+async def user_id_by_oauth(database: Database, provider: str, subject: str) -> UUID | None:
+    user_id: UUID | None = await database.lookup(
+        _USER_ID_BY_OAUTH, {"provider": provider, "subject": subject}
+    )
+    return user_id
+
+
+async def insert_oauth_account(
+    session: AsyncSession,
+    *,
+    account_id: UUID,
+    user_id: UUID,
+    provider: str,
+    subject: str,
+    now: datetime,
+) -> bool:
+    """True when the link was made; False when it, or this provider for this user, exists."""
+    params = {
+        "id": account_id,
+        "user_id": user_id,
+        "provider": provider,
+        "subject": subject,
+        "now": now,
+    }
+    return await session.scalar(_INSERT_OAUTH_ACCOUNT, params) is not None
+
+
 async def insert_user(
-    session: AsyncSession, *, user_id: UUID, email: str, password_hash: str, now: datetime
+    session: AsyncSession, *, user_id: UUID, email: str, password_hash: str | None, now: datetime
 ) -> bool:
     """True when the row was made; False when the email already has an account."""
     params = {"id": user_id, "email": email, "password_hash": password_hash, "now": now}
