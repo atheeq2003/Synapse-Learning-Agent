@@ -116,7 +116,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(RequestContextMiddleware)
     origin = web_origin(settings)
     if origin is not None:
-        # Outermost, so a preflight is answered before anything else runs.
+        # Added after the request-context layer, so a preflight is answered before it runs.
         app.add_middleware(
             CORSMiddleware,
             allow_origins=[origin],
