@@ -22,6 +22,8 @@ REQUEST_ID_HEADER: Final = "X-Request-ID"
 CLIENT_CLOSED_REQUEST: Final = 499
 _VALID_REQUEST_ID: Final = re.compile(r"[A-Za-z0-9._-]{8,64}")
 
+NO_STORE: Final = "no-store"
+
 log = structlog.get_logger("synapse.http")
 
 
@@ -101,3 +103,29 @@ class RequestContextMiddleware:
                 duration_ms=round((time.perf_counter() - start) * 1000, 2),
                 **({"error": error} if error else {}),
             )
+
+
+class NoStoreMiddleware:
+    """`Cache-Control: no-store` on every `/v1` response, errors and problems included.
+
+    Answers are per user, so no browser or proxy may keep one. A route that sets its own
+    `Cache-Control` keeps it. Health probes and other paths outside `/v1` are left alone.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        path: str = scope.get("path", "")
+        if scope["type"] != "http" or not (path == "/v1" or path.startswith("/v1/")):
+            await self.app(scope, receive, send)
+            return
+
+        async def send_no_store(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                if "cache-control" not in headers:
+                    headers["Cache-Control"] = NO_STORE
+            await send(message)
+
+        await self.app(scope, receive, send_no_store)
