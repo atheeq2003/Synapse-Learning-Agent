@@ -14,6 +14,8 @@ from tests.integration.conftest import API, Stack, alembic_config
 
 pytestmark = pytest.mark.integration
 
+IDENTITY_TABLES = {"users", "email_tokens", "sessions", "oauth_accounts"}
+
 
 def ini() -> Config:
     # No `database_url` attribute: env.py must take MIGRATE_DATABASE_URL from the settings.
@@ -59,14 +61,16 @@ def test_identity_migration_downgrades_and_upgrades_on_a_fresh_database(stack: S
         asyncio.run(bootstrap_roles(fresh.settings()))
         config = alembic_config(fresh.migrate_url)
         command.upgrade(config, "head")
+        command.downgrade(config, "0003")
+        assert asyncio.run(tables(fresh.migrate_url)) == {"users", "email_tokens", "sessions"}
         command.downgrade(config, "0002")
         assert asyncio.run(tables(fresh.migrate_url)) == {"users", "email_tokens"}
         command.upgrade(config, "head")
-        assert asyncio.run(tables(fresh.migrate_url)) == {"users", "email_tokens", "sessions"}
+        assert asyncio.run(tables(fresh.migrate_url)) == IDENTITY_TABLES
         command.downgrade(config, "0001")
         assert asyncio.run(tables(fresh.migrate_url)) == set()
         command.upgrade(config, "head")
-        assert asyncio.run(tables(fresh.migrate_url)) == {"users", "email_tokens", "sessions"}
+        assert asyncio.run(tables(fresh.migrate_url)) == IDENTITY_TABLES
         command.downgrade(config, "base")
     finally:
         asyncio.run(run_sql_autocommit(stack.admin_url, f"DROP DATABASE {name} WITH (FORCE)"))

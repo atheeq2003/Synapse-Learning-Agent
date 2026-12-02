@@ -90,6 +90,7 @@ async def test_schema_at_head_has_no_problems(stack: Stack) -> None:
     assert tables >= {
         ("users", "id"),
         ("email_tokens", "user_id"),
+        ("oauth_accounts", "user_id"),
         ("sessions", "user_id"),
         ("test_notes", "user_id"),
     }

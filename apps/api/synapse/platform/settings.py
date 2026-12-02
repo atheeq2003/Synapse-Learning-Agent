@@ -28,6 +28,7 @@ _URL_ROLES = {"database_url": APP_ROLE, "migrate_database_url": MIGRATE_ROLE}
 
 OptionalUrl = Literal["migrate_database_url", "admin_database_url"]
 InstanceMode = Literal["hosted", "self_host"]
+OAuthProviderName = Literal["github", "google"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 USER_REF_SECRET_MIN_LENGTH = 32
 OTLP_SCHEMES = ("http", "https")
@@ -57,6 +58,7 @@ class InstanceFlags(BaseModel):
 
 # Flags that need email: unset, they follow the resolved `email` flag; set on without it, invalid.
 _NEEDS_EMAIL = ("require_email_confirmation", "reminders")
+_OAUTH_PROVIDERS: tuple[OAuthProviderName, ...] = ("github", "google")
 
 
 class Settings(BaseSettings):
@@ -92,6 +94,14 @@ class Settings(BaseSettings):
     # Session cookies. Unset domain: host-only cookies. Secure off only for plain-HTTP local use.
     cookie_domain: str | None = None
     cookie_secure: bool = True
+    # OAuth sign-in. A provider is on when both its client id and secret are set. Declared before
+    # `api_base_url`, whose check (needed when any provider is on) reads them.
+    github_client_id: str | None = None
+    github_client_secret: SecretStr | None = Field(default=None, validate_default=True)
+    google_client_id: str | None = None
+    google_client_secret: SecretStr | None = Field(default=None, validate_default=True)
+    # Public address of this API, used for the OAuth redirect URI the provider calls back.
+    api_base_url: str | None = Field(default=None, validate_default=True)
 
     @field_validator("*", mode="before")
     @classmethod
@@ -181,7 +191,24 @@ class Settings(BaseSettings):
             raise PydanticCustomError("needs_email", "Needs FEATURE_EMAIL on")
         return value
 
-    @field_validator("web_base_url")
+    @field_validator("github_client_secret", "google_client_secret")
+    @classmethod
+    def _oauth_pair(cls, value: SecretStr | None, info: ValidationInfo) -> SecretStr | None:
+        client_id = info.data.get(str(info.field_name).replace("secret", "id"))
+        if (client_id is None) != (value is None):
+            raise PydanticCustomError("oauth_pair", "Set together with its client id")
+        return value
+
+    @field_validator("api_base_url")
+    @classmethod
+    def _needed_for_oauth(cls, value: str | None, info: ValidationInfo) -> str | None:
+        if value is None and any(
+            info.data.get(f"{name}_client_secret") is not None for name in _OAUTH_PROVIDERS
+        ):
+            raise PydanticCustomError("needed_for_oauth", "Needed when an OAuth provider is on")
+        return value
+
+    @field_validator("web_base_url", "api_base_url")
     @classmethod
     def _is_web_url(cls, value: str | None) -> str | None:
         if value is None:
@@ -244,6 +271,12 @@ class Settings(BaseSettings):
             values[name] = email if override is None else override
         return InstanceFlags(**values)
 
+    def oauth_providers(self) -> list[OAuthProviderName]:
+        """The providers with credentials set, in a fixed order."""
+        return [
+            name for name in _OAUTH_PROVIDERS if getattr(self, f"{name}_client_secret") is not None
+        ]
+
     def require(self, name: OptionalUrl) -> str:
         """Return an optional setting that this command needs, or fail naming it."""
         value: SecretStr | None = getattr(self, name)
@@ -286,7 +319,11 @@ def _describe(error: ValidationError) -> str:
             name += " (needs FEATURE_EMAIL on)"
         elif item["type"] == "needed_for_email":
             name += " (needed when FEATURE_EMAIL is on)"
-        is_missing = item["type"] in ("missing", "needed_for_email")
+        elif item["type"] == "oauth_pair":
+            name += " (set together with the client id)"
+        elif item["type"] == "needed_for_oauth":
+            name += " (needed when an OAuth provider is on)"
+        is_missing = item["type"] in ("missing", "needed_for_email", "needed_for_oauth")
         (missing if is_missing else invalid).append(name)
     parts = []
     if missing:
