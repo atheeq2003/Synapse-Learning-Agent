@@ -1,0 +1,141 @@
+// The web side of the API: the generated client plus what a browser needs on top of it.
+// Every `/v1` call goes through here. It adds the CSRF header to unsafe requests and turns a 401
+// while signed in into a redirect to the sign-in page. It never reads or issues tokens.
+import {
+  type ApiClient,
+  type Problem,
+  type components,
+  createApiClient,
+} from "@synapse/api-client";
+
+export type Instance = components["schemas"]["Instance"];
+export type Me = components["schemas"]["Me"];
+export type OAuthProvider = Instance["oauth_providers"][number];
+
+export const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
+export const CSRF_COOKIE = "synapse_csrf";
+export const CSRF_HEADER = "X-Synapse-CSRF";
+export const SIGNED_OUT_REASON = "signed_out";
+export const SIGN_IN_PATH = "/sign-in";
+
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/** What a call returned: its data, or the problem (with the wait in seconds when rate limited). */
+export type Result<T> =
+  | { ok: true; data: T }
+  | { ok: false; code: string; retryAfter: number | null; status: number };
+
+export type WebApiOptions = {
+  baseUrl?: string;
+  /** Where a 401 while signed in sends the browser. */
+  redirect?: (path: string) => void;
+  /** The value of a cookie the page's script may read. */
+  readCookie?: (name: string) => string | undefined;
+};
+
+export function readBrowserCookie(name: string): string | undefined {
+  if (typeof document === "undefined") return undefined;
+  for (const part of document.cookie.split("; ")) {
+    const [key, ...rest] = part.split("=");
+    if (key === name) return decodeURIComponent(rest.join("="));
+  }
+  return undefined;
+}
+
+function goTo(path: string): void {
+  window.location.assign(path);
+}
+
+export function createWebApi(options: WebApiOptions = {}) {
+  const redirect = options.redirect ?? goTo;
+  const readCookie = options.readCookie ?? readBrowserCookie;
+  const client: ApiClient = createApiClient(options.baseUrl ?? API_BASE_URL);
+  let signedIn = false;
+
+  client.use({
+    onRequest({ request }) {
+      if (!SAFE_METHODS.has(request.method.toUpperCase())) {
+        const token = readCookie(CSRF_COOKIE);
+        if (token) request.headers.set(CSRF_HEADER, token);
+      }
+      return request;
+    },
+    onResponse({ response }) {
+      // Only a session that was working can be "signed out from another session".
+      if (response.status === 401 && signedIn) {
+        signedIn = false;
+        redirect(`${SIGN_IN_PATH}?reason=${SIGNED_OUT_REASON}`);
+      }
+      return response;
+    },
+  });
+
+  async function toResult<T>(
+    call: Promise<{ data?: T; error?: unknown; response: Response }>,
+  ): Promise<Result<T>> {
+    try {
+      const { data, error, response } = await call;
+      if (response.ok) return { ok: true, data: data as T };
+      const problem = error as Partial<Problem> | undefined;
+      const wait = Number.parseInt(response.headers.get("Retry-After") ?? "", 10);
+      return {
+        ok: false,
+        code: problem?.code ?? "unknown",
+        retryAfter: Number.isFinite(wait) ? wait : null,
+        status: response.status,
+      };
+    } catch {
+      return { ok: false, code: "network_error", retryAfter: null, status: 0 };
+    }
+  }
+
+  return {
+    /** True once a call showed a working session; a later 401 then redirects. */
+    get signedIn() {
+      return signedIn;
+    },
+    instance: () => toResult<Instance>(client.GET("/v1/instance")),
+    async me(): Promise<Result<Me>> {
+      const result = await toResult<Me>(client.GET("/v1/me"));
+      // Only a 401 means the session is gone; a transient failure leaves the flag alone.
+      if (result.ok) signedIn = true;
+      else if (result.status === 401) signedIn = false;
+      return result;
+    },
+    async signIn(email: string, password: string): Promise<Result<Me>> {
+      const result = await toResult<Me>(client.POST("/v1/auth/sign-in", { body: { email, password } }));
+      signedIn = result.ok;
+      return result;
+    },
+    signUp: (email: string, password: string) =>
+      toResult<unknown>(client.POST("/v1/auth/sign-up", { body: { email, password } })),
+    async signOut(): Promise<Result<unknown>> {
+      const result = await toResult<unknown>(client.POST("/v1/auth/sign-out", {
+          // Declared as a required header; the request hook sets the same value.
+          params: { header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" } },
+        }),
+      );
+      signedIn = false;
+      return result;
+    },
+    confirmEmail: (token: string) =>
+      toResult<unknown>(client.POST("/v1/auth/confirm-email", { body: { token } })),
+    resendConfirmation: (email: string) =>
+      toResult<unknown>(client.POST("/v1/auth/confirm-email/resend", { body: { email } })),
+  };
+}
+
+export type WebApi = ReturnType<typeof createWebApi>;
+
+let shared: WebApi | undefined;
+
+/** The one client the pages use. Created on first use so tests can stub `fetch` first. */
+export function api(): WebApi {
+  shared ??= createWebApi();
+  return shared;
+}
+
+/** The link that starts sign-in with a provider (the browser leaves for the provider). */
+export function oauthStartUrl(provider: OAuthProvider): string {
+  return `${API_BASE_URL}/v1/auth/oauth/${provider}/start`;
+}

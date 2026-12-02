@@ -1,0 +1,79 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+
+import { AppShell } from "@/components/app-shell";
+import { Button } from "@/components/ui/button";
+import { api } from "@/lib/api";
+
+type State =
+  | { kind: "loading" }
+  | { kind: "error" }
+  | { kind: "signed-out" } | { kind: "signed-in"; email: string };
+
+/** `/`: the landing page when signed out, the app shell when signed in. */
+export function HomeScreen() {
+  const [state, setState] = useState<State>({ kind: "loading" });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let live = true;
+    void api()
+      .me()
+      .then((result) => {
+        if (!live) return;
+        if (result.ok) setState({ kind: "signed-in", email: result.data.email });
+        else setState({ kind: result.status === 401 ? "signed-out" : "error" });
+      });
+    return () => {
+      live = false;
+    };
+  }, [attempt]);
+
+  function retry() {
+    setState({ kind: "loading" });
+    setAttempt((count) => count + 1);
+  }
+
+  if (state.kind === "loading") return <div aria-busy="true" className="min-h-dvh bg-canvas" />;
+
+  if (state.kind === "error") {
+    return (
+      <main className="flex min-h-dvh items-center justify-center bg-canvas p-6">
+        <div className="space-y-4">
+          <p role="alert">Can&apos;t reach Synapse. Check your connection and try again.</p>
+          <Button onClick={retry}>Try again</Button>
+        </div>
+      </main>
+    );
+  }
+
+  if (state.kind === "signed-in") {
+    return (
+      <AppShell email={state.email} onSignedOut={() => setState({ kind: "signed-out" })}>
+        <h1 className="font-display text-display">Dashboard</h1>
+      </AppShell>
+    );
+  }
+
+  return (
+    <main className="flex min-h-dvh items-center justify-center bg-canvas p-6">
+      <div className="max-w-xl space-y-6">
+        <h1 className="font-display text-display">Synapse</h1>
+        <p className="text-chat-body">
+          Type a topic. Get a map of what you need to know first, a tutor for the gaps and reviews
+          scheduled by code. Open source.
+        </p>
+        <div className="flex gap-3">
+          <Button asChild>
+            <Link href="/sign-up">Create an account</Link>
+          </Button>
+          <Button asChild variant="outline">
+            <Link href="/sign-in">Sign in</Link>
+          </Button>
+        </div>
+      </div>
+    </main>
+  );
+}

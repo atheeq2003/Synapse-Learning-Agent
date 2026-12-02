@@ -1,0 +1,36 @@
+// Microcopy (EXPERIENCE.md, Voice and Tone): short, direct, no exclamation marks, no emoji.
+// Screens branch on a problem's `code`, never on its title or detail.
+import type { Result } from "@/lib/api";
+
+export const SIGNED_OUT_MESSAGE = "You were signed out from another session.";
+export const OAUTH_IN_USE_MESSAGE =
+  "An account with this email exists. Sign in with your existing method to link GitHub.";
+
+export function waitText(seconds: number): string {
+  if (seconds < 60) return `${seconds} second${seconds === 1 ? "" : "s"}`;
+  const minutes = Math.ceil(seconds / 60);
+  return `${minutes} minute${minutes === 1 ? "" : "s"}`;
+}
+
+type Failure = Extract<Result<unknown>, { ok: false }>;
+
+const BY_CODE: Record<string, string> = {
+  invalid_credentials: "Email or password is wrong.",
+  validation_failed: "Check the email and password. A password has 12 to 128 characters.",
+  token_invalid: "This link doesn't work. Ask for a new one.",
+  token_expired: "This link has expired. Ask for a new one.",
+  token_used: "This link was already used. Sign in.",
+  oauth_failed: "Sign-in with the provider didn't finish. Try again.",
+  oauth_email_in_use: OAUTH_IN_USE_MESSAGE,
+  oauth_account_in_use: "That account is linked to another Synapse account.",
+  network_error: "Can't reach Synapse. Check your connection and try again.",
+};
+
+export function failureText(failure: Failure): string {
+  if (failure.code === "rate_limited") {
+    return failure.retryAfter === null
+      ? "Too many attempts. Try again in a moment."
+      : `Too many attempts. Try again in ${waitText(failure.retryAfter)}.`;
+  }
+  return BY_CODE[failure.code] ?? "Something went wrong. Try again.";
+}
