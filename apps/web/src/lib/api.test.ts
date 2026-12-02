@@ -39,6 +39,15 @@ describe("CSRF header", () => {
     expect(requests[0]?.headers.get("X-Synapse-CSRF")).toBe("tok");
   });
 
+  test("is added by the request hook to calls that do not set it themselves", async () => {
+    const { api, requests } = setup(() => new Response(null, { status: 204 }), {
+      synapse_csrf: "tok",
+    });
+    await api.confirmEmail("t");
+    await api.signUp("a@b.test", "a-long-enough-password");
+    expect(requests.map((request) => request.headers.get("X-Synapse-CSRF"))).toEqual(["tok", "tok"]);
+  });
+
   test("is not sent on safe requests", async () => {
     const { api, requests } = setup(() => json({ mode: "self_host", flags: {}, oauth_providers: [] }), {
       synapse_csrf: "tok",
@@ -61,6 +70,17 @@ describe("CSRF header", () => {
 });
 
 describe("401 handling", () => {
+  test("a failed sign-out leaves the session marked live, so a later 401 still redirects", async () => {
+    const replies = [() => json(ME), () => problem(500, "internal_error"), () => problem(401, "not_authenticated")];
+    let calls = 0;
+    const { api, redirect } = setup(() => replies[calls++]!());
+    await api.me();
+    expect((await api.signOut()).ok).toBe(false);
+    expect(api.signedIn).toBe(true);
+    await api.me();
+    expect(redirect).toHaveBeenCalledTimes(1);
+  });
+
   test("signing out on a session that was already revoked redirects", async () => {
     let calls = 0;
     const { api, redirect } = setup(() =>

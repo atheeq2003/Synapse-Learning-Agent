@@ -8,11 +8,12 @@ import {
   createApiClient,
 } from "@synapse/api-client";
 
+import { API_BASE_URL } from "@/lib/config";
+
 export type Instance = components["schemas"]["Instance"];
 export type Me = components["schemas"]["Me"];
 export type OAuthProvider = Instance["oauth_providers"][number];
 
-export const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
 export const CSRF_COOKIE = "synapse_csrf";
 export const CSRF_HEADER = "X-Synapse-CSRF";
 export const SIGNED_OUT_REASON = "signed_out";
@@ -104,18 +105,20 @@ export function createWebApi(options: WebApiOptions = {}) {
     },
     async signIn(email: string, password: string): Promise<Result<Me>> {
       const result = await toResult<Me>(client.POST("/v1/auth/sign-in", { body: { email, password } }));
-      signedIn = result.ok;
+      if (result.ok) signedIn = true;
       return result;
     },
     signUp: (email: string, password: string) =>
       toResult<unknown>(client.POST("/v1/auth/sign-up", { body: { email, password } })),
     async signOut(): Promise<Result<unknown>> {
-      const result = await toResult<unknown>(client.POST("/v1/auth/sign-out", {
+      const result = await toResult<unknown>(
+        client.POST("/v1/auth/sign-out", {
           // Declared as a required header; the request hook sets the same value.
           params: { header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" } },
         }),
       );
-      signedIn = false;
+      // A failed sign-out leaves the session alive, so a later 401 must still redirect.
+      if (result.ok || result.status === 401) signedIn = false;
       return result;
     },
     confirmEmail: (token: string) =>

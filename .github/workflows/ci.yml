@@ -100,6 +100,8 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+        env:
+          NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
 
   web-e2e:
     # Sign up, sign in and sign out in a real browser against the real API, Postgres and Redis.
