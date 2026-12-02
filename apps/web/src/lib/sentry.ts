@@ -3,12 +3,13 @@
 // can be matched to the API's logs and traces.
 import type { ErrorEvent } from "@sentry/nextjs";
 
+import { API_BASE_URL } from "@/lib/config";
+
 // `@sentry/nextjs` does not re-export this type; it is an error event with a fixed `type`.
 export type TransactionEvent = Omit<ErrorEvent, "type"> & { type: "transaction" };
 
 export const SENTRY_DSN = process.env.NEXT_PUBLIC_SENTRY_DSN;
 export const RELEASE = process.env.NEXT_PUBLIC_RELEASE || "dev";
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
 
 /** Only the API's origin gets trace headers. */
 export function apiOrigin(baseUrl: string = API_BASE_URL): string {
@@ -24,6 +25,11 @@ export function scrubEvent<T extends ErrorEvent>(event: T, release: string = REL
   delete event.server_name;
   const traceId = event.contexts?.trace?.trace_id;
   event.tags = { ...event.tags, release, ...(traceId ? { trace_id: traceId } : {}) };
+  // A confirm link carries a token in its query string.
+  if (event.transaction) event.transaction = stripUrl(event.transaction);
+  if (event.contexts?.trace?.data) {
+    event.contexts.trace.data = stripDeep(event.contexts.trace.data) as typeof event.contexts.trace.data;
+  }
   return event;
 }
 

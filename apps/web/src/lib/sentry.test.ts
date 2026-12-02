@@ -45,6 +45,18 @@ describe("scrubEvent", () => {
     expect(scrubbed.tags).toEqual({ release: "1.2.3", trace_id: "0af7651916cd43dd8448eb211c80319c" });
   });
 
+  test("strips a confirm token from the transaction name and trace data", () => {
+    const scrubbed = scrubEvent(
+      {
+        message: "x",
+        transaction: "/confirm?token=secret",
+        contexts: { trace: { trace_id: "t", span_id: "s", data: { "http.url": "https://web.test/confirm?token=secret" } } },
+      } as unknown as ErrorEvent,
+      "r",
+    );
+    expect(JSON.stringify(scrubbed)).not.toContain("secret");
+  });
+
   test("tags the release alone when there is no trace", () => {
     expect(scrubEvent({ message: "x" } as unknown as ErrorEvent, "r").tags).toEqual({ release: "r" });
   });
