@@ -5,4 +5,7 @@
 - [Architecture decision records](adr/README.md): the main technical decisions and the reasons
   behind them.
 
-Setup and self-hosting guides arrive with the releases that ship them.
+- [Hosted deployment](deployment.md): how `main` deploys to Railway and Vercel, and the one-time
+  setup.
+
+Self-hosting guides arrive with the releases that ship them.

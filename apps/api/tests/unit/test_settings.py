@@ -81,6 +81,9 @@ WEB_ONLY_SETTINGS = {
     "NEXT_PUBLIC_SENTRY_DSN",
     "NEXT_PUBLIC_RELEASE",
     "SENTRY_AUTH_TOKEN",
+    # Read by `synapse smoke`, not by the API.
+    "SMOKE_EMAIL",
+    "SMOKE_PASSWORD",
 }
 
 

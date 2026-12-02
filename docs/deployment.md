@@ -1,0 +1,78 @@
+# Hosted deployment
+
+Every green CI run on `main` deploys the hosted instance. The pipeline is
+[`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml). This page covers the one-time
+setup. Self-hosting with Docker Compose is a separate guide that arrives with its release.
+
+## What runs where
+
+| Part | Host | Notes |
+|------|------|-------|
+| Web app | Vercel | Built by Vercel from `apps/web`. |
+| API | Railway | Built from [`apps/api/Dockerfile`](../apps/api/Dockerfile); the root [`railway.toml`](../railway.toml) sets the `/readyz` health check, so Railway moves traffic only after it passes. |
+| Postgres 18 + pgvector | Neon | Create the `vector` extension and the roles with `synapse roles bootstrap` once. |
+| Redis | Railway | Add the Redis service to the same project. |
+
+## The pipeline
+
+1. **Migrate.** `alembic upgrade head` runs once, as `synapse_migrate`, before any new code starts.
+   Schema changes add first and remove later, so the release still running keeps working.
+2. **API.** `railway up` builds and starts the new release. The job then waits until
+   `$API_BASE_URL/readyz` reports this commit as its `release`, so the old release answering does
+   not count.
+3. **Web.** `vercel build` and `vercel deploy --prebuilt --prod`.
+4. **Smoke.** `synapse smoke` signs up a throwaway account (a Resend test address), signs in, reads
+   `/v1/me` and checks the browser preflight from the web origin. `synapse maint delete-user` then
+   removes the account, even when a step failed after the account was picked. Account deletion in the API arrives in a later release;
+   until then this command is the only way to remove a user.
+
+Manual runs are accepted only from `main`. The deploy jobs run only when the repository variable
+`DEPLOY_ENABLED` is `true`. Until then the workflow ends as skipped and `main` stays green. CI also builds the API image and fails on a critical
+vulnerability that has a fix (Trivy, `image-scan`).
+
+## One-time setup
+
+1. **Domain.** Put the web app and the API on one parent domain, for example `app.example.com` and
+   `api.example.com`, both over HTTPS.
+2. **Neon.** Create a Postgres 18 project. Run `synapse roles bootstrap` once from your machine with
+   `ADMIN_DATABASE_URL`, `DATABASE_URL` and `MIGRATE_DATABASE_URL` set (see
+   [`.env.example`](../.env.example)), then remove the admin URL.
+3. **Railway.** Create a project with the API service (connected to this repository, or deployed only
+   by the workflow) and a Redis service. Set these on the API service:
+
+   | Variable | Value |
+   |----------|-------|
+   | `INSTANCE_MODE` | `hosted` |
+   | `DATABASE_URL` | the `synapse_app` URL |
+   | `REDIS_URL` | the Railway Redis URL |
+   | `USER_REF_SECRET` | a random string of 32 characters or more |
+   | `WEB_BASE_URL` | `https://app.example.com` (the one origin CORS allows, with credentials) |
+   | `API_BASE_URL` | `https://api.example.com` |
+   | `COOKIE_DOMAIN` | `example.com`, so the session cookie works on both subdomains |
+   | `TRUSTED_PROXY_HOPS` | `1` |
+   | `RELEASE` | `${{RAILWAY_GIT_COMMIT_SHA}}` (the deploy waits for `/readyz` to report the commit it deployed) |
+
+   Hosted mode turns email on, so also set `RESEND_API_KEY` and `EMAIL_FROM`, or set
+   `FEATURE_EMAIL=false` until email is ready. Add `SENTRY_DSN` and the OAuth client ids and secrets
+   when you have them.
+4. **Vercel.** Create a project with root directory `apps/web` and "Include files outside the root
+   directory" on. Set `NEXT_PUBLIC_API_BASE_URL` to the API address, and the Sentry variables if used.
+5. **GitHub.** In the repository settings add an environment named `production`, then:
+
+   | Kind | Name | Value |
+   |------|------|-------|
+   | Secret | `MIGRATE_DATABASE_URL` | the `synapse_migrate` URL |
+   | Secret | `RAILWAY_TOKEN` | a Railway project token |
+   | Secret | `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` | from Vercel |
+   | Variable | `API_BASE_URL` | `https://api.example.com` |
+   | Variable | `WEB_BASE_URL` | `https://app.example.com` |
+   | Variable | `RAILWAY_SERVICE` | the API service name (default `api`) |
+   | Variable | `DEPLOY_ENABLED` | `true`, once everything above exists |
+
+## When a deploy fails
+
+- **Migration fails.** Nothing else has run. Fix forward with a new migration.
+- **API never passes `/readyz`.** Railway keeps the old release serving. The log names the failing
+  check (`postgres`, `redis` or `schema`).
+- **Smoke fails.** The new release is already live. The job log names the step and the HTTP status,
+  never the account or a response body.

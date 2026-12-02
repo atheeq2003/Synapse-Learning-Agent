@@ -1,6 +1,8 @@
 """Liveness and readiness probes, served at the root (not under /v1).
 
 The readiness body names each check and says `ok` or `fail`; error text never leaves the server.
+It also carries the running `release` (the RELEASE setting), so a deploy can tell the new release
+from the one it replaces.
 """
 
 import asyncio
@@ -68,6 +70,10 @@ async def readyz(request: Request) -> JSONResponse:
     checks = await readiness(state.database, state.redis, state.schema_head)
     ready = all(result == "ok" for result in checks.values())
     return JSONResponse(
-        {"status": "ok" if ready else "fail", "checks": checks},
+        {
+            "status": "ok" if ready else "fail",
+            "release": state.settings.release,
+            "checks": checks,
+        },
         status_code=200 if ready else 503,
     )
