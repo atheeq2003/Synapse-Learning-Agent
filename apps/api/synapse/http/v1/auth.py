@@ -14,7 +14,7 @@ from typing import Annotated
 from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
 from pydantic import AfterValidator, BaseModel, Field, SecretStr
 
-from synapse.http.client import ClientIpHash, Limit, rate_limited
+from synapse.http.client import ClientIpHash, Limit, client_country, rate_limited
 from synapse.http.effects import effects
 from synapse.http.session import (
     CurrentSession,
@@ -245,6 +245,7 @@ async def sign_in(
                 uow,
                 password=password,
                 user_agent=request.headers.get("user-agent"),
+                country=client_country(request),
                 now=_now(),
                 ip_hash=ip,
             )

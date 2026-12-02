@@ -19,7 +19,7 @@ from synapse.audit import service as audit
 from synapse.audit.core.events import Actor, EventType, Result
 from synapse.errors import NotFoundError
 from synapse.identity import mail, repository
-from synapse.identity.core import emails, passwords_policy
+from synapse.identity.core import devices, emails, passwords_policy
 from synapse.identity.core import sessions as session_rules
 from synapse.identity.core import tokens as token_rules
 from synapse.identity.core.tokens import TokenPurpose
@@ -29,6 +29,7 @@ from synapse.identity.errors import (
     OAuthAccountInUseError,
     OAuthEmailInUseError,
     OAuthFailedError,
+    SessionIsCurrentError,
     TokenExpiredError,
     TokenInvalidError,
     TokenUsedError,
@@ -221,6 +222,7 @@ async def sign_in(
     user_agent: str | None,
     now: datetime,
     ip_hash: str | None = None,
+    country: str | None = None,
 ) -> SignedIn:
     """Start a session for the account `uow` is scoped to, if the password matches.
 
@@ -235,7 +237,9 @@ async def sign_in(
         if not await verify_password(user.password_hash, password):
             log.info("sign_in_failed")
             raise InvalidCredentialsError
-        token = await _open_session(uow, user_agent=user_agent, now=now, ip_hash=ip_hash)
+        token = await _open_session(
+            uow, user_agent=user_agent, now=now, ip_hash=ip_hash, country=country
+        )
         return SignedIn(token=token, account=_account(user))
 
 
@@ -259,6 +263,7 @@ async def oauth_sign_in(
     user_agent: str | None,
     now: datetime,
     ip_hash: str | None = None,
+    country: str | None = None,
 ) -> SignedIn:
     """Start a session for the account `uow` is scoped to, which has linked this provider."""
     with tracer.start_as_current_span("identity.oauth_sign_in"):
@@ -266,7 +271,9 @@ async def oauth_sign_in(
         if user is None:
             raise OAuthFailedError
         bind_user(user.id)
-        token = await _open_session(uow, user_agent=user_agent, now=now, ip_hash=ip_hash)
+        token = await _open_session(
+            uow, user_agent=user_agent, now=now, ip_hash=ip_hash, country=country
+        )
         log.info("oauth_signed_in", provider=provider)
         return SignedIn(token=token, account=_account(user))
 
@@ -282,6 +289,7 @@ async def oauth_sign_up(
     now: datetime,
     links: Links | None,
     ip_hash: str | None = None,
+    country: str | None = None,
 ) -> tuple[SignedIn, EmailMessage | None]:
     """Create the account `uow` is scoped to from a provider profile, and sign it in.
 
@@ -312,7 +320,9 @@ async def oauth_sign_up(
         elif links is not None:
             token = await _issue_token(uow, "confirm_email", now)
             message = mail.confirmation(email, links.confirm(token))
-        session_token = await _open_session(uow, user_agent=user_agent, now=now, ip_hash=ip_hash)
+        session_token = await _open_session(
+            uow, user_agent=user_agent, now=now, ip_hash=ip_hash, country=country
+        )
         log.info("oauth_signed_up", provider=provider)
         account = Account(id=user_id, email=email, email_confirmed=confirmed, created_at=now)
         return SignedIn(token=session_token, account=account), message
@@ -365,6 +375,86 @@ async def sign_out(
         await _audit(uow, EventType.SESSION_REVOKED, now, ip_hash)
 
 
+@dataclass(frozen=True, slots=True)
+class SessionInfo:
+    """One session as its owner sees it."""
+
+    id: UUID
+    device: str
+    country: str | None
+    created_at: datetime
+    last_seen_at: datetime
+    current: bool
+
+
+@dataclass(frozen=True, slots=True)
+class SessionPage:
+    items: list[SessionInfo]
+    next_cursor: str | None
+
+
+async def list_sessions(
+    uow: UnitOfWork, *, current_id: UUID, cursor: str | None, limit: int, now: datetime
+) -> SessionPage:
+    """The caller's working sessions, newest first, one page after `cursor`.
+
+    A cursor this service did not make raises `ValueError`.
+    """
+    with tracer.start_as_current_span("identity.list_sessions"):
+        after = None
+        if cursor is not None:
+            decoded = devices.decode_cursor(cursor)
+            if decoded is None:
+                raise ValueError("not a cursor")
+            after = (decoded.created_at, decoded.session_id)
+        rows = await repository.list_sessions(
+            uow.session, idle_after=now - session_rules.IDLE_LIMIT, after=after, limit=limit + 1
+        )
+        page = rows[:limit]
+        items = [
+            SessionInfo(
+                id=row.id,
+                device=devices.device_label(row.user_agent),
+                country=row.country,
+                created_at=row.created_at,
+                last_seen_at=row.last_seen_at,
+                current=row.id == current_id,
+            )
+            for row in page
+        ]
+        more = len(rows) > limit
+        next_cursor = None
+        if more:
+            last = page[-1]
+            next_cursor = devices.encode_cursor(devices.Cursor(last.created_at, last.id))
+        return SessionPage(items=items, next_cursor=next_cursor)
+
+
+async def revoke_session(
+    uow: UnitOfWork,
+    *,
+    session_id: UUID,
+    current_id: UUID,
+    now: datetime,
+    ip_hash: str | None = None,
+) -> None:
+    """Revoke another working session of the caller.
+
+    `NotFoundError` for an id that is not one of the caller's working sessions (another user's
+    included); `SessionIsCurrentError` for the session making the request.
+    """
+    with tracer.start_as_current_span("identity.revoke_session"):
+        if session_id == current_id:
+            raise SessionIsCurrentError
+        revoked = await repository.revoke_working_session(
+            uow.session, session_id, now=now, idle_after=now - session_rules.IDLE_LIMIT
+        )
+        if not revoked:
+            raise NotFoundError
+        log.info("session_revoked", reason="revoked_by_user", session_id=str(session_id))
+        await _audit(uow, EventType.SESSION_REVOKED, now, ip_hash)
+
+
 async def me(uow: UnitOfWork) -> Account:
     with tracer.start_as_current_span("identity.me"):
         user = await repository.get_user(uow.session, uow.scope.user_id)
@@ -374,7 +464,12 @@ async def me(uow: UnitOfWork) -> Account:
 
 
 async def _open_session(
-    uow: UnitOfWork, *, user_agent: str | None, now: datetime, ip_hash: str | None
+    uow: UnitOfWork,
+    *,
+    user_agent: str | None,
+    now: datetime,
+    ip_hash: str | None,
+    country: str | None,
 ) -> str:
     """Insert a session for the account `uow` is scoped to; the token for its cookie.
 
@@ -387,6 +482,7 @@ async def _open_session(
         user_id=uow.scope.user_id,
         digest=hash_token(token),
         user_agent=None if user_agent is None else user_agent[:USER_AGENT_MAX_LENGTH],
+        country=devices.country_code(country),
         now=now,
     )
     log.info("session_created")

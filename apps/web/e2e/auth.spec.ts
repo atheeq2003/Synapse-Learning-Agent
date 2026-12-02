@@ -87,3 +87,48 @@ test("the System theme follows the operating system", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await expect(page.locator("html")).not.toHaveClass(/dark/);
 });
+
+test("revoking a session from the sessions page signs that device out", async ({ browser }) => {
+  const email = newEmail();
+  const first = await browser.newContext();
+  const second = await browser.newContext();
+  const here = await first.newPage();
+  const there = await second.newPage();
+
+  // One account, two devices (two browser contexts share no cookies).
+  await here.goto("/sign-up");
+  await here.getByLabel("Email").fill(email);
+  await here.getByLabel("Password").fill(PASSWORD);
+  await here.getByRole("button", { name: "Create account" }).click();
+  await expect(here.getByRole("status")).toHaveText("Account created. Sign in.");
+  for (const page of [here, there]) {
+    await page.goto("/sign-in");
+    await page.getByLabel("Email").fill(email);
+    await page.getByLabel("Password").fill(PASSWORD);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  }
+
+  // The first device sees both sessions and cannot revoke its own row.
+  await here.goto("/settings/sessions");
+  await expect(here.getByRole("heading", { name: "Sessions" })).toBeVisible();
+  const rows = here.getByRole("listitem").filter({ hasText: " on " });
+  await expect(rows).toHaveCount(2);
+  await expect(here.getByText("This device")).toHaveCount(1);
+  await expect(here.getByRole("button", { name: /^Sign out / })).toHaveCount(1);
+
+  // Revoking the other one removes its row.
+  await here.getByRole("button", { name: /^Sign out / }).click();
+  await expect(rows).toHaveCount(1);
+
+  // The other device is sent to sign-in on its next call to a signed-in page.
+  await there.goto("/settings/sessions");
+  await expect(there.getByRole("heading", { name: "Sign in" })).toBeVisible();
+
+  // This device is still signed in.
+  await here.reload();
+  await expect(here.getByRole("heading", { name: "Sessions" })).toBeVisible();
+
+  await first.close();
+  await second.close();
+});

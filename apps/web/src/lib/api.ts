@@ -12,6 +12,8 @@ import { API_BASE_URL } from "@/lib/config";
 
 export type Instance = components["schemas"]["Instance"];
 export type Me = components["schemas"]["Me"];
+export type SessionItem = components["schemas"]["SessionItem"];
+export type SessionList = components["schemas"]["SessionList"];
 export type OAuthProvider = Instance["oauth_providers"][number];
 
 export const CSRF_COOKIE = "synapse_csrf";
@@ -121,6 +123,19 @@ export function createWebApi(options: WebApiOptions = {}) {
       if (result.ok || result.status === 401) signedIn = false;
       return result;
     },
+    sessions: (cursor?: string | null) =>
+      toResult<SessionList>(
+        client.GET("/v1/sessions", { params: { query: cursor ? { cursor } : {} } }),
+      ),
+    revokeSession: (sessionId: string) =>
+      toResult<unknown>(
+        client.DELETE("/v1/sessions/{session_id}", {
+          params: {
+            path: { session_id: sessionId },
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
+        }),
+      ),
     confirmEmail: (token: string) =>
       toResult<unknown>(client.POST("/v1/auth/confirm-email", { body: { token } })),
     resendConfirmation: (email: string) =>

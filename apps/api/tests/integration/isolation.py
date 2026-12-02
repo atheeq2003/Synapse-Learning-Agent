@@ -118,6 +118,15 @@ def _start_as_b(api: Api, a: User, b: User) -> Any:
     return fake_oauth.begin(api, "github", token=b.token)
 
 
+def _second_session_of_a(api: Api, a: User) -> dict[str, Any]:
+    """A signs in again (a second device); the factory returns that new session's id."""
+    response = api.post("sign-in", {"email": a.email, "password": PASSWORD})
+    assert response.status_code == 200, response.text
+    api.client.cookies.clear()
+    listing = api.client.get("/v1/sessions", headers=a.headers())
+    return {"session_id": next(s["id"] for s in listing.json()["items"] if not s["current"])}
+
+
 def _link_the_github_account_of_a(api: Api, a: User, b: User) -> Any:
     """Every user has a linked GitHub account; B, signed in, tries to link A's."""
     provider: fake_oauth.FakeProvider = api.client.app.state.fake_oauth  # type: ignore[attr-defined]
@@ -131,6 +140,8 @@ REGISTRY: Final[dict[Key, Kind]] = {
     ("GET", "/v1/instance"): NoUserData("instance flags only"),
     ("GET", "/v1/me"): OwnOnly(200),
     ("POST", "/v1/auth/sign-out"): OwnOnly(204),
+    ("GET", "/v1/sessions"): OwnOnly(200),
+    ("DELETE", "/v1/sessions/{session_id}"): Owned(_second_session_of_a),
     ("POST", "/v1/auth/sign-up"): PreAuth(
         lambda api, a, b: _post(api, b, "sign-up", {"email": b.email, "password": PASSWORD}),
         202,
