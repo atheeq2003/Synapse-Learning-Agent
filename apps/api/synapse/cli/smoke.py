@@ -63,6 +63,8 @@ def check_preflight(opener: Opener, api: str, origin: str) -> None:
             status, headers = response.status, response.headers
     except urllib.error.HTTPError as error:
         raise SmokeError(f"cors preflight: got {error.code}") from None
+    except (urllib.error.URLError, OSError) as error:
+        raise SmokeError(f"cors preflight: no answer ({type(error).__name__})") from None
     allowed = {
         h.strip().lower() for h in headers.get("Access-Control-Allow-Headers", "").split(",")
     }
@@ -94,7 +96,13 @@ def run(env: Mapping[str, str], opener: Opener | None = None) -> list[str]:
     passed.append("sign-up")
     _call(opener, _json_request(f"{api}/v1/auth/sign-in", credentials), "sign-in", 200)
     passed.append("sign-in")
-    me = json.loads(_call(opener, urllib.request.Request(f"{api}/v1/me"), "me", 200))  # noqa: S310
+    body = _call(opener, urllib.request.Request(f"{api}/v1/me"), "me", 200)  # noqa: S310
+    try:
+        me = json.loads(body)
+    except ValueError:
+        raise SmokeError("me: the answer is not JSON") from None
+    if not isinstance(me, dict):
+        raise SmokeError("me: the answer is not an object")
     if me.get("email") != email.strip().lower():
         raise SmokeError("me: signed in as a different account")
     passed.append("me")

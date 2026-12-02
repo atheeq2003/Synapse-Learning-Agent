@@ -10,6 +10,7 @@ import pytest
 
 from synapse.cli.main import main as cli_main
 from synapse.cli.smoke import BROWSER_HEADERS, SmokeError, main, run
+from synapse.http.app import CORS_ALLOWED_HEADERS
 
 EMAIL = "smoke+canary@example.com"
 PASSWORD = "canary-password-123"
@@ -122,6 +123,30 @@ def test_preflight_must_allow_the_origin_credentials_and_headers(
         )
 
 
+@pytest.mark.parametrize("body", [b"<html>", b"[]", b"null"])
+def test_an_unreadable_me_answer_is_a_smoke_error(body: bytes) -> None:
+    with pytest.raises(SmokeError, match="me: the answer is not"):
+        run(ENV, server({"GET /v1/me": Reply(200, body)}))
+
+
+def test_a_preflight_that_gets_no_answer_is_a_smoke_error() -> None:
+    answer = server()
+
+    def opener(request: urllib.request.Request) -> Any:
+        if request.get_method() == "OPTIONS":
+            raise urllib.error.URLError("canary")
+        return answer(request)
+
+    with pytest.raises(SmokeError) as caught:
+        run({**ENV, "WEB_BASE_URL": ORIGIN}, opener)
+    assert str(caught.value) == "cors preflight: no answer (URLError)"
+
+
+def test_every_header_smoke_checks_is_one_the_api_allows() -> None:
+    allowed = {name.lower() for name in CORS_ALLOWED_HEADERS}
+    assert set(BROWSER_HEADERS.split(", ")) <= allowed
+
+
 @pytest.mark.parametrize("missing", ["API_BASE_URL", "SMOKE_EMAIL", "SMOKE_PASSWORD"])
 def test_missing_setting_is_named(missing: str) -> None:
     env = {k: v for k, v in ENV.items() if k != missing}
@@ -129,7 +154,7 @@ def test_missing_setting_is_named(missing: str) -> None:
         run(env, server())
 
 
-def test_output_never_holds_the_account(capsys: pytest.CaptureFixture[str]) -> None:
+def test_output_never_holds_the_account() -> None:
     lines: list[str] = []
     assert main({k: v for k, v in ENV.items() if k != "SMOKE_PASSWORD"}, lines.append) == 1
     assert main({**ENV, "API_BASE_URL": "ftp://x"}, lines.append) == 1
