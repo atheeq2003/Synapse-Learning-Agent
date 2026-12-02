@@ -13,6 +13,9 @@ from synapse.audit.core.events import Actor, EventType, Result
 from synapse.platform.db import UnitOfWork
 from synapse.platform.ids import new_id
 
+# The event vocabulary is part of this module's public surface, so callers import it from here.
+__all__ = ["Actor", "EventType", "Result", "record"]
+
 tracer = trace.get_tracer("synapse.audit")
 
 

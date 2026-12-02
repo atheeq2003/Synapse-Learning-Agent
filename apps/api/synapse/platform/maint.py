@@ -11,7 +11,6 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from synapse.identity.core.emails import normalize
 from synapse.platform.roles import MIGRATE_ROLE, role_login
 from synapse.platform.settings import SettingsError
 
@@ -31,11 +30,11 @@ def migrate_url_from_env() -> str:
 
 
 async def delete_user(url: str, email: str) -> int:
-    """Delete the user with this email; sessions, tokens and OAuth links cascade. Returns 0 or 1."""
+    """Delete the user with this normalized email; dependent rows cascade. Returns 0 or 1."""
     engine = create_async_engine(url, poolclass=NullPool)
     try:
         async with engine.begin() as connection:
-            result = await connection.execute(_DELETE_USER, {"email": normalize(email)})
+            result = await connection.execute(_DELETE_USER, {"email": email})
             return result.rowcount
     finally:
         await engine.dispose()
