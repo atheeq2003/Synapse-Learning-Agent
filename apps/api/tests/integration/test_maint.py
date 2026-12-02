@@ -47,7 +47,13 @@ async def test_delete_user_removes_the_user_and_cascades_only_theirs(stack: Stac
         )
         == 1
     )
-    assert await count(stack.admin_url, "SELECT count(*) FROM email_tokens") == 0
+    assert (
+        await count(
+            stack.admin_url,
+            "SELECT count(*) FROM email_tokens WHERE id = '00000000-0000-7000-8000-0000000000a1'",
+        )
+        == 0
+    )
 
 
 async def test_delete_user_twice_is_harmless(stack: Stack) -> None:
