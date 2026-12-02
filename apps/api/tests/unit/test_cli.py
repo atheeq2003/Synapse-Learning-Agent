@@ -154,3 +154,54 @@ def test_console_script_runs() -> None:
     )
     assert result.returncode == 0, result.stderr
     assert "roles" in result.stdout
+
+
+def test_delete_user_without_url_names_the_setting(
+    env: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env.delenv("MIGRATE_DATABASE_URL", raising=False)
+    assert main(["maint", "delete-user", "--email", "a@b.c"]) == 1
+    assert capsys.readouterr().err.splitlines() == [
+        "Missing setting MIGRATE_DATABASE_URL. See .env.example."
+    ]
+
+
+def test_delete_user_rejects_another_role_without_echoing_it(
+    env: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env.setenv("MIGRATE_DATABASE_URL", APP)
+    assert main(["maint", "delete-user", "--email", "a@b.c"]) == 1
+    captured = capsys.readouterr()
+    assert captured.err.splitlines() == [
+        "MIGRATE_DATABASE_URL must connect as synapse_migrate. See .env.example."
+    ]
+    assert "canary" not in captured.err + captured.out
+
+
+@pytest.mark.parametrize(("count", "line"), [(1, "Deleted 1 user."), (0, "Deleted 0 users.")])
+def test_delete_user_reports_the_count_and_not_the_email(
+    env: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], count: int, line: str
+) -> None:
+    async def fake_delete(url: str, email: str) -> int:
+        return count
+
+    env.setenv("MIGRATE_DATABASE_URL", MIGRATE)
+    env.setattr("synapse.cli.main.delete_user", fake_delete)
+    assert main(["maint", "delete-user", "--email", "someone@example.com"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out.splitlines() == [line]
+    assert "someone" not in captured.out + captured.err
+
+
+def test_delete_user_database_failure_hides_its_text(
+    env: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    async def failing(url: str, email: str) -> int:
+        raise ConnectionRefusedError("canary-migrate at host")
+
+    env.setenv("MIGRATE_DATABASE_URL", MIGRATE)
+    env.setattr("synapse.cli.main.delete_user", failing)
+    assert main(["maint", "delete-user", "--email", "a@b.c"]) == 1
+    captured = capsys.readouterr()
+    assert captured.err.splitlines() == ["Delete failed: ConnectionRefusedError."]
+    assert "canary" not in captured.err + captured.out

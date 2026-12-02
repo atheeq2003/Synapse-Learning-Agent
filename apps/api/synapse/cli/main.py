@@ -9,6 +9,7 @@ from pathlib import Path
 
 from sqlalchemy.exc import DBAPIError
 
+from synapse.platform.maint import delete_user, migrate_url_from_env
 from synapse.platform.roles import bootstrap_roles
 from synapse.platform.settings import SettingsError, load_settings
 
@@ -22,6 +23,12 @@ def _parser() -> argparse.ArgumentParser:
         "bootstrap",
         help="create or update the app and migrate roles (connects with ADMIN_DATABASE_URL)",
     )
+    maint = groups.add_parser("maint", help="maintenance actions (connect as MIGRATE_DATABASE_URL)")
+    maint_actions = maint.add_subparsers(dest="action", required=True, metavar="ACTION")
+    delete = maint_actions.add_parser(
+        "delete-user", help="delete one user and everything cascading from it, by email"
+    )
+    delete.add_argument("--email", required=True, help="the user's email address")
     openapi = groups.add_parser(
         "openapi", help="print the OpenAPI document (needs no settings or services)"
     )
@@ -33,6 +40,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.group == "openapi":
         return _openapi(args.output)
+    if args.group == "maint":
+        return _delete_user(args.email)
     return _bootstrap_roles()
 
 
@@ -49,6 +58,21 @@ def _openapi(output: Path | None) -> int:
         sys.stdout.write(document)
     else:
         output.write_text(document, encoding="utf-8", newline="\n")
+    return 0
+
+
+def _delete_user(email: str) -> int:
+    try:
+        deleted = asyncio.run(delete_user(migrate_url_from_env(), email))
+    except SettingsError as error:
+        print(error, file=sys.stderr)
+        return 1
+    except (DBAPIError, OSError) as error:
+        # Only the class name, as in bootstrap: database error text can quote statements.
+        cause = error.orig if isinstance(error, DBAPIError) and error.orig else error
+        print(f"Delete failed: {type(cause).__name__}.", file=sys.stderr)
+        return 1
+    print(f"Deleted {deleted} user{'' if deleted == 1 else 's'}.")
     return 0
 
 
