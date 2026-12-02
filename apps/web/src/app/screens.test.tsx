@@ -139,6 +139,21 @@ describe("sign in", () => {
   });
 
   test.each([
+    ["oauth_failed", "Sign-in with the provider didn't finish. Try again."],
+    ["oauth_account_in_use", "That account is linked to another Synapse account."],
+  ])("a refused provider sign-in (%s) says why", (code, text) => {
+    nav.params = new URLSearchParams(`error=${code}`);
+    render(<SignInScreen />);
+    expect(screen.getByRole("status")).toHaveTextContent(text);
+  });
+
+  test("an unknown error code shows no message", () => {
+    nav.params = new URLSearchParams("error=something_else");
+    render(<SignInScreen />);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  test.each([
     ["created=1", "Account created. Sign in."],
     ["confirmed=1", "Email confirmed. Sign in."],
   ])("says so after %s", (query, text) => {

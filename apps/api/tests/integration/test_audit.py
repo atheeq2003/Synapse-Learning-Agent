@@ -205,7 +205,8 @@ def test_oauth_sign_up_link_and_refusal_are_audited(api: Oauth) -> None:
     owner = signed_up(api)
     before = api.owner("SELECT count(*) AS n FROM audit_events WHERE actor_user_id IS NULL")[0].n
     refused = fake_oauth.flow(api, "github", api.provider.grant("github", subject(), owner))
-    assert refused.status_code == 409
+    assert refused.status_code == 303
+    assert refused.headers["location"].endswith("/sign-in?error=oauth_email_in_use")
     after = api.owner("SELECT count(*) AS n FROM audit_events WHERE actor_user_id IS NULL")[0].n
     assert after == before + 1
 
@@ -226,7 +227,8 @@ def test_a_failed_oauth_callback_is_audited_as_anonymous(api: Oauth) -> None:
     start = fake_oauth.begin(api, "github")
     assert start.status_code == 302
     response = fake_oauth.finish(api, "github", "bad-code", state="wrong")
-    assert response.status_code == 400
+    assert response.status_code == 303
+    assert response.headers["location"].endswith("/sign-in?error=oauth_failed")
     rows = api.owner(
         "SELECT * FROM audit_events WHERE actor_user_id IS NULL ORDER BY occurred_at DESC LIMIT 1"
     )
@@ -578,7 +580,7 @@ def test_refused_oauth_callbacks_stop_filling_the_audit_log(strict: Oauth) -> No
             headers=via(ip),
             follow_redirects=False,
         )
-        assert response.status_code == 400
+        assert response.status_code == 303
     assert len(events_from(strict, ip)) == 30
     blocked = strict.client.get(
         "/v1/auth/oauth/github/callback",

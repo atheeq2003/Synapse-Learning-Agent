@@ -59,9 +59,11 @@ export interface paths {
          * Oauth Callback
          * @description Finish the flow the provider sent the browser back from.
          *
-         *     400 `oauth_failed` for anything that is not a clean, fresh, matching answer; 409
-         *     `oauth_email_in_use` when the address has an account that has not linked this provider; 429
-         *     `rate_limited` above the per-IP limit.
+         *     A refused flow sends the browser to the web app's `/sign-in?error=<code>`, where the code is
+         *     `oauth_failed` (not a clean, fresh, matching answer), `oauth_email_in_use` (the address has an
+         *     account that has not linked this provider) or `oauth_account_in_use`. An instance with no web
+         *     app answers the same refusals as problems: 400, 409 and 409. 429 `rate_limited` above the
+         *     per-IP limit.
          */
         get: operations["oauth_callback"];
         put?: never;

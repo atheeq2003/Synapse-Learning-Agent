@@ -54,6 +54,16 @@ test("the sign-in page shows no provider buttons when none are on", async ({ pag
   await expect(page.getByRole("link", { name: /Continue with/ })).toHaveCount(0);
 });
 
+// The API sends a browser here when it refuses a provider sign-in (its integration tests check
+// the exact redirect), so this is the page the person lands on.
+test("a refused provider sign-in explains the linking rule", async ({ page }) => {
+  await page.goto("/sign-in?error=oauth_email_in_use");
+  await expect(page.getByRole("status")).toHaveText(
+    "An account with this email exists. Sign in with your existing method to link this provider.",
+  );
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+});
+
 test("the theme choice is kept before sign-in", async ({ page }) => {
   await page.goto("/sign-in");
   await page.evaluate(() => window.localStorage.setItem("synapse-theme", "dark"));

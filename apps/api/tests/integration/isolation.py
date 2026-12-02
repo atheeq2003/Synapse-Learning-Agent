@@ -168,7 +168,7 @@ REGISTRY: Final[dict[Key, Kind]] = {
     ),
     ("GET", "/v1/auth/oauth/{provider}/callback"): PreAuth(
         _link_the_github_account_of_a,
-        409,
+        303,
         "links only to the signed-in caller; another user's linked account is refused",
     ),
     ("POST", "/v1/auth/sign-in"): PreAuth(

@@ -8,18 +8,19 @@ import { CredentialsForm } from "@/components/credentials-form";
 import { OAuthButtons } from "@/components/oauth-buttons";
 import { useInstance } from "@/hooks/use-instance";
 import { api, SIGNED_OUT_REASON } from "@/lib/api";
-import { OAUTH_IN_USE_MESSAGE, SIGNED_OUT_MESSAGE } from "@/lib/messages";
+import { oauthRefusalText, SIGNED_OUT_MESSAGE } from "@/lib/messages";
 
 export function SignInScreen() {
   const router = useRouter();
   const params = useSearchParams();
   const instance = useInstance();
 
+  const refusal = oauthRefusalText(params.get("error"));
   const note =
     params.get("reason") === SIGNED_OUT_REASON
       ? SIGNED_OUT_MESSAGE
-      : params.get("error") === "oauth_email_in_use"
-        ? OAUTH_IN_USE_MESSAGE
+      : refusal
+        ? refusal
         : params.get("created")
           ? "Account created. Sign in."
           : params.get("confirmed")
