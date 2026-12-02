@@ -124,7 +124,7 @@ function RequestForm({ refusal }: { refusal: string | null }) {
 
   return (
     <form onSubmit={submit} className="space-y-4" noValidate>
-      {refusal ? <Notice kind="error">{refusal}</Notice> : null}
+      {refusal && !message ? <Notice kind="error">{refusal}</Notice> : null}
       {message ? <Notice kind={message.kind}>{message.text}</Notice> : null}
       <p className="text-sm">Enter your email and we will send you a link to set a new password.</p>
       <div className="space-y-2">
