@@ -1,9 +1,14 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 
+import { ThemeToggle } from "@/components/theme-toggle";
+
 export function AuthCard({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-canvas p-4">
+    <main className="relative flex min-h-dvh items-center justify-center bg-canvas p-4">
+      <div className="absolute right-4 top-4">
+        <ThemeToggle side="bottom" />
+      </div>
       <div className="w-full max-w-sm space-y-6 rounded-lg border border-border bg-background p-6">
         <div className="space-y-1">
           <Link href="/" className="font-display text-sm text-muted-foreground">

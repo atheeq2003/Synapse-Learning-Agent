@@ -41,10 +41,14 @@ export function UserMenu({ email, onSignedOut }: { email: string; onSignedOut: (
           </p>
         ) : null}
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={(event) => {
+        <DropdownMenuItem
+          onSelect={(event) => {
             event.preventDefault();
             void signOut();
-          }}>Sign out</DropdownMenuItem>
+          }}
+        >
+          Sign out
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );

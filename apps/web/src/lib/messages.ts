@@ -4,7 +4,7 @@ import type { Result } from "@/lib/api";
 
 export const SIGNED_OUT_MESSAGE = "You were signed out from another session.";
 export const OAUTH_IN_USE_MESSAGE =
-  "An account with this email exists. Sign in with your existing method to link GitHub.";
+  "An account with this email exists. Sign in with your existing method to link this provider.";
 
 export function waitText(seconds: number): string {
   if (seconds < 60) return `${seconds} second${seconds === 1 ? "" : "s"}`;

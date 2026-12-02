@@ -4,13 +4,15 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { AppShell } from "@/components/app-shell";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 
 type State =
   | { kind: "loading" }
   | { kind: "error" }
-  | { kind: "signed-out" } | { kind: "signed-in"; email: string };
+  | { kind: "signed-out" }
+  | { kind: "signed-in"; email: string };
 
 /** `/`: the landing page when signed out, the app shell when signed in. */
 export function HomeScreen() {
@@ -58,7 +60,10 @@ export function HomeScreen() {
   }
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-canvas p-6">
+    <main className="relative flex min-h-dvh items-center justify-center bg-canvas p-6">
+      <div className="absolute right-4 top-4">
+        <ThemeToggle side="bottom" />
+      </div>
       <div className="max-w-xl space-y-6">
         <h1 className="font-display text-display">Synapse</h1>
         <p className="text-chat-body">

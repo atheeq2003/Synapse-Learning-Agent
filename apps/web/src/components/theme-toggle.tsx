@@ -16,7 +16,7 @@ import { applyTheme, currentTheme, isTheme, saveTheme, subscribeTheme, type Them
 const LABELS: Record<Theme, string> = { light: "Light", dark: "Dark", system: "System" };
 const ICONS = { light: Sun, dark: Moon, system: Monitor } as const;
 
-export function ThemeToggle() {
+export function ThemeToggle({ side = "right" }: { side?: "right" | "bottom" }) {
   const theme = useSyncExternalStore<Theme>(subscribeTheme, currentTheme, () => "system");
 
   // While on System, follow the operating system as it changes.
@@ -42,7 +42,7 @@ export function ThemeToggle() {
           <Icon />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="right" align="end">
+      <DropdownMenuContent side={side} align="end">
         <DropdownMenuRadioGroup value={theme} onValueChange={choose}>
           {(Object.keys(LABELS) as Theme[]).map((value) => (
             <DropdownMenuRadioItem key={value} value={value}>

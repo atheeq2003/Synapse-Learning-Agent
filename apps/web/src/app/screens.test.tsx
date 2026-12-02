@@ -73,6 +73,12 @@ describe("sign in", () => {
     expect(screen.queryByRole("link", { name: /Google/ })).toBeNull();
   });
 
+  test("offers the theme toggle before sign-in", async () => {
+    render(<SignInScreen />);
+    await waitFor(() => expect(fake.instance).toHaveBeenCalled());
+    expect(screen.getByRole("button", { name: /^Theme:/ })).toBeInTheDocument();
+  });
+
   test("shows no provider button when none are on", async () => {
     render(<SignInScreen />);
     await waitFor(() => expect(fake.instance).toHaveBeenCalled());
@@ -128,7 +134,7 @@ describe("sign in", () => {
     nav.params = new URLSearchParams("error=oauth_email_in_use");
     render(<SignInScreen />);
     expect(screen.getByRole("status")).toHaveTextContent(
-      "An account with this email exists. Sign in with your existing method to link GitHub.",
+      "An account with this email exists. Sign in with your existing method to link this provider.",
     );
   });
 
@@ -229,6 +235,7 @@ describe("home", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Synapse" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Create an account" })).toHaveAttribute("href", "/sign-up");
     expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/sign-in");
+    expect(screen.getByRole("button", { name: /^Theme:/ })).toBeInTheDocument();
   });
 
   test("signed in: the app shell with the rail and the dashboard", async () => {
@@ -263,7 +270,7 @@ describe("home", () => {
   });
 });
 
-describe("review fixes", () => {
+describe("failure handling", () => {
   test("a failed sign-out shows an error and stays signed in", async () => {
     fake.me.mockResolvedValue({ ok: true, data: ME });
     fake.signOut.mockResolvedValue(failure("network_error", null, 0));

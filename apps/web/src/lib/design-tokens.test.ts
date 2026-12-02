@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
 
-import { type ColorToken, colors, contrastRatio, rounded, spacing } from "./design-tokens";
+import { type ColorToken, colors, contrastRatio, rounded, spacing, typography } from "./design-tokens";
 
 const THEMES = ["light", "dark"] as const;
 const css = readFileSync(path.join(import.meta.dirname, "../app/globals.css"), "utf8");
@@ -70,6 +70,21 @@ describe("globals.css holds the same tokens", () => {
     for (const [name, value] of Object.entries(spacing)) {
       expect(css).toContain(`--spacing-${name}: ${value};`);
     }
+  });
+
+  test("typography tokens are theme variables, weight included", () => {
+    for (const [name, style] of Object.entries(typography)) {
+      expect(css).toContain(`--text-${name}: ${style.fontSize};`);
+      expect(css).toContain(`--text-${name}--line-height: ${style.lineHeight};`);
+      expect(css).toContain(`--text-${name}--font-weight: ${style.fontWeight};`);
+      if ("letterSpacing" in style) {
+        expect(css).toContain(`--text-${name}--letter-spacing: ${style.letterSpacing};`);
+      }
+    }
+  });
+
+  test("field borders use the edge color, which clears 3:1", () => {
+    expect(block(":root")).toContain("--input: var(--edge);");
   });
 
   test("makes no external font or network call", () => {
