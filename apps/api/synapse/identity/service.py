@@ -15,6 +15,8 @@ from uuid import UUID
 import structlog
 from opentelemetry import trace
 
+from synapse.audit import service as audit
+from synapse.audit.core.events import Actor, EventType, Result
 from synapse.errors import NotFoundError
 from synapse.identity import mail, repository
 from synapse.identity.core import emails, passwords_policy
@@ -178,7 +180,9 @@ async def request_password_reset(
         return mail.password_reset(user.email, links.reset_password(token))
 
 
-async def reset_password(uow: UnitOfWork, *, token: str, new_password: str, now: datetime) -> None:
+async def reset_password(
+    uow: UnitOfWork, *, token: str, new_password: str, now: datetime, ip_hash: str | None = None
+) -> None:
     """Set the new password and sign the account out everywhere, so a thief's session ends."""
     if not passwords_policy.is_allowed(new_password):
         raise ValueError("reset_password needs a password within the length bounds")
@@ -192,6 +196,9 @@ async def reset_password(uow: UnitOfWork, *, token: str, new_password: str, now:
         revoked = await repository.revoke_user_sessions(uow.session, uow.scope.user_id, now)
         log.info("password_reset")
         log.info("session_revoked", reason="password_reset", count=revoked)
+        await _audit(uow, EventType.PASSWORD_CHANGED, now, ip_hash)
+        if revoked:
+            await _audit(uow, EventType.SESSION_REVOKED, now, ip_hash)
 
 
 async def require_confirmed_email(uow: UnitOfWork, *, flags: InstanceFlags) -> None:
@@ -208,7 +215,12 @@ async def require_confirmed_email(uow: UnitOfWork, *, flags: InstanceFlags) -> N
 
 
 async def sign_in(
-    uow: UnitOfWork, *, password: str, user_agent: str | None, now: datetime
+    uow: UnitOfWork,
+    *,
+    password: str,
+    user_agent: str | None,
+    now: datetime,
+    ip_hash: str | None = None,
 ) -> SignedIn:
     """Start a session for the account `uow` is scoped to, if the password matches.
 
@@ -223,12 +235,30 @@ async def sign_in(
         if not await verify_password(user.password_hash, password):
             log.info("sign_in_failed")
             raise InvalidCredentialsError
-        token = await _open_session(uow, user_agent=user_agent, now=now)
+        token = await _open_session(uow, user_agent=user_agent, now=now, ip_hash=ip_hash)
         return SignedIn(token=token, account=_account(user))
 
 
+async def record_sign_in_failure(
+    database: Database, user_id: UUID | None, *, now: datetime, ip_hash: str | None
+) -> None:
+    """Audit a refused sign-in in a transaction of its own (the attempt's one has rolled back).
+
+    `user_id` is the account that was tried, or None when none is known (anonymous).
+    """
+    with tracer.start_as_current_span("identity.record_sign_in_failure"):
+        actor = Actor.anonymous() if user_id is None else Actor.user(user_id)
+        async with database.user_tx(user_id or new_id()) as uow:
+            await audit.record(uow, EventType.SIGN_IN, actor, Result.FAILURE, ip_hash, now=now)
+
+
 async def oauth_sign_in(
-    uow: UnitOfWork, *, provider: str, user_agent: str | None, now: datetime
+    uow: UnitOfWork,
+    *,
+    provider: str,
+    user_agent: str | None,
+    now: datetime,
+    ip_hash: str | None = None,
 ) -> SignedIn:
     """Start a session for the account `uow` is scoped to, which has linked this provider."""
     with tracer.start_as_current_span("identity.oauth_sign_in"):
@@ -236,7 +266,7 @@ async def oauth_sign_in(
         if user is None:
             raise OAuthFailedError
         bind_user(user.id)
-        token = await _open_session(uow, user_agent=user_agent, now=now)
+        token = await _open_session(uow, user_agent=user_agent, now=now, ip_hash=ip_hash)
         log.info("oauth_signed_in", provider=provider)
         return SignedIn(token=token, account=_account(user))
 
@@ -251,6 +281,7 @@ async def oauth_sign_up(
     user_agent: str | None,
     now: datetime,
     links: Links | None,
+    ip_hash: str | None = None,
 ) -> tuple[SignedIn, EmailMessage | None]:
     """Create the account `uow` is scoped to from a provider profile, and sign it in.
 
@@ -273,7 +304,7 @@ async def oauth_sign_up(
             log.info("oauth_email_in_use", provider=provider)
             raise OAuthEmailInUseError
         bind_user(user_id)
-        await _link(uow, provider=provider, subject=subject, now=now)
+        await _link(uow, provider=provider, subject=subject, now=now, ip_hash=ip_hash)
         confirmed = email_verified or links is None
         message = None
         if confirmed:
@@ -281,20 +312,22 @@ async def oauth_sign_up(
         elif links is not None:
             token = await _issue_token(uow, "confirm_email", now)
             message = mail.confirmation(email, links.confirm(token))
-        session_token = await _open_session(uow, user_agent=user_agent, now=now)
+        session_token = await _open_session(uow, user_agent=user_agent, now=now, ip_hash=ip_hash)
         log.info("oauth_signed_up", provider=provider)
         account = Account(id=user_id, email=email, email_confirmed=confirmed, created_at=now)
         return SignedIn(token=session_token, account=account), message
 
 
-async def link_oauth(uow: UnitOfWork, *, provider: str, subject: str, now: datetime) -> None:
+async def link_oauth(
+    uow: UnitOfWork, *, provider: str, subject: str, now: datetime, ip_hash: str | None = None
+) -> None:
     """Link a provider account to the signed-in user `uow` is scoped to.
 
     One linked to someone else, or a second account of the same provider, is
     `OAuthAccountInUseError`.
     """
     with tracer.start_as_current_span("identity.link_oauth"):
-        await _link(uow, provider=provider, subject=subject, now=now)
+        await _link(uow, provider=provider, subject=subject, now=now, ip_hash=ip_hash)
         log.info("oauth_linked", provider=provider)
 
 
@@ -315,6 +348,7 @@ async def authenticate(uow: UnitOfWork, *, token: str, now: datetime) -> UUID | 
             case "idle":
                 await repository.revoke_session(uow.session, row.id, now)
                 log.info("session_revoked", reason="idle")
+                await _audit(uow, EventType.SESSION_REVOKED, now, None)
                 return None
             case "active":
                 if session_rules.needs_touch(row.last_seen_at, now):
@@ -322,10 +356,13 @@ async def authenticate(uow: UnitOfWork, *, token: str, now: datetime) -> UUID | 
                 return row.id
 
 
-async def sign_out(uow: UnitOfWork, *, session_id: UUID, now: datetime) -> None:
+async def sign_out(
+    uow: UnitOfWork, *, session_id: UUID, now: datetime, ip_hash: str | None = None
+) -> None:
     with tracer.start_as_current_span("identity.sign_out"):
         await repository.revoke_session(uow.session, session_id, now)
         log.info("session_revoked", reason="sign_out")
+        await _audit(uow, EventType.SESSION_REVOKED, now, ip_hash)
 
 
 async def me(uow: UnitOfWork) -> Account:
@@ -336,8 +373,13 @@ async def me(uow: UnitOfWork) -> Account:
         return _account(user)
 
 
-async def _open_session(uow: UnitOfWork, *, user_agent: str | None, now: datetime) -> str:
-    """Insert a session for the account `uow` is scoped to; the token for its cookie."""
+async def _open_session(
+    uow: UnitOfWork, *, user_agent: str | None, now: datetime, ip_hash: str | None
+) -> str:
+    """Insert a session for the account `uow` is scoped to; the token for its cookie.
+
+    Every way of signing in opens its session here, so each leaves the same two audit rows.
+    """
     token = new_token()
     await repository.insert_session(
         uow.session,
@@ -348,10 +390,22 @@ async def _open_session(uow: UnitOfWork, *, user_agent: str | None, now: datetim
         now=now,
     )
     log.info("session_created")
+    await _audit(uow, EventType.SIGN_IN, now, ip_hash)
+    await _audit(uow, EventType.SESSION_CREATED, now, ip_hash)
     return token
 
 
-async def _link(uow: UnitOfWork, *, provider: str, subject: str, now: datetime) -> None:
+async def _audit(
+    uow: UnitOfWork, event_type: EventType, now: datetime, ip_hash: str | None
+) -> None:
+    """A success row for the account `uow` is scoped to."""
+    actor = Actor.user(uow.scope.user_id)
+    await audit.record(uow, event_type, actor, Result.SUCCESS, ip_hash, now=now)
+
+
+async def _link(
+    uow: UnitOfWork, *, provider: str, subject: str, now: datetime, ip_hash: str | None
+) -> None:
     linked = await repository.insert_oauth_account(
         uow.session,
         account_id=new_id(),
@@ -362,6 +416,7 @@ async def _link(uow: UnitOfWork, *, provider: str, subject: str, now: datetime) 
     )
     if not linked:  # taken by another account, or this user already has one for the provider
         raise OAuthAccountInUseError
+    await _audit(uow, EventType.OAUTH_LINKED, now, ip_hash)
 
 
 def _account(user: UserRow) -> Account:
