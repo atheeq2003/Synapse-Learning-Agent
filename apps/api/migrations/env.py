@@ -8,16 +8,18 @@ from sqlalchemy import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from synapse.platform.settings import SettingsError, load_settings
+from synapse.platform.maint import migrate_url_from_env
+from synapse.platform.settings import SettingsError
 
 
 def _database_url() -> str:
-    # Tests and tools may pass the URL in directly; otherwise it comes from the settings.
+    # Tests and tools may pass the URL in directly; otherwise it comes from MIGRATE_DATABASE_URL
+    # alone, so a deploy job needs none of the app's other secrets.
     given = context.config.attributes.get("database_url")
     if isinstance(given, str):
         return given
     try:
-        return load_settings().require("migrate_database_url")
+        return migrate_url_from_env()
     except SettingsError as error:
         problem = str(error)
     sys.exit(problem)

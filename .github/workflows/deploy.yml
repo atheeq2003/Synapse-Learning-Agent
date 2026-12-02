@@ -1,0 +1,120 @@
+name: Deploy
+
+# Every green CI run on main goes to the hosted instance, once the hosting accounts are set up and
+# the repository variable DEPLOY_ENABLED is "true". Until then the workflow ends as skipped.
+# One-time setup, secrets and variables: docs/deployment.md.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # One deploy at a time; a newer merge waits instead of cancelling a running migration.
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+  # The commit CI just passed (for a manual run, the branch it was started on).
+  SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+jobs:
+  deploy:
+    name: deploy
+    if: >-
+      vars.DEPLOY_ENABLED == 'true' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SHA }}
+      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      # 1. Schema first, once, as synapse_migrate. Migrations are expand-then-contract, so the
+      #    release still running keeps working while the new one starts.
+      - name: Migrate the database
+        working-directory: apps/api
+        env:
+          MIGRATE_DATABASE_URL: ${{ secrets.MIGRATE_DATABASE_URL }}
+        run: |
+          uv sync --locked --no-dev
+          uv run alembic upgrade head
+
+      # 2. API. Railway builds apps/api/Dockerfile and moves traffic only after /readyz passes
+      #    (railway.toml). Then wait until the hosted /readyz answers.
+      - name: Deploy the API to Railway
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_SERVICE: ${{ vars.RAILWAY_SERVICE || 'api' }}
+        run: |
+          npm install --global @railway/cli@4
+          railway up --ci --service "$RAILWAY_SERVICE"
+      - name: Wait for the API to be ready
+        env:
+          API_BASE_URL: ${{ vars.API_BASE_URL }}
+        run: |
+          for _ in $(seq 1 60); do
+            curl -sf "$API_BASE_URL/readyz" > /dev/null && exit 0
+            sleep 5
+          done
+          echo "The API did not pass /readyz in 5 minutes."
+          exit 1
+
+      # 3. Web, built by Vercel with the project's own environment variables.
+      - name: Deploy the web app to Vercel
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          npm install --global vercel@latest
+          vercel pull --yes --environment=production --token "$VERCEL_TOKEN"
+          vercel build --prod --token "$VERCEL_TOKEN"
+          vercel deploy --prebuilt --prod --token "$VERCEL_TOKEN"
+
+  smoke:
+    name: smoke
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SHA }}
+      - uses: astral-sh/setup-uv@v10.4.0
+      - run: uv sync --locked --no-dev
+        working-directory: apps/api
+      - name: Pick a throwaway account
+        # A Resend test address: with email on, the confirmation message is accepted, not bounced.
+        run: |
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          echo "SMOKE_EMAIL=delivered+smoke$(openssl rand -hex 6)@resend.dev" >> "$GITHUB_ENV"
+          echo "SMOKE_PASSWORD=$password" >> "$GITHUB_ENV"
+      - name: Sign up, sign in and read /v1/me
+        working-directory: apps/api
+        env:
+          API_BASE_URL: ${{ vars.API_BASE_URL }}
+          WEB_BASE_URL: ${{ vars.WEB_BASE_URL }}
+        run: uv run synapse smoke
+      - name: Remove the test user
+        if: always()
+        working-directory: apps/api
+        env:
+          MIGRATE_DATABASE_URL: ${{ secrets.MIGRATE_DATABASE_URL }}
+        run: uv run synapse maint delete-user --email "$SMOKE_EMAIL"
