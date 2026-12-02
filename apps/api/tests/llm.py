@@ -1,0 +1,131 @@
+"""Test helpers for the LLM gateway: prompt files, a schema module, a recording fake."""
+
+import sys
+import types
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pytest
+from pydantic import BaseModel
+
+from synapse.platform.llm.config import LlmConfig, Price, RoleSpec
+from synapse.platform.llm.gateway import LlmGateway
+from synapse.platform.llm.langfuse import CallInfo, CallResult, Generation
+from synapse.platform.llm.prompts import PromptStore
+
+SCHEMAS_MODULE = "synapse.fake_schemas"
+GOOD_SCHEMA = f"{SCHEMAS_MODULE}.Facts"
+BAD_SCHEMA = f"{SCHEMAS_MODULE}.Graded"
+
+
+class Facts(BaseModel):
+    title: str
+    points: list[str]
+
+
+class Tags(BaseModel):
+    labels: dict[str, int]
+
+
+class Inner(BaseModel):
+    mastery_level: int
+
+
+class Graded(BaseModel):
+    topic: str
+    items: list[Inner]
+
+
+def config() -> LlmConfig:
+    return LlmConfig(
+        roles={
+            "large": RoleSpec(provider="fixture", model="fixture"),
+            "small": RoleSpec(provider="fixture", model="fixture-small"),
+        },
+        prices={
+            "fixture": Price(input_per_mtok=2_000_000, output_per_mtok=10_000_000),
+            "fixture-small": Price(input_per_mtok=500_000, output_per_mtok=1_000_000),
+        },
+    )
+
+
+def write_prompt(
+    root: Path,
+    name: str,
+    version: int,
+    body: str = "Say hello.",
+    *,
+    role: str = "small",
+    schema: str | None = None,
+    front_name: str | None = None,
+    front_version: int | None = None,
+) -> Path:
+    lines = [
+        f"name: {front_name or name}",
+        f"version: {front_version or version}",
+        f"role: {role}",
+    ]
+    if schema:
+        lines.append(f"output_schema: {schema}")
+    path = root / name / f"v{version}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("---\n" + "\n".join(lines) + "\n---\n" + body + "\n", encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def schemas(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
+    """A `synapse.fake_schemas` module holding the test models, so prompts can name them."""
+    module = types.ModuleType(SCHEMAS_MODULE)
+    module.Facts = Facts  # type: ignore[attr-defined]
+    module.Graded = Graded  # type: ignore[attr-defined]
+    module.Tags = Tags  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, SCHEMAS_MODULE, module)
+    return module
+
+
+@dataclass
+class FakeGeneration:
+    info: CallInfo
+    results: list[CallResult] = field(default_factory=list)
+
+    def finish(self, result: CallResult) -> None:
+        self.results.append(result)
+
+
+@dataclass
+class FakeRecorder:
+    """Keeps every generation in memory."""
+
+    generations: list[FakeGeneration] = field(default_factory=list)
+
+    def start(self, info: CallInfo) -> Generation:
+        generation = FakeGeneration(info)
+        self.generations.append(generation)
+        return generation
+
+    def flush(self) -> None:
+        return None
+
+    @property
+    def only(self) -> FakeGeneration:
+        assert len(self.generations) == 1
+        generation = self.generations[0]
+        assert len(generation.results) == 1
+        return generation
+
+
+def gateway(
+    root: Path,
+    recorder: FakeRecorder,
+    adapter: object,
+    *,
+    trace_text: bool = False,
+) -> LlmGateway:
+    return LlmGateway(
+        config=config(),
+        prompts=PromptStore(root),
+        adapters={"fixture": adapter},  # type: ignore[dict-item]
+        recorder=recorder,
+        trace_text=trace_text,
+    )

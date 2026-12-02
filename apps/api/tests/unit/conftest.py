@@ -6,6 +6,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 
 from synapse.platform.settings import Settings, load_settings
 from synapse.platform.telemetry.logs import configure_logging
+from tests.llm import schemas  # noqa: F401 - the fixture, shared by the LLM tests
 from tests.telemetry import LogCapture, memory_spans
 
 VALID_ENV = {
@@ -41,6 +42,11 @@ OPTIONAL_ENV = (
     "API_BASE_URL",
     "TRUSTED_PROXY_HOPS",
     "LIMITS_FILE",
+    "ANTHROPIC_API_KEY",
+    "LANGFUSE_PUBLIC_KEY",
+    "LANGFUSE_SECRET_KEY",
+    "LANGFUSE_HOST",
+    "LLM_TRACE_CONTENT",
 )
 # What an instance that sends email needs on top of VALID_ENV.
 EMAIL_ENV = {
@@ -75,3 +81,9 @@ def logs(settings: Settings) -> Iterator[LogCapture]:
 @pytest.fixture
 def spans(settings: Settings) -> InMemorySpanExporter:
     return memory_spans(settings)
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    """Async tests (`pytest.mark.anyio`) run on asyncio only."""
+    return "asyncio"

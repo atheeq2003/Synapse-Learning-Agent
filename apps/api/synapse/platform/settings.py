@@ -109,6 +109,14 @@ class Settings(BaseSettings):
     google_client_secret: SecretStr | None = Field(default=None, validate_default=True)
     # Public address of this API, used for the OAuth redirect URI the provider calls back.
     api_base_url: str | None = Field(default=None, validate_default=True)
+    # LLM gateway. The provider key is read only by the Anthropic adapter. Langfuse records every
+    # call when both its keys are set (host empty: Langfuse Cloud). `llm_trace_content` decides
+    # whether prompt and response text go to Langfuse: unset, only on the hosted instance.
+    anthropic_api_key: SecretStr | None = None
+    langfuse_public_key: str | None = None
+    langfuse_secret_key: SecretStr | None = Field(default=None, validate_default=True)
+    langfuse_host: str | None = None
+    llm_trace_content: bool | None = None
 
     @field_validator("*", mode="before")
     @classmethod
@@ -206,6 +214,13 @@ class Settings(BaseSettings):
             raise PydanticCustomError("oauth_pair", "Set together with its client id")
         return value
 
+    @field_validator("langfuse_secret_key")
+    @classmethod
+    def _langfuse_pair(cls, value: SecretStr | None, info: ValidationInfo) -> SecretStr | None:
+        if (info.data.get("langfuse_public_key") is None) != (value is None):
+            raise PydanticCustomError("langfuse_pair", "Set together with its public key")
+        return value
+
     @field_validator("api_base_url")
     @classmethod
     def _needed_for_oauth(cls, value: str | None, info: ValidationInfo) -> str | None:
@@ -215,7 +230,7 @@ class Settings(BaseSettings):
             raise PydanticCustomError("needed_for_oauth", "Needed when an OAuth provider is on")
         return value
 
-    @field_validator("web_base_url", "api_base_url")
+    @field_validator("web_base_url", "api_base_url", "langfuse_host")
     @classmethod
     def _is_web_url(cls, value: str | None) -> str | None:
         if value is None:
@@ -284,6 +299,12 @@ class Settings(BaseSettings):
             name for name in _OAUTH_PROVIDERS if getattr(self, f"{name}_client_secret") is not None
         ]
 
+    def llm_text_traced(self) -> bool:
+        """Whether prompt and response text may go to Langfuse (see `llm_trace_content`)."""
+        if self.llm_trace_content is None:
+            return self.instance_mode == "hosted"
+        return self.llm_trace_content
+
     def require(self, name: OptionalUrl) -> str:
         """Return an optional setting that this command needs, or fail naming it."""
         value: SecretStr | None = getattr(self, name)
@@ -330,6 +351,8 @@ def _describe(error: ValidationError) -> str:
             name += " (set together with the client id)"
         elif item["type"] == "needed_for_oauth":
             name += " (needed when an OAuth provider is on)"
+        elif item["type"] == "langfuse_pair":
+            name += " (set together with LANGFUSE_PUBLIC_KEY)"
         is_missing = item["type"] in ("missing", "needed_for_email", "needed_for_oauth")
         (missing if is_missing else invalid).append(name)
     parts = []

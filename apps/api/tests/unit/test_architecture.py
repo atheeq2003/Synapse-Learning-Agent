@@ -73,6 +73,14 @@ def test_clean_tree_keeps_every_contract(project: Path) -> None:
         ("graph/core/bad.py", "import alembic", "core packages are pure"),
         ("tutor/bad.py", "import anthropic", "provider SDKs only in LLM adapters"),
         ("tutor/bad.py", "import openai", "provider SDKs only in LLM adapters"),
+        ("platform/llm/gateway.py", "import anthropic", "provider SDKs only in LLM adapters"),
+        ("tutor/bad.py", "import langfuse", "the Langfuse SDK only in the LLM recorder"),
+        ("platform/llm/gateway.py", "import langfuse", "the Langfuse SDK only in the LLM recorder"),
+        (
+            "tutor/service.py",
+            "from synapse.platform.llm.adapters.fixture import FixtureAdapter",
+            "modules reach LLM adapters only through the gateway",
+        ),
         ("tutor/bad.py", "import langgraph", "langgraph only in the relate planner"),
         ("tutor/bad.py", "import langchain", "no LangChain anywhere"),
         ("tutor/bad.py", "import langchain_core", "no LangChain anywhere"),
@@ -94,6 +102,7 @@ def test_bad_import_breaks_its_contract(
     ("path", "statement"),
     [
         ("platform/llm/adapters/anthropic.py", "import anthropic"),
+        ("platform/llm/langfuse.py", "import langfuse"),
         ("tutor/relate/graph.py", "import langgraph.graph"),
     ],
 )

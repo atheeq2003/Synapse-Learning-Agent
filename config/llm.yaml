@@ -1,0 +1,6 @@
+# Which provider and model serves each role. Feature code asks for `large` or `small`, never a
+# model. Every model named here needs a row in config/prices.yaml. Read at startup; a mistake
+# stops the API with one line naming it.
+roles:
+  large: { provider: anthropic, model: claude-sonnet-5-5 }
+  small: { provider: anthropic, model: claude-haiku-5-5 }
