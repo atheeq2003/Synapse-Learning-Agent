@@ -3,12 +3,14 @@
 import argparse
 import asyncio
 import json
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 from sqlalchemy.exc import DBAPIError
 
+from synapse.cli.smoke import main as smoke_main
 from synapse.platform.maint import delete_user, migrate_url_from_env
 from synapse.platform.roles import bootstrap_roles
 from synapse.platform.settings import SettingsError, load_settings
@@ -29,6 +31,11 @@ def _parser() -> argparse.ArgumentParser:
         "delete-user", help="delete one user and everything cascading from it, by email"
     )
     delete.add_argument("--email", required=True, help="the user's email address")
+    groups.add_parser(
+        "smoke",
+        help="sign up, sign in and read /v1/me on a running API "
+        "(env API_BASE_URL, SMOKE_EMAIL, SMOKE_PASSWORD, optional WEB_BASE_URL)",
+    )
     openapi = groups.add_parser(
         "openapi", help="print the OpenAPI document (needs no settings or services)"
     )
@@ -40,6 +47,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.group == "openapi":
         return _openapi(args.output)
+    if args.group == "smoke":
+        return smoke_main(os.environ)
     if args.group == "maint":
         return _delete_user(args.email)
     return _bootstrap_roles()
