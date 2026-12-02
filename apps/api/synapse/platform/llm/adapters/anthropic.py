@@ -33,6 +33,7 @@ class AnthropicAdapter:
             raise _translate(error) from None
         text = "".join(block.text for block in response.content if block.type == "text")
         usage = Usage(response.usage.input_tokens, response.usage.output_tokens)
+        _check_stop(response.stop_reason, usage)
         return Completion(text=text, usage=usage)
 
     async def stream(self, request: LlmRequest) -> AsyncGenerator[Chunk]:
@@ -48,7 +49,17 @@ class AnthropicAdapter:
                 final = await stream.get_final_message()
         except anthropic.APIError as error:
             raise _translate(error) from None
-        yield Chunk(usage=Usage(final.usage.input_tokens, final.usage.output_tokens))
+        usage = Usage(final.usage.input_tokens, final.usage.output_tokens)
+        _check_stop(final.stop_reason, usage)
+        yield Chunk(usage=usage)
+
+
+def _check_stop(stop_reason: str | None, usage: Usage) -> None:
+    """A cut-off or refused answer is an error, not a result; the tokens were still billed."""
+    if stop_reason == "max_tokens":
+        raise LlmProviderError("truncated", usage)
+    if stop_reason == "refusal":
+        raise LlmProviderError("refused", usage)
 
 
 def _messages(request: LlmRequest) -> list[MessageParam]:

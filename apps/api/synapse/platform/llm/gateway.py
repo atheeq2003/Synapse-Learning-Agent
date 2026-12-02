@@ -1,8 +1,10 @@
 """The one door to a language model: `generate`, `stream` and `structured`.
 
 Feature code names a prompt (`<name>@v<N>`) and, if it wants, a role; config decides the provider
-and model. Every call, whether it succeeds or fails, ends with one Langfuse generation, one span
-and one log line holding ids and numbers only, never prompt or answer text.
+and model. Every call that reaches the provider, whether it succeeds or fails, ends with one
+Langfuse generation, one span and one log line holding ids and numbers only, never prompt or
+answer text. A call refused before it starts (unknown prompt, bad variables, provider not set up)
+records nothing.
 
 Order inside a call: load the prompt, choose role and model, start the span and the generation,
 call the adapter, compute cost from the price table, then record. Checks that must happen before
@@ -20,14 +22,21 @@ from typing import Final
 
 import structlog
 from opentelemetry import trace
+from opentelemetry.trace import StatusCode
 from pydantic import BaseModel, ValidationError
 
 from synapse.platform.llm.adapters.anthropic import AnthropicAdapter
-from synapse.platform.llm.adapters.base import Adapter, LlmRequest, Message, Usage
+from synapse.platform.llm.adapters.base import Adapter, Chunk, LlmRequest, Message, Usage
 from synapse.platform.llm.adapters.fixture import FixtureAdapter
 from synapse.platform.llm.config import LlmConfig, Provider, Role, load_llm_config
 from synapse.platform.llm.cost import cost_micro_usd
-from synapse.platform.llm.errors import LlmConfigError, LlmError, LlmOutputInvalid, LlmPromptError
+from synapse.platform.llm.errors import (
+    LlmConfigError,
+    LlmError,
+    LlmOutputInvalid,
+    LlmPromptError,
+    LlmProviderError,
+)
 from synapse.platform.llm.langfuse import CallInfo, CallResult, Recorder, build_recorder
 from synapse.platform.llm.prompts import Prompt, PromptStore
 from synapse.platform.settings import Settings
@@ -112,7 +121,10 @@ class _Call:
         self._finish("ok", None, usage, cost, text)
         return LlmResult(text, self.prompt.id, self.model, usage, cost)
 
-    def fail(self, error: BaseException, usage: Usage | None = None) -> None:
+    def fail(self, error: BaseException, usage: Usage | None = None) -> BaseException:
+        """Record the failure; return what to raise: `error`, or a text-free stand-in for it."""
+        if usage is None and isinstance(error, LlmProviderError):
+            usage = error.usage  # answered and billed, but unusable
         if isinstance(error, LlmError):
             code = str(error)
         elif isinstance(error, asyncio.CancelledError | GeneratorExit):
@@ -120,6 +132,10 @@ class _Call:
         else:
             code = f"unexpected: {type(error).__name__}"
         self._finish("error", code, usage, self._cost(usage), None)
+        if isinstance(error, Exception) and not isinstance(error, LlmError):
+            # Its message may quote the prompt or the answer, and exceptions reach Sentry.
+            return LlmProviderError("unexpected")
+        return error
 
     def _finish(
         self,
@@ -149,6 +165,8 @@ class _Call:
         self.span.set_attribute("llm.role", self.role)
         self.span.set_attribute("llm.model", self.model)
         self.span.set_attribute("llm.outcome", outcome)
+        if outcome == "error":
+            self.span.set_status(StatusCode.ERROR, code)
         if usage is not None:
             self.span.set_attribute("llm.input_tokens", usage.input_tokens)
             self.span.set_attribute("llm.output_tokens", usage.output_tokens)
@@ -199,8 +217,7 @@ class LlmGateway:
         try:
             completion = await adapter.complete(call.request)
         except BaseException as error:
-            call.fail(error)
-            raise
+            raise call.fail(error) from None
         return call.succeed(completion.text, completion.usage)
 
     async def stream(
@@ -218,17 +235,22 @@ class LlmGateway:
         try:
             # Closed with this generator, so an early exit also closes the provider's stream.
             async with aclosing(adapter.stream(call.request)) as chunks:
-                async for chunk in chunks:
-                    if chunk.text:
-                        parts.append(chunk.text)
-                        yield StreamPiece(text=chunk.text)
-                    if chunk.usage is not None:
-                        usage = chunk.usage
+                try:
+                    async for chunk in chunks:
+                        if chunk.text:
+                            parts.append(chunk.text)
+                            yield StreamPiece(text=chunk.text)
+                        if chunk.usage is not None:
+                            usage = chunk.usage
+                except GeneratorExit:
+                    # The consumer left early, but the provider bills what it generated: read
+                    # on for the final usage so the generation records tokens and cost.
+                    usage = await _drain_usage(chunks, usage)
+                    raise
             if usage is None:
                 raise LlmOutputInvalid("stream ended without usage")
         except BaseException as error:
-            call.fail(error, usage)
-            raise
+            raise call.fail(error, usage) from None
         yield StreamPiece(done=call.succeed("".join(parts), usage))
 
     async def structured[T: BaseModel](
@@ -251,8 +273,7 @@ class LlmGateway:
             usage = completion.usage
             value = _parse(model, completion.text)
         except BaseException as error:
-            call.fail(error, usage)
-            raise
+            raise call.fail(error, usage) from None
         return Structured(value, call.succeed(completion.text, usage))
 
     def _begin(
@@ -287,8 +308,32 @@ def _parse[T: BaseModel](model: type[T], text: str) -> T:
         return model.model_validate_json(raw)
     except ValidationError as error:
         # Field paths only: `input_value` would put model text in Sentry.
-        places = sorted({".".join(str(p) for p in e["loc"]) or "(root)" for e in error.errors()})
+        places = sorted({_safe_place(e["loc"]) for e in error.errors()})
         raise LlmOutputInvalid(f"{model.__name__} at {', '.join(places)}") from None
+
+
+def _safe_place(loc: tuple[int | str, ...]) -> str:
+    """The declared field plus list positions. Past that, a string may be a key or union tag the
+    model wrote, so the path stops there."""
+    if not loc:
+        return "(root)"
+    kept = [str(loc[0])]
+    for part in loc[1:]:
+        if not isinstance(part, int):
+            break
+        kept.append(str(part))
+    return ".".join(kept)
+
+
+async def _drain_usage(chunks: AsyncGenerator[Chunk], usage: Usage | None) -> Usage | None:
+    """Read a provider stream to its end for the usage it reports; a failure keeps what we had."""
+    try:
+        async for chunk in chunks:
+            if chunk.usage is not None:
+                usage = chunk.usage
+    except Exception:  # the call is already ending; usage is best effort
+        return usage
+    return usage
 
 
 def _input_text(request: LlmRequest) -> str:

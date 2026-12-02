@@ -114,6 +114,10 @@ class _LangfuseGeneration:
                     "otel_trace_id": info.trace_id,
                 },
             )
+        except Exception as error:
+            log.warning("llm_trace_failed", error_type=type(error).__name__)
+        # Ended even when the update failed, so the observation is never left open.
+        try:
             self._observation.end()
         except Exception as error:
             log.warning("llm_trace_failed", error_type=type(error).__name__)
