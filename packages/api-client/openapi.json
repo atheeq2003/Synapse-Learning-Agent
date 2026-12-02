@@ -379,7 +379,7 @@
     "/v1/auth/oauth/{provider}/callback": {
       "get": {
         "description": "Finish the flow the provider sent the browser back from.\n\n400 `oauth_failed` for anything that is not a clean, fresh, matching answer; 409\n`oauth_email_in_use` when the address has an account that has not linked this provider.",
-        "operationId": "callback",
+        "operationId": "oauth_callback",
         "parameters": [
           {
             "in": "path",
@@ -397,7 +397,6 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -414,7 +413,6 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 512,
                   "type": "string"
                 },
                 {
@@ -431,7 +429,6 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -457,7 +454,7 @@
             "description": "Problem (RFC 9457 problem+json)"
           }
         },
-        "summary": "Callback",
+        "summary": "Oauth Callback",
         "x-synapse-effects": [
           "write"
         ]
@@ -466,7 +463,7 @@
     "/v1/auth/oauth/{provider}/start": {
       "get": {
         "description": "Send the browser to the provider. With a working session, the flow links the provider to\nthat account.",
-        "operationId": "start",
+        "operationId": "oauth_start",
         "parameters": [
           {
             "in": "path",
@@ -493,7 +490,7 @@
             "description": "Problem (RFC 9457 problem+json)"
           }
         },
-        "summary": "Start",
+        "summary": "Oauth Start",
         "x-synapse-effects": [
           "write"
         ]

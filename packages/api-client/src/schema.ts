@@ -52,13 +52,13 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Callback
+         * Oauth Callback
          * @description Finish the flow the provider sent the browser back from.
          *
          *     400 `oauth_failed` for anything that is not a clean, fresh, matching answer; 409
          *     `oauth_email_in_use` when the address has an account that has not linked this provider.
          */
-        get: operations["callback"];
+        get: operations["oauth_callback"];
         put?: never;
         post?: never;
         delete?: never;
@@ -75,11 +75,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Start
+         * Oauth Start
          * @description Send the browser to the provider. With a working session, the flow links the provider to
          *     that account.
          */
-        get: operations["start"];
+        get: operations["oauth_start"];
         put?: never;
         post?: never;
         delete?: never;
@@ -431,7 +431,7 @@ export interface operations {
             };
         };
     };
-    callback: {
+    oauth_callback: {
         parameters: {
             query?: {
                 code?: string | null;
@@ -464,7 +464,7 @@ export interface operations {
             };
         };
     };
-    start: {
+    oauth_start: {
         parameters: {
             query?: never;
             header?: never;

@@ -34,6 +34,8 @@ from synapse.platform.settings import OAuthProviderName, Settings
 STATE_COOKIE: Final = "synapse_oauth_state"
 STATE_COOKIE_PATH: Final = "/v1/auth/oauth"
 STATE_COOKIE_MAX_AGE: Final = 600
+MAX_CODE_LENGTH: Final = 2048
+MAX_STATE_LENGTH: Final = 512
 
 log = structlog.get_logger("synapse.http")
 
@@ -60,7 +62,7 @@ def _parts(request: Request, provider: str) -> _Parts:
 @router.get(
     "/{provider}/start", status_code=302, response_class=Response, openapi_extra=effects("write")
 )
-async def start(provider: str, request: Request) -> Response:
+async def oauth_start(provider: str, request: Request) -> Response:
     """Send the browser to the provider. With a working session, the flow links the provider to
     that account."""
     parts = _parts(request, provider)
@@ -83,12 +85,12 @@ async def start(provider: str, request: Request) -> Response:
 @router.get(
     "/{provider}/callback", status_code=303, response_class=Response, openapi_extra=effects("write")
 )
-async def callback(
+async def oauth_callback(
     provider: str,
     request: Request,
-    code: Annotated[str | None, Query(max_length=2048)] = None,
-    state: Annotated[str | None, Query(max_length=512)] = None,
-    error: Annotated[str | None, Query(max_length=256)] = None,
+    code: Annotated[str | None, Query()] = None,
+    state: Annotated[str | None, Query()] = None,
+    error: Annotated[str | None, Query()] = None,
 ) -> Response:
     """Finish the flow the provider sent the browser back from.
 
@@ -97,7 +99,15 @@ async def callback(
     """
     parts = _parts(request, provider)
     cookie = request.cookies.get(STATE_COOKIE)
-    if error or not code or not state or not cookie or not _same(state, cookie):
+    if (
+        error
+        or not code
+        or not state
+        or not cookie
+        or len(code) > MAX_CODE_LENGTH
+        or len(state) > MAX_STATE_LENGTH
+        or not _same(state, cookie)
+    ):
         log.info("oauth_failed", provider=parts.provider)
         raise OAuthFailedError
     try:

@@ -442,6 +442,14 @@ def test_matrix_bad_flows_write_nothing_and_say_oauth_failed(api: Oauth) -> None
         ),
         "state never issued": fake_oauth.finish(api, "github", good, state="never-issued"),
         "wrong provider": fake_oauth.finish(api, "google", good, state=state),
+        "over-long code": fake_oauth.finish(api, "github", "c" * 5000, state=state),
+        "over-long state": fake_oauth.finish(api, "github", good, state="s" * 5000),
+        "over-long error": api.client.get(
+            "/v1/auth/oauth/github/callback",
+            params={"error": "e" * 5000, "state": state},
+            headers={"Cookie": f"{STATE_COOKIE}={state}"},
+            follow_redirects=False,
+        ),
     }
     for name, response in cases.items():
         assert_problem(response, 400, "oauth_failed")
