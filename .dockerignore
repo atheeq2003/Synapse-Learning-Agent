@@ -1,0 +1,11 @@
+**
+!apps/api/Dockerfile
+!apps/api/pyproject.toml
+!apps/api/uv.lock
+!apps/api/README.md
+!apps/api/alembic.ini
+!apps/api/migrations/**
+!apps/api/synapse/**
+!config/**
+**/__pycache__
+**/*.pyc
