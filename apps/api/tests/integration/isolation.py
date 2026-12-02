@@ -40,6 +40,7 @@ from synapse.http.session import CSRF_COOKIE, CSRF_HEADER, SESSION_COOKIE
 from synapse.identity.tokens import csrf_value
 from synapse.platform.email import FakeMailer
 from synapse.platform.settings import APP_ROLE
+from tests.integration import fake_oauth
 from tests.integration.conftest import Stack
 from tests.integration.test_identity import EMAIL_SETTINGS, PASSWORD, Api, unique_email
 
@@ -55,6 +56,7 @@ class User:
     id: UUID
     email: str
     token: str  # session cookie
+    github_subject: str = ""  # the GitHub account linked to this user
     confirm_token: str | None = None  # set while the address is unconfirmed
 
     def headers(self) -> dict[str, str]:
@@ -112,6 +114,17 @@ def _reset_own_password(api: Api, a: User, b: User) -> Any:
     return _post(api, b, "password-reset/confirm", {"token": token, "new_password": PASSWORD})
 
 
+def _start_as_b(api: Api, a: User, b: User) -> Any:
+    return fake_oauth.begin(api, "github", token=b.token)
+
+
+def _link_the_github_account_of_a(api: Api, a: User, b: User) -> Any:
+    """Every user has a linked GitHub account; B, signed in, tries to link A's."""
+    provider: fake_oauth.FakeProvider = api.client.app.state.fake_oauth  # type: ignore[attr-defined]
+    code = provider.grant("github", a.github_subject, b.email)
+    return fake_oauth.flow(api, "github", code, token=b.token)
+
+
 REGISTRY: Final[dict[Key, Kind]] = {
     ("GET", "/livez"): NoUserData("process check only"),
     ("GET", "/readyz"): NoUserData("dependency checks only"),
@@ -138,6 +151,14 @@ REGISTRY: Final[dict[Key, Kind]] = {
     ),
     ("POST", "/v1/auth/password-reset/confirm"): PreAuth(
         _reset_own_password, 204, "acts only on the user the secret token belongs to"
+    ),
+    ("GET", "/v1/auth/oauth/{provider}/start"): PreAuth(
+        _start_as_b, 302, "reads only the caller's own session; stores no user data"
+    ),
+    ("GET", "/v1/auth/oauth/{provider}/callback"): PreAuth(
+        _link_the_github_account_of_a,
+        409,
+        "links only to the signed-in caller; another user's linked account is refused",
     ),
     ("POST", "/v1/auth/sign-in"): PreAuth(
         lambda api, a, b: _post(api, b, "sign-in", {"email": a.email, "password": WRONG_PASSWORD}),
@@ -296,10 +317,19 @@ class Harness:
         token = response.cookies.get(SESSION_COOKIE)
         self.api.client.cookies.clear()  # every call names its cookies
         assert token
+        user_id = UUID(response.json()["id"])
+        # A provider account linked to every user, so each user has oauth_accounts rows to protect.
+        subject = str(user_id.int % 10**12)
+        provider: fake_oauth.FakeProvider = self.api.client.app.state.fake_oauth  # type: ignore[attr-defined]
+        linked = fake_oauth.flow(
+            self.api, "github", provider.grant("github", subject, email), token=str(token)
+        )
+        assert linked.status_code == 303, linked.text
         return User(
-            id=UUID(response.json()["id"]),
+            id=user_id,
             email=email,
             token=str(token),
+            github_subject=subject,
             confirm_token=None if confirm else confirm_token,
         )
 
@@ -352,10 +382,12 @@ class Harness:
 
 def harness_client(stack: Stack, extend: Callable[[FastAPI], None] | None = None) -> Iterator[Api]:
     """The real app (plus any test routes from `extend`), with email on and a fake mailer."""
-    app = create_app(stack.settings(**EMAIL_SETTINGS))
+    app = create_app(stack.settings(**EMAIL_SETTINGS, **fake_oauth.OAUTH_SETTINGS))
     if extend is not None:
         extend(app)
     with TestClient(app, base_url=BASE_URL) as client:
         mailer = FakeMailer()
         app.state.mailer = mailer
-        yield Api(client, mailer, app.state.settings, stack)
+        api = Api(client, mailer, app.state.settings, stack)
+        fake_oauth.install(api)
+        yield api

@@ -643,7 +643,11 @@ def test_lookup_functions_are_not_public(stack: Stack) -> None:
             {},
         )
     )
-    assert [row.proname for row in rows] == ["auth_user_id_by_email", "auth_user_id_by_token"]
+    assert [row.proname for row in rows] == [
+        "auth_user_id_by_email",
+        "auth_user_id_by_oauth",
+        "auth_user_id_by_token",
+    ]
     for row in rows:
         assert row.prosecdef is True
         assert row.owner == "synapse_migrate"

@@ -110,6 +110,24 @@ def _csrf_ok(request: Request, token: str) -> bool:
     return hmac.compare_digest(sent.encode("utf-8"), csrf_value(token).encode("utf-8"))
 
 
+async def session_user(request: Request) -> UUID | None:
+    """The user of the request's session cookie if it works, else None (never an error).
+
+    For browser routes that behave differently when someone is signed in, such as starting an
+    OAuth flow. Like `current_session`, it records use and revokes an idle session.
+    """
+    token = request.cookies.get(SESSION_COOKIE)
+    if not token:
+        return None
+    database: Database = request.app.state.database
+    user_id = await service.user_for_session(database, token)
+    if user_id is None:
+        return None
+    async with database.user_tx(user_id) as uow:
+        session_id = await service.authenticate(uow, token=token, now=now())
+    return user_id if session_id is not None else None
+
+
 async def current_session(
     request: Request, token: Annotated[str | None, Depends(_session_cookie)]
 ) -> AsyncIterator[Principal]:

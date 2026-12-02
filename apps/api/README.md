@@ -44,7 +44,7 @@ Commit both files. CI regenerates them and fails if they differ from the committ
 ## Accounts (`/v1/auth`)
 
 Email and password sign-up, address confirmation, password reset, sign-in and sign-out. Of these
-routes, only sign-out needs a session.
+routes, only sign-out needs a session. Provider sign-in is in the next section.
 
 | Route | Body | Answer |
 |-------|------|--------|
@@ -74,6 +74,38 @@ routes, only sign-out needs a session.
   forgotten password: `POST /v1/auth/password-reset` still answers 202 but sends nothing. Mail
   goes out after the response; a failed send is logged (`email_send_failed`) and reported to
   Sentry, and the answer stays the same.
+
+## Sign in with GitHub or Google (`/v1/auth/oauth/{provider}`)
+
+A provider is on when both its client id and secret are set (`GITHUB_CLIENT_ID`,
+`GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`), and `API_BASE_URL` is set;
+`GET /v1/instance` lists the providers that are on. Register this callback with the provider:
+`{API_BASE_URL}/v1/auth/oauth/{provider}/callback`. An off or unknown provider answers 404.
+
+| Route | What it does |
+|-------|--------------|
+| `GET /v1/auth/oauth/{provider}/start` | 302 to the provider; sets the `synapse_oauth_state` cookie |
+| `GET /v1/auth/oauth/{provider}/callback?code&state` | 303 to `WEB_BASE_URL` (or `/`) on success |
+
+- **Flow.** The browser itself visits both routes. `start` uses PKCE (S256) and keeps the flow in
+  Redis for 10 minutes under the SHA-256 of a random `state`; `callback` accepts that state once,
+  and only from the browser that holds the matching cookie. Anything else (denied, replayed, wrong
+  provider, a refused code, no usable email) is 400 `oauth_failed`, with no provider text.
+- **New account.** A provider-verified email creates a confirmed account, an `oauth_accounts` row
+  and a session (the same two cookies as sign-in). An unverified one is created unconfirmed and
+  follows the password sign-up path: a confirmation link when the instance sends email, confirmed
+  at once when it does not. GitHub's primary verified address is preferred.
+- **An email that already has an account** is never linked on the provider's word: the callback
+  answers 409 `oauth_email_in_use` and writes nothing. The person signs in with their existing
+  method and, while signed in, runs `start` again: with a working session cookie the flow is a
+  *link* for that user, and the callback adds the row (no new session). A provider account linked
+  to someone else, or a second account of the same provider, is 409 `oauth_account_in_use`. After
+  linking, the provider signs that account in.
+- **No password.** An account made through a provider has `password_hash` NULL: password sign-in
+  answers the usual 401 `invalid_credentials`, and a password reset can set one.
+- **Privacy.** Provider access tokens are used for the profile read and dropped. Logs carry
+  `oauth_started`, `oauth_signed_up`, `oauth_signed_in`, `oauth_linked`, `oauth_email_in_use` and
+  `oauth_failed` with the provider name, never an address, code, state or token.
 
 ## Sessions and cookies
 

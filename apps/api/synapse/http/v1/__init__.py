@@ -5,7 +5,7 @@ from typing import Any, Final
 from fastapi import APIRouter
 
 from synapse.http.problems import Problem
-from synapse.http.v1 import auth, instance, me
+from synapse.http.v1 import auth, instance, me, oauth
 
 # Documented on every `/v1` route. Declaring `default` also stops FastAPI from adding its own
 # 422 schema: validation errors are problems too.
@@ -16,4 +16,5 @@ PROBLEM_RESPONSES: Final[dict[int | str, dict[str, Any]]] = {
 router = APIRouter(prefix="/v1", responses=PROBLEM_RESPONSES)
 router.include_router(instance.router)
 router.include_router(auth.router)
+router.include_router(oauth.router)
 router.include_router(me.router)

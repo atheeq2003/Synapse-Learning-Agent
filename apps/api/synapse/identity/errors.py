@@ -42,3 +42,27 @@ class NotAuthenticatedError(DomainError):
 class CsrfFailedError(DomainError):
     code = "csrf_failed"
     detail = "The request is missing its CSRF header, or it does not match. Reload and try again."
+
+
+class OAuthEmailInUseError(DomainError):
+    """The provider's email belongs to an account that has not linked this provider."""
+
+    code = "oauth_email_in_use"
+    detail = (
+        "An account with this email exists. Sign in with your existing method to link "
+        "this provider."
+    )
+
+
+class OAuthAccountInUseError(DomainError):
+    """The provider account, or this provider for this user, is already linked."""
+
+    code = "oauth_account_in_use"
+    detail = "That account is already linked to a sign-in."
+
+
+class OAuthFailedError(DomainError):
+    """The OAuth flow did not finish; the reason is never shown (it may quote the provider)."""
+
+    code = "oauth_failed"
+    detail = "Signing in with that provider did not work. Try again."
