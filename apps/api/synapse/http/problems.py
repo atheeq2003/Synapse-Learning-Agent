@@ -40,6 +40,7 @@ STATUS_BY_CODE: Final[Mapping[str, int]] = {
     "csrf_failed": 403,
     "not_found": 404,
     "method_not_allowed": 405,
+    "session_is_current": 409,
     "oauth_email_in_use": 409,
     "oauth_account_in_use": 409,
     "rate_limited": 429,

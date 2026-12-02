@@ -32,6 +32,18 @@ def ip_hash(request: Request) -> str:
     return keyed_hash(_secret(request), "ip", ip)
 
 
+def client_country(request: Request) -> str | None:
+    """The country code a trusted proxy put in the configured header, or None.
+
+    Read only behind at least one trusted proxy: without one the client could send the header
+    itself. The service checks the value's shape before keeping it.
+    """
+    settings: Settings = request.app.state.settings
+    if settings.country_header is None or settings.trusted_proxy_hops <= 0:
+        return None
+    return request.headers.get(settings.country_header)
+
+
 def email_hash(request: Request, email: str) -> str:
     return keyed_hash(_secret(request), "email", email)
 

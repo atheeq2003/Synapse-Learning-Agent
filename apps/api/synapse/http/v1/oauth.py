@@ -20,7 +20,7 @@ from fastapi.responses import RedirectResponse
 from starlette.background import BackgroundTask
 
 from synapse.errors import NotFoundError
-from synapse.http.client import ip_hash
+from synapse.http.client import client_country, ip_hash
 from synapse.http.effects import effects
 from synapse.http.session import now, session_user, set_session_cookies
 from synapse.http.v1.auth import links_for
@@ -162,11 +162,17 @@ async def _finish(
         return response  # already linked to this user: nothing to change
 
     agent = request.headers.get("user-agent")
+    country = client_country(request)
     message = None
     if owner is not None:
         async with parts.database.user_tx(owner) as uow:
             signed_in = await service.oauth_sign_in(
-                uow, provider=parts.provider, user_agent=agent, now=now(), ip_hash=ip
+                uow,
+                provider=parts.provider,
+                user_agent=agent,
+                country=country,
+                now=now(),
+                ip_hash=ip,
             )
     else:
         async with parts.database.user_tx(new_id()) as uow:
@@ -177,6 +183,7 @@ async def _finish(
                 email=profile.email,
                 email_verified=profile.email_verified,
                 user_agent=agent,
+                country=country,
                 now=now(),
                 links=links_for(parts.settings),
                 ip_hash=ip,

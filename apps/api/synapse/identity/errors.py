@@ -66,3 +66,10 @@ class OAuthFailedError(DomainError):
 
     code = "oauth_failed"
     detail = "Signing in with that provider did not work. Try again."
+
+
+class SessionIsCurrentError(DomainError):
+    """The session to revoke is the one making the request: signing out is the way."""
+
+    code = "session_is_current"
+    detail = "This is the session you are using. Sign out instead."

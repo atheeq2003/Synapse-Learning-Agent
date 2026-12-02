@@ -98,6 +98,9 @@ class Settings(BaseSettings):
     # socket peer is the client), and an optional replacement for `config/limits.yaml`.
     trusted_proxy_hops: int = Field(default=0, ge=0)
     limits_file: str | None = None
+    # Name of the header a trusted proxy sets to the client's country code (Cloudflare:
+    # CF-IPCountry, Vercel: X-Vercel-IP-Country). Read only when `trusted_proxy_hops` > 0.
+    country_header: str | None = None
     # OAuth sign-in. A provider is on when both its client id and secret are set. Declared before
     # `api_base_url`, whose check (needed when any provider is on) reads them.
     github_client_id: str | None = None

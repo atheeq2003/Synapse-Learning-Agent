@@ -69,7 +69,7 @@ def test_slow_check_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_migrations_head_is_read_from_the_folder() -> None:
-    assert migrations_head() == "0005"
+    assert migrations_head() == "0006"
 
 
 def test_livez_needs_no_backing_services(env: pytest.MonkeyPatch) -> None:

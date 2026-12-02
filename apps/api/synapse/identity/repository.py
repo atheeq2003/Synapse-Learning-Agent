@@ -66,8 +66,8 @@ _USE_TOKEN: Final = text(
 
 _INSERT_SESSION: Final = text(
     """
-    INSERT INTO sessions (id, user_id, token_hash, user_agent, created_at, last_seen_at)
-    VALUES (:id, :user_id, :digest, :user_agent, :now, :now)
+    INSERT INTO sessions (id, user_id, token_hash, user_agent, country, created_at, last_seen_at)
+    VALUES (:id, :user_id, :digest, :user_agent, :country, :now, :now)
     """
 )
 _GET_SESSION: Final = text(
@@ -78,6 +78,27 @@ _TOUCH_SESSION: Final = text(
 )
 _REVOKE_SESSION: Final = text(
     "UPDATE sessions SET revoked_at = :now WHERE id = :id AND revoked_at IS NULL"
+)
+# Working sessions, newest first; the page after `(:after_at, :after_id)` when given. The caller
+# asks for one row more than a page, to know whether another page follows. RLS limits the rows to
+# the caller's user.
+_LIST_SESSIONS: Final = text(
+    """
+    SELECT id, user_agent, country, created_at, last_seen_at FROM sessions
+    WHERE revoked_at IS NULL
+      AND last_seen_at >= :idle_after
+      AND (CAST(:after_at AS timestamptz) IS NULL
+           OR (created_at, id) < (CAST(:after_at AS timestamptz), CAST(:after_id AS uuid)))
+    ORDER BY created_at DESC, id DESC
+    LIMIT :limit
+    """
+)
+_REVOKE_OTHER_SESSION: Final = text(
+    """
+    UPDATE sessions SET revoked_at = :now
+    WHERE id = :id AND revoked_at IS NULL AND last_seen_at >= :idle_after
+    RETURNING id
+    """
 )
 _REVOKE_USER_SESSIONS: Final = text(
     "UPDATE sessions SET revoked_at = :now WHERE user_id = :user_id AND revoked_at IS NULL"
@@ -111,6 +132,15 @@ class TokenRow:
     purpose: TokenPurpose
     expires_at: datetime
     used_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class SessionListRow:
+    id: UUID
+    user_agent: str | None
+    country: str | None
+    created_at: datetime
+    last_seen_at: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -253,6 +283,7 @@ async def insert_session(
     user_id: UUID,
     digest: bytes,
     user_agent: str | None,
+    country: str | None,
     now: datetime,
 ) -> None:
     await session.execute(
@@ -262,6 +293,7 @@ async def insert_session(
             "user_id": user_id,
             "digest": digest,
             "user_agent": user_agent,
+            "country": country,
             "now": now,
         },
     )
@@ -288,3 +320,38 @@ async def revoke_user_sessions(session: AsyncSession, user_id: UUID, now: dateti
     """Revoke every unrevoked session of the user; the number revoked."""
     result = await session.execute(_REVOKE_USER_SESSIONS, {"user_id": user_id, "now": now})
     return int(getattr(result, "rowcount", 0))
+
+
+async def list_sessions(
+    session: AsyncSession,
+    *,
+    idle_after: datetime,
+    after: tuple[datetime, UUID] | None,
+    limit: int,
+) -> list[SessionListRow]:
+    """Up to `limit` working sessions, newest first, after the `(created_at, id)` pair if given."""
+    params = {
+        "idle_after": idle_after,
+        "after_at": None if after is None else after[0],
+        "after_id": None if after is None else after[1],
+        "limit": limit,
+    }
+    rows = (await session.execute(_LIST_SESSIONS, params)).all()
+    return [
+        SessionListRow(
+            id=row.id,
+            user_agent=row.user_agent,
+            country=row.country,
+            created_at=row.created_at,
+            last_seen_at=row.last_seen_at,
+        )
+        for row in rows
+    ]
+
+
+async def revoke_working_session(
+    session: AsyncSession, session_id: UUID, *, now: datetime, idle_after: datetime
+) -> bool:
+    """Revoke one working session of the scoped user. False when there is none with this id."""
+    params = {"id": session_id, "now": now, "idle_after": idle_after}
+    return await session.scalar(_REVOKE_OTHER_SESSION, params) is not None
