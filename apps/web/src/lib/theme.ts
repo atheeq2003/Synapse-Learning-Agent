@@ -70,5 +70,8 @@ export function applyTheme(theme: Theme, root: HTMLElement = document.documentEl
   root.style.colorScheme = resolved;
 }
 
-/** Runs before the first paint so a saved theme does not flash. Mirrors `readTheme` + `applyTheme`. */
-export const THEME_SCRIPT = `(function(){try{var t=null;try{t=localStorage.getItem(${JSON.stringify(THEME_KEY)})}catch(e){}if(t!=="light"&&t!=="dark")t="system";var d=t==="dark"||(t==="system"&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches);var r=document.documentElement;r.classList.toggle("dark",d);r.style.colorScheme=d?"dark":"light"}catch(e){}})();`;
+/**
+ * Runs before the first paint so a saved theme does not flash. Mirrors `readTheme` + `applyTheme`.
+ * A fixed string with nothing spliced in; a test checks that its key is `THEME_KEY`.
+ */
+export const THEME_SCRIPT = `(function(){try{var t=null;try{t=localStorage.getItem("synapse-theme")}catch(e){}if(t!=="light"&&t!=="dark")t="system";var d=t==="dark"||(t==="system"&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches);var r=document.documentElement;r.classList.toggle("dark",d);r.style.colorScheme=d?"dark":"light"}catch(e){}})();`;
