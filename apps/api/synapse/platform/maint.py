@@ -19,7 +19,10 @@ _DELETE_USER = text("DELETE FROM users WHERE email = :email")
 
 
 def migrate_url_from_env() -> str:
-    """Only the migrate URL is needed, so a job holding it needs none of the app's secrets."""
+    """Only the migrate URL is needed, so a job holding it needs none of the app's secrets.
+
+    It is read from the environment, outside `Settings`, on purpose: see ADR 0011.
+    """
     url = os.environ.get("MIGRATE_DATABASE_URL", "").strip()
     if not url:
         raise SettingsError("Missing setting MIGRATE_DATABASE_URL. See .env.example.")

@@ -27,6 +27,9 @@ There is one hosted instance (the live demo) and any number of self-hosted insta
 - Migrations run once per deploy, before the new code starts. Each schema change adds new columns
   or tables first and removes old ones only in a later release, so old and new code can both run
   during a deploy.
+- Jobs that run as the migrate role (`alembic`, `synapse maint`) read only `MIGRATE_DATABASE_URL`
+  from the environment, outside the app's `Settings`. A CI job that holds this one secret then
+  needs none of the app's secrets (session keys, API keys, the app role's URL).
 - Releases publish versioned images, a changelog, an SBOM and the eval report.
 - A CI job runs the compose stack with outbound network blocked, to prove nothing phones home.
 
