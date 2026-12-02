@@ -140,7 +140,9 @@ A provider is on when both its client id and secret are set (`GITHUB_CLIENT_ID`,
   `TRUNCATE`; a user sees only their own rows. Success rows commit with the change; a refused
   sign-in is written in a transaction of its own.
 - **Rate limits.** Sign-in, sign-up, password reset and confirmation resend are limited per client
-  IP and, where the body has an email, per address (`config/limits.yaml`, one rule per route and
+  IP and, where the body has an email, per address. The two token routes (confirm email, confirm
+  password reset) and the OAuth start and callback are limited per IP only, which also bounds how
+  fast refused callbacks can add audit rows (`config/limits.yaml`, one rule per route and
   subject; a mistake stops startup naming it). Over the limit: 429 `rate_limited` with
   `Retry-After` in seconds. Redis holds a sliding window per subject under
   `syn:rl:<route>:<ip|account>:<hash>`; only keyed hashes are used. If Redis cannot be reached the
