@@ -111,6 +111,17 @@ describe("sessions page", () => {
     fake.sessions.mockResolvedValue(failure("network_error", 0));
     render(<SessionsScreen />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Can't reach Synapse");
+    expect(screen.queryByText("Loading sessions…")).toBeNull();
+  });
+
+  test("a failed first load can be tried again", async () => {
+    fake.sessions
+      .mockResolvedValueOnce(failure("network_error", 0))
+      .mockResolvedValue(page([item({ id: "a", current: true, device: "Firefox on Linux" })]));
+    render(<SessionsScreen />);
+    await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Firefox on Linux")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 
@@ -147,6 +158,7 @@ describe("session wording", () => {
   test("last active", () => {
     const now = new Date("2026-12-02T12:00:00Z");
     expect(lastActiveText("2026-12-02T11:58:00Z", now)).toBe("Active now");
-    expect(lastActiveText("2026-12-01T09:30:00Z", now)).toMatch(/Dec 1, 2026/);
+    // Noon UTC is the same calendar day in every time zone the runner could be in.
+    expect(lastActiveText("2026-12-01T12:00:00Z", now)).toMatch(/Dec 1, 2026/);
   });
 });

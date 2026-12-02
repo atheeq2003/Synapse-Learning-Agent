@@ -35,6 +35,8 @@ export function SessionsList() {
     setNext(result.data.next_cursor);
   }, []);
 
+  const [attempt, setAttempt] = useState(0);
+
   useEffect(() => {
     let live = true;
     void api()
@@ -45,7 +47,12 @@ export function SessionsList() {
     return () => {
       live = false;
     };
-  }, [show]);
+  }, [show, attempt]);
+
+  function retry() {
+    setError(null);
+    setAttempt((n) => n + 1);
+  }
 
   async function loadMore(cursor: string) {
     setBusy(true);
@@ -77,7 +84,11 @@ export function SessionsList() {
           {error}
         </p>
       ) : null}
-      {items === null ? (
+      {items === null && error ? (
+        <Button variant="outline" onClick={retry}>
+          Try again
+        </Button>
+      ) : items === null ? (
         <p aria-busy="true">Loading sessions…</p>
       ) : (
         <ul className="divide-y divide-border rounded-md border border-border">

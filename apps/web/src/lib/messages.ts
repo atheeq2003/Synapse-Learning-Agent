@@ -24,7 +24,6 @@ const BY_CODE: Record<string, string> = {
   oauth_email_in_use: OAUTH_IN_USE_MESSAGE,
   oauth_account_in_use: "That account is linked to another Synapse account.",
   session_is_current: "This is the session you are using. Sign out instead.",
-  not_found: "That session is already gone.",
   network_error: "Can't reach Synapse. Check your connection and try again.",
 };
 
