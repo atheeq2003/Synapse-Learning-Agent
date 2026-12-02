@@ -75,6 +75,15 @@ def test_entry_point_serves_the_app(env: pytest.MonkeyPatch) -> None:
     }
 
 
+# Read by apps/web (not by the API's Settings), listed in the same file.
+WEB_ONLY_SETTINGS = {
+    "NEXT_PUBLIC_API_BASE_URL",
+    "NEXT_PUBLIC_SENTRY_DSN",
+    "NEXT_PUBLIC_RELEASE",
+    "SENTRY_AUTH_TOKEN",
+}
+
+
 def test_env_example_lists_every_setting_with_a_comment() -> None:
     lines = (REPO / ".env.example").read_text(encoding="utf-8").splitlines()
     names = set()
@@ -82,7 +91,7 @@ def test_env_example_lists_every_setting_with_a_comment() -> None:
         if match := re.match(r"([A-Z0-9_]+)=", line):
             names.add(match[1])
             assert previous.startswith("#"), f"{match[1]} has no comment"
-    assert names == {name.upper() for name in Settings.model_fields}
+    assert names == {name.upper() for name in Settings.model_fields} | WEB_ONLY_SETTINGS
 
 
 def test_env_example_user_ref_secret_does_not_start_the_app(env: pytest.MonkeyPatch) -> None:
