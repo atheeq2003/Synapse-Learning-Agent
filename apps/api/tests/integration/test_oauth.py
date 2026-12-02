@@ -208,6 +208,18 @@ def test_matrix_new_verified_account_is_created_confirmed_and_signed_in(api: Oau
     assert api.mailer.messages == []
 
 
+def test_oauth_sessions_keep_the_country_a_trusted_proxy_sends(stack: Stack) -> None:
+    for api in make(stack, trusted_proxy_hops="1", country_header="CF-IPCountry"):
+        email = unique_email()
+        sub = subject()
+        via_proxy = {"X-Forwarded-For": "203.0.113.9", "CF-IPCountry": "DE"}
+        for _ in range(2):  # the first call signs up, the second signs in
+            code = api.provider.grant("github", sub, email)
+            response = fake_oauth.flow(api, "github", code, headers=via_proxy)
+            assert response.status_code == 303
+        assert [row.country for row in session_rows(api, email)] == ["DE", "DE"]
+
+
 def test_matrix_google_sign_up_works_too(api: Oauth) -> None:
     email = unique_email()
     sub = subject()

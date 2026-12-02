@@ -124,6 +124,7 @@ def finish(
     state: str,
     cookie_state: str | None = None,
     token: str | None = None,
+    headers: dict[str, str] | None = None,
 ) -> Any:
     """Step 2: the provider sends the browser back to `callback`."""
     api.client.cookies.clear()
@@ -133,16 +134,23 @@ def finish(
     return api.client.get(
         f"/v1/auth/oauth/{provider}/callback",
         params={"code": code, "state": state},
-        headers={"Cookie": "; ".join(cookies)},
+        headers={**(headers or {}), "Cookie": "; ".join(cookies)},
         follow_redirects=False,
     )
 
 
-def flow(api: Api, provider: str, code: str, *, token: str | None = None) -> Any:
+def flow(
+    api: Api,
+    provider: str,
+    code: str,
+    *,
+    token: str | None = None,
+    headers: dict[str, str] | None = None,
+) -> Any:
     """Both steps with matching state; the callback's response."""
     start = begin(api, provider, token=token)
     assert start.status_code == 302, start.text
-    return finish(api, provider, code, state=state_of(start), token=token)
+    return finish(api, provider, code, state=state_of(start), token=token, headers=headers)
 
 
 def body_of(response: Any) -> dict[str, Any]:
