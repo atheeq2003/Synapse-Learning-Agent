@@ -451,7 +451,7 @@ async def revoke_session(
         )
         if not revoked:
             raise NotFoundError
-        log.info("session_revoked", reason="revoked_by_user")
+        log.info("session_revoked", reason="revoked_by_user", session_id=str(session_id))
         await _audit(uow, EventType.SESSION_REVOKED, now, ip_hash)
 
 
