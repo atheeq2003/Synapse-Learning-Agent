@@ -9,7 +9,14 @@ from fastapi.testclient import TestClient
 from synapse.errors import RateLimitedError
 from synapse.http.problems import STATUS_BY_CODE, install_problem_handlers
 from synapse.platform.net import client_ip, keyed_hash, split_forwarded
-from synapse.platform.ratelimit import DEFAULT_FILE, ROUTES, LimitsError, decide, load_limits
+from synapse.platform.ratelimit import (
+    ACCOUNT_ROUTES,
+    DEFAULT_FILE,
+    ROUTES,
+    LimitsError,
+    decide,
+    load_limits,
+)
 
 # --- decide ---
 
@@ -106,7 +113,11 @@ def write(tmp_path: Path, text: str) -> Path:
 
 
 def valid_text() -> str:
-    return "\n".join(f"{name}:\n  ip: {{ limit: 2, window_seconds: 30 }}" for name in ROUTES)
+    rule = "{ limit: 2, window_seconds: 30 }"
+    return "\n".join(
+        f"{name}:\n  ip: {rule}" + (f"\n  account: {rule}" if name in ACCOUNT_ROUTES else "")
+        for name in ROUTES
+    )
 
 
 def test_the_shipped_file_is_valid_and_matches_the_spec() -> None:
@@ -182,3 +193,16 @@ def test_the_problem_carries_retry_after() -> None:
     assert response.status_code == 429
     assert response.headers["Retry-After"] == "17"
     assert response.json()["code"] == "rate_limited"
+
+
+def test_a_missing_account_rule_is_named(tmp_path: Path) -> None:
+    text = valid_text().replace("  account: { limit: 2, window_seconds: 30 }\n", "", 1)
+    with pytest.raises(LimitsError, match="account rule"):
+        load_limits(write(tmp_path, text))
+
+
+def test_a_file_that_is_not_utf8_is_a_limits_error(tmp_path: Path) -> None:
+    path = tmp_path / "limits.yaml"
+    path.write_bytes(b"\xff\xfe\x00bad")
+    with pytest.raises(LimitsError, match="Cannot read"):
+        load_limits(path)

@@ -23,6 +23,8 @@ from synapse.errors import RateLimitedError
 
 DEFAULT_FILE: Final = Path(__file__).resolve().parents[4] / "config" / "limits.yaml"
 ROUTES: Final = ("sign_in", "sign_up", "password_reset", "confirm_resend")
+# Routes that also count attempts per account: their rule must be in the file.
+ACCOUNT_ROUTES: Final = ("sign_in", "password_reset", "confirm_resend")
 
 log = structlog.get_logger("synapse.platform")
 
@@ -53,7 +55,7 @@ def load_limits(path: Path | str | None = None) -> Limits:
     target = Path(path) if path else DEFAULT_FILE
     try:
         raw = yaml.safe_load(target.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as error:
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as error:
         raise LimitsError(
             f"Cannot read the limits file {target.name}: {type(error).__name__}"
         ) from None
@@ -74,6 +76,9 @@ def load_limits(path: Path | str | None = None) -> Limits:
             raise LimitsError(
                 f"Invalid values in the limits file {target.name}: {places}"
             ) from None
+    lacking = [name for name in ACCOUNT_ROUTES if limits[name].account is None]
+    if lacking:
+        raise LimitsError(f"The limits file {target.name} misses the account rule for {lacking}")
     return limits
 
 
@@ -132,5 +137,5 @@ class RateLimiter:
             log.warning("rate_limit_unavailable", route=route)
             return
         if not decision.allowed:
-            log.info("rate_limited", route=route, subject=kind)
+            log.info("rate_limited", route=route)
             raise RateLimitedError(decision.retry_after)
