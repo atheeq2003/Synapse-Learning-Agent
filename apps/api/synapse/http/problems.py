@@ -18,7 +18,7 @@ from pydantic import BaseModel
 from pydantic.json_schema import SkipJsonSchema
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from synapse.errors import DomainError
+from synapse.errors import DomainError, RateLimitedError
 from synapse.platform.telemetry import report_exception
 
 PROBLEM_MEDIA_TYPE: Final = "application/problem+json"
@@ -42,6 +42,7 @@ STATUS_BY_CODE: Final[Mapping[str, int]] = {
     "method_not_allowed": 405,
     "oauth_email_in_use": 409,
     "oauth_account_in_use": 409,
+    "rate_limited": 429,
     VALIDATION_FAILED: 422,
     INTERNAL_ERROR: 500,
 }
@@ -139,8 +140,15 @@ async def problem_handler(request: Request, exc: Exception) -> JSONResponse:
             headers=exc.headers,
         )
     if isinstance(exc, DomainError) and (status := STATUS_BY_CODE.get(exc.code)) is not None:
+        headers = (
+            {"Retry-After": str(exc.retry_after)} if isinstance(exc, RateLimitedError) else None
+        )
         return problem_response(
-            code=exc.code, status=status, detail=exc.detail, request_id=request_id
+            code=exc.code,
+            status=status,
+            detail=exc.detail,
+            request_id=request_id,
+            headers=headers,
         )
     # A domain code without a status is a bug here, not the client's fault.
     log.error("problem_code_unmapped", code=getattr(exc, "code", None))

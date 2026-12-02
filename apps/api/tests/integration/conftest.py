@@ -18,6 +18,7 @@ from synapse.platform.roles import APP_ROLE, MIGRATE_ROLE, bootstrap_roles
 from synapse.platform.settings import Settings
 
 API = Path(__file__).resolve().parents[2]
+LENIENT_LIMITS = Path(__file__).resolve().parent / "lenient_limits.yaml"
 USER_REF_SECRET = "integration-test-user-ref-secret-0123456789"
 APP_PASSWORD = "app-pw-'quoted' $1"
 MIGRATE_PASSWORD = 'migrate-pw-"quoted" %s'
@@ -53,6 +54,7 @@ class Stack:
             "admin_database_url": self.admin_url,
             "redis_url": self.redis_url,
             "user_ref_secret": USER_REF_SECRET,
+            "limits_file": str(LENIENT_LIMITS),
             **overrides,
         }
         return Settings(**values)  # type: ignore[arg-type]

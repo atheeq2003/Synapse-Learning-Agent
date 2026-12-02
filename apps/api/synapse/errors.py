@@ -21,3 +21,14 @@ class NotFoundError(DomainError):
 
     code = "not_found"
     detail = "The resource was not found."
+
+
+class RateLimitedError(DomainError):
+    """Too many attempts; try again after `retry_after` seconds."""
+
+    code = "rate_limited"
+    detail = "Too many requests. Try again later."
+
+    def __init__(self, retry_after: int) -> None:
+        super().__init__()
+        self.retry_after = max(1, retry_after)

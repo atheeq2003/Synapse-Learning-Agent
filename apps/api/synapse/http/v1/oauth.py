@@ -20,11 +20,16 @@ from fastapi.responses import RedirectResponse
 from starlette.background import BackgroundTask
 
 from synapse.errors import NotFoundError
+from synapse.http.client import ip_hash
 from synapse.http.effects import effects
 from synapse.http.session import now, session_user, set_session_cookies
 from synapse.http.v1.auth import links_for
 from synapse.identity import service
-from synapse.identity.errors import OAuthAccountInUseError, OAuthFailedError
+from synapse.identity.errors import (
+    OAuthAccountInUseError,
+    OAuthEmailInUseError,
+    OAuthFailedError,
+)
 from synapse.platform.db import Database
 from synapse.platform.email import send_quietly
 from synapse.platform.ids import new_id
@@ -98,6 +103,20 @@ async def oauth_callback(
     `oauth_email_in_use` when the address has an account that has not linked this provider.
     """
     parts = _parts(request, provider)
+    try:
+        return await _finish(request, parts, code=code, state=state, error=error)
+    except (OAuthFailedError, OAuthEmailInUseError):
+        # The attempt's transaction (if any) has rolled back: audit the refusal on its own.
+        await service.record_sign_in_failure(
+            parts.database, None, now=now(), ip_hash=ip_hash(request)
+        )
+        raise
+
+
+async def _finish(
+    request: Request, parts: _Parts, *, code: str | None, state: str | None, error: str | None
+) -> Response:
+    ip = ip_hash(request)
     cookie = request.cookies.get(STATE_COOKIE)
     if (
         error
@@ -136,7 +155,7 @@ async def oauth_callback(
         if owner is None:
             async with parts.database.user_tx(flow.link_user_id) as uow:
                 await service.link_oauth(
-                    uow, provider=parts.provider, subject=profile.subject, now=now()
+                    uow, provider=parts.provider, subject=profile.subject, now=now(), ip_hash=ip
                 )
         elif owner != flow.link_user_id:
             raise OAuthAccountInUseError
@@ -147,7 +166,7 @@ async def oauth_callback(
     if owner is not None:
         async with parts.database.user_tx(owner) as uow:
             signed_in = await service.oauth_sign_in(
-                uow, provider=parts.provider, user_agent=agent, now=now()
+                uow, provider=parts.provider, user_agent=agent, now=now(), ip_hash=ip
             )
     else:
         async with parts.database.user_tx(new_id()) as uow:
@@ -160,6 +179,7 @@ async def oauth_callback(
                 user_agent=agent,
                 now=now(),
                 links=links_for(parts.settings),
+                ip_hash=ip,
             )
     set_session_cookies(response, parts.settings, signed_in.token)
     # After the response, so a slow mail provider changes neither the answer nor its timing.
