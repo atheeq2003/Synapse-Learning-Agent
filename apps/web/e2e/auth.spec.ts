@@ -1,0 +1,62 @@
+import { expect, test } from "@playwright/test";
+
+const PASSWORD = "correct horse battery staple";
+
+function newEmail(): string {
+  return `e2e-${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.test`;
+}
+
+test("a visitor signs up, signs in and signs out", async ({ page }) => {
+  const email = newEmail();
+
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1, name: "Synapse" })).toBeVisible();
+  await page.getByRole("link", { name: "Create an account" }).click();
+
+  // Sign up. With email off, accounts count as confirmed, so there is no confirm step.
+  await expect(page.getByRole("heading", { name: "Create your account" })).toBeVisible();
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Create account" }).click();
+
+  // Sign in.
+  await expect(page.getByRole("status")).toHaveText("Account created. Sign in.");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+
+  // The session survives a reload.
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+
+  // Sign out (the CSRF header is needed for this call).
+  await page.getByRole("button", { name: "Account" }).first().click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  await expect(page.getByRole("link", { name: "Create an account" })).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1, name: "Synapse" })).toBeVisible();
+});
+
+test("a wrong password shows one generic message", async ({ page }) => {
+  await page.goto("/sign-in");
+  await page.getByLabel("Email").fill(newEmail());
+  await page.getByLabel("Password").fill("not the password");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByText("Email or password is wrong.")).toBeVisible();
+});
+
+test("the sign-in page shows no provider buttons when none are on", async ({ page }) => {
+  await page.goto("/sign-in");
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Continue with/ })).toHaveCount(0);
+});
+
+test("the theme choice is kept before sign-in", async ({ page }) => {
+  await page.goto("/sign-in");
+  await page.evaluate(() => window.localStorage.setItem("synapse-theme", "dark"));
+  await page.reload();
+  await expect(page.locator("html")).toHaveClass(/dark/);
+});

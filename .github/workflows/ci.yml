@@ -100,3 +100,73 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+
+  web-e2e:
+    # Sign up, sign in and sign out in a real browser against the real API, Postgres and Redis.
+    # Email is off, so new accounts count as confirmed.
+    name: web-e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-admin-password
+          POSTGRES_DB: synapse
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d synapse"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:8
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      INSTANCE_MODE: self_host
+      DATABASE_URL: postgresql+asyncpg://synapse_app:ci-app-password@localhost:5432/synapse
+      MIGRATE_DATABASE_URL: postgresql+asyncpg://synapse_migrate:ci-migrate-password@localhost:5432/synapse
+      ADMIN_DATABASE_URL: postgresql+asyncpg://postgres:ci-admin-password@localhost:5432/synapse
+      REDIS_URL: redis://localhost:6379/0
+      USER_REF_SECRET: ci-only-user-ref-secret-0123456789abcdef
+      COOKIE_SECURE: "false"
+      WEB_BASE_URL: http://localhost:3000
+      API_BASE_URL: http://localhost:8000
+      LIMITS_FILE: tests/integration/lenient_limits.yaml
+      NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: uv sync --locked
+        working-directory: apps/api
+      - name: Prepare the database
+        working-directory: apps/api
+        run: |
+          uv run synapse roles bootstrap
+          uv run alembic upgrade head
+      - name: Start the API
+        working-directory: apps/api
+        run: |
+          nohup uv run uvicorn --factory synapse.http.app:create_app --port 8000 > ../../api.log 2>&1 &
+          for _ in $(seq 1 30); do curl -sf http://localhost:8000/readyz && exit 0; sleep 1; done
+          cat ../../api.log
+          exit 1
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+        working-directory: apps/web
+      - run: npm run e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            apps/web/test-results
+            api.log
+          retention-days: 7
