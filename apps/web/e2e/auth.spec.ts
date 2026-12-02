@@ -121,8 +121,8 @@ test("revoking a session from the sessions page signs that device out", async ({
   await here.getByRole("button", { name: /^Sign out / }).click();
   await expect(rows).toHaveCount(1);
 
-  // The other device is sent to sign-in on its next call.
-  await there.reload();
+  // The other device is sent to sign-in on its next call to a signed-in page.
+  await there.goto("/settings/sessions");
   await expect(there.getByRole("heading", { name: "Sign in" })).toBeVisible();
 
   // This device is still signed in.
