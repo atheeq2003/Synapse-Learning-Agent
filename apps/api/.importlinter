@@ -236,3 +236,30 @@ ignore_imports =
     synapse.** -> synapse.budget.service
     synapse.** -> synapse.budget
 unmatched_ignore_imports_alerting = none
+
+[importlinter:contract:langfuse-in-recorder]
+name = the Langfuse SDK only in the LLM recorder
+type = forbidden
+source_modules =
+    synapse
+forbidden_modules =
+    langfuse
+ignore_imports =
+    synapse.platform.llm.langfuse -> langfuse
+unmatched_ignore_imports_alerting = none
+
+[importlinter:contract:features-use-the-gateway]
+name = modules reach LLM adapters only through the gateway
+type = forbidden
+source_modules =
+    synapse.identity
+    synapse.audit
+    synapse.graph
+    synapse.learning
+    synapse.tutor
+    synapse.memory
+    synapse.budget
+    synapse.http
+forbidden_modules =
+    synapse.platform.llm.adapters
+allow_indirect_imports = True

@@ -1,0 +1,148 @@
+from collections.abc import AsyncIterator
+from types import SimpleNamespace
+from typing import Any, cast
+
+import anthropic
+import httpx2
+import pytest
+from pydantic import SecretStr
+
+from synapse.platform.llm.adapters.anthropic import AnthropicAdapter
+from synapse.platform.llm.adapters.base import LlmRequest, Message, Usage
+from synapse.platform.llm.errors import LlmProviderError
+
+pytestmark = pytest.mark.anyio
+
+REQUEST = LlmRequest(
+    model="m",
+    system="be brief",
+    messages=(Message("user", "hi"), Message("assistant", "yo"), Message("user", "again")),
+    max_tokens=50,
+    prompt_id="p@v1",
+)
+HTTP_REQUEST = httpx2.Request("POST", "https://api.invalid/v1/messages")
+LEAK = "the-prompt-text-the-provider-quoted"
+
+
+def status_error(cls: type[anthropic.APIStatusError], status: int) -> anthropic.APIStatusError:
+    return cls(LEAK, response=httpx2.Response(status, request=HTTP_REQUEST), body=None)
+
+
+class Stream:
+    def __init__(self, parts: list[str], usage: Usage, fail: Exception | None = None) -> None:
+        self.parts, self.usage, self.fail = parts, usage, fail
+
+    async def __aenter__(self) -> "Stream":
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        return None
+
+    @property
+    def text_stream(self) -> AsyncIterator[str]:
+        async def run() -> AsyncIterator[str]:
+            for part in self.parts:
+                yield part
+            if self.fail:
+                raise self.fail
+
+        return run()
+
+    async def get_final_message(self) -> Any:
+        return SimpleNamespace(
+            usage=SimpleNamespace(
+                input_tokens=self.usage.input_tokens, output_tokens=self.usage.output_tokens
+            )
+        )
+
+
+class StubMessages:
+    def __init__(self, answer: Any = None, error: Exception | None = None) -> None:
+        self.answer, self.error = answer, error
+        self.calls: list[dict[str, Any]] = []
+        self.streams: list[Stream] = []
+
+    async def create(self, **kwargs: Any) -> Any:
+        self.calls.append(kwargs)
+        if self.error:
+            raise self.error
+        return self.answer
+
+    def stream(self, **kwargs: Any) -> Stream:
+        self.calls.append(kwargs)
+        return self.streams[0]
+
+
+def adapter(messages: StubMessages) -> AnthropicAdapter:
+    client = cast(anthropic.AsyncAnthropic, SimpleNamespace(messages=messages))
+    return AnthropicAdapter(SecretStr("sk-test"), client=client)
+
+
+async def test_complete_joins_text_blocks_and_reads_usage() -> None:
+    answer = SimpleNamespace(
+        content=[
+            SimpleNamespace(type="text", text="Hello "),
+            SimpleNamespace(type="tool_use", text="ignored"),
+            SimpleNamespace(type="text", text="world"),
+        ],
+        usage=SimpleNamespace(input_tokens=11, output_tokens=7),
+    )
+    messages = StubMessages(answer)
+    completion = await adapter(messages).complete(REQUEST)
+    assert completion.text == "Hello world"
+    assert completion.usage == Usage(11, 7)
+    sent = messages.calls[0]
+    assert sent["model"] == "m"
+    assert sent["max_tokens"] == 50
+    assert sent["system"] == "be brief"
+    assert [m["role"] for m in sent["messages"]] == ["user", "assistant", "user"]
+
+
+async def test_no_system_text_is_left_out() -> None:
+    answer = SimpleNamespace(content=[], usage=SimpleNamespace(input_tokens=1, output_tokens=0))
+    messages = StubMessages(answer)
+    request = LlmRequest("m", None, (Message("user", "hi"),), 10, "p@v1")
+    await adapter(messages).complete(request)
+    assert messages.calls[0]["system"] is anthropic.omit
+
+
+async def test_stream_gives_text_then_usage() -> None:
+    messages = StubMessages()
+    messages.streams.append(Stream(["a", "b"], Usage(5, 2)))
+    chunks = [chunk async for chunk in adapter(messages).stream(REQUEST)]
+    assert [c.text for c in chunks] == ["a", "b", ""]
+    assert chunks[-1].usage == Usage(5, 2)
+    assert all(c.usage is None for c in chunks[:-1])
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (anthropic.APITimeoutError(request=HTTP_REQUEST), "timeout"),
+        (anthropic.APIConnectionError(message=LEAK, request=HTTP_REQUEST), "unreachable"),
+        (status_error(anthropic.AuthenticationError, 401), "auth"),
+        (status_error(anthropic.RateLimitError, 429), "rate_limited"),
+        (status_error(anthropic.InternalServerError, 529), "unavailable"),
+        (status_error(anthropic.BadRequestError, 400), "bad_request"),
+        (anthropic.APIError(LEAK, request=HTTP_REQUEST, body=None), "unknown"),
+    ],
+)
+async def test_provider_failures_become_a_fixed_reason(
+    error: anthropic.APIError, reason: str
+) -> None:
+    with pytest.raises(LlmProviderError) as caught:
+        await adapter(StubMessages(error=error)).complete(REQUEST)
+    assert str(caught.value) == f"llm_provider: {reason}"
+    assert LEAK not in str(caught.value)
+    assert caught.value.__cause__ is None
+    assert caught.value.__suppress_context__
+
+
+async def test_stream_failure_becomes_a_fixed_reason() -> None:
+    messages = StubMessages()
+    failure = status_error(anthropic.RateLimitError, 429)
+    messages.streams.append(Stream(["a"], Usage(1, 1), fail=failure))
+    stream = adapter(messages).stream(REQUEST)
+    assert (await anext(stream)).text == "a"
+    with pytest.raises(LlmProviderError, match="rate_limited"):
+        await anext(stream)

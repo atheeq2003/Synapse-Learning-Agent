@@ -1,0 +1,8 @@
+# The one price table. Prices are whole micro-USD per million tokens (1_000_000 = $1 per million),
+# so cost math stays in integers. Check these against your provider's price page before relying
+# on them; a model with no row here is refused, never costed at zero.
+models:
+  claude-sonnet-5-5: { input_per_mtok: 3000000, output_per_mtok: 15000000 }
+  claude-haiku-5-5: { input_per_mtok: 1000000, output_per_mtok: 5000000 }
+  # Recorded responses for tests and CI: free.
+  fixture: { input_per_mtok: 0, output_per_mtok: 0 }

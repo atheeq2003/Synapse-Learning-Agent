@@ -1,0 +1,89 @@
+"""Role map (`config/llm.yaml`) and price table (`config/prices.yaml`), loaded once at startup."""
+
+from pathlib import Path
+from typing import Final, Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from synapse.platform.llm.errors import LlmConfigError
+
+Role = Literal["large", "small"]
+Provider = Literal["anthropic", "fixture"]
+ROLES: Final[tuple[Role, ...]] = ("large", "small")
+CONFIG_DIR: Final = Path(__file__).resolve().parents[5] / "config"
+DEFAULT_ROLES_FILE: Final = CONFIG_DIR / "llm.yaml"
+DEFAULT_PRICES_FILE: Final = CONFIG_DIR / "prices.yaml"
+
+
+class RoleSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    provider: Provider
+    model: str = Field(min_length=1)
+
+
+class Price(BaseModel):
+    """Whole micro-USD per million tokens."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    input_per_mtok: int = Field(ge=0)
+    output_per_mtok: int = Field(ge=0)
+
+
+class LlmConfig(BaseModel):
+    """What each role runs on, and what each model costs."""
+
+    model_config = ConfigDict(frozen=True)
+
+    roles: dict[Role, RoleSpec]
+    prices: dict[str, Price]
+
+    def spec(self, role: Role) -> RoleSpec:
+        return self.roles[role]
+
+    def price(self, model: str) -> Price:
+        try:
+            return self.prices[model]
+        except KeyError:
+            raise LlmConfigError(f"no price for model {model}") from None
+
+
+class _RolesFile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    roles: dict[Role, RoleSpec]
+
+
+class _PricesFile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    models: dict[str, Price]
+
+
+def load_llm_config(
+    roles_file: Path = DEFAULT_ROLES_FILE, prices_file: Path = DEFAULT_PRICES_FILE
+) -> LlmConfig:
+    """Read both files. Every role needs a model, and every model a price."""
+    roles = _read(roles_file, _RolesFile).roles
+    prices = _read(prices_file, _PricesFile).models
+    missing = [role for role in ROLES if role not in roles]
+    if missing:
+        raise LlmConfigError(f"{roles_file.name}: no entry for role {', '.join(missing)}")
+    unpriced = sorted({spec.model for spec in roles.values()} - prices.keys())
+    if unpriced:
+        raise LlmConfigError(f"{prices_file.name}: no price for model {', '.join(unpriced)}")
+    return LlmConfig(roles=roles, prices=prices)
+
+
+def _read[T: BaseModel](path: Path, model: type[T]) -> T:
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        raise LlmConfigError(f"{path.name}: cannot read it") from None
+    try:
+        return model.model_validate(raw)
+    except ValidationError as error:
+        places = ", ".join(".".join(str(part) for part in e["loc"]) for e in error.errors())
+        raise LlmConfigError(f"{path.name}: invalid at {places or 'top level'}") from None
