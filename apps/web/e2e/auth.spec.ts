@@ -54,6 +54,36 @@ test("the sign-in page shows no provider buttons when none are on", async ({ pag
   await expect(page.getByRole("link", { name: /Continue with/ })).toHaveCount(0);
 });
 
+test("a visitor asks for a password reset link from the sign-in page", async ({ page }) => {
+  await page.goto("/sign-in");
+  await page.getByRole("link", { name: "Forgot your password?" }).click();
+  await expect(page.getByRole("heading", { name: "Reset your password" })).toBeVisible();
+
+  // The answer is the same for an address with no account.
+  await page.getByLabel("Email").fill(newEmail());
+  await page.getByRole("button", { name: "Send link" }).click();
+  await expect(page.getByRole("status")).toHaveText(
+    "If that address has an account, a reset link is on its way.",
+  );
+
+  await page.getByRole("link", { name: "Back to sign in" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+});
+
+test("a reset link that does not work is explained and a new one can be asked for", async ({
+  page,
+}) => {
+  await page.goto("/reset-password?token=not-a-real-token");
+  await expect(page.getByRole("heading", { name: "Choose a new password" })).toBeVisible();
+  // The single-use token leaves the address bar at once.
+  await expect(page).toHaveURL(/\/reset-password$/);
+
+  await page.getByLabel("New password").fill("a brand new password");
+  await page.getByRole("button", { name: "Set password" }).click();
+  await expect(page.getByText("This link doesn't work. Ask for a new one.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send link" })).toBeVisible();
+});
+
 // The API sends a browser here when it refuses a provider sign-in (its integration tests check
 // the exact redirect), so this is the page the person lands on.
 test("a refused provider sign-in explains the linking rule", async ({ page }) => {

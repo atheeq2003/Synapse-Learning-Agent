@@ -25,7 +25,9 @@ export function SignInScreen() {
           ? "Account created. Sign in."
           : params.get("confirmed")
             ? "Email confirmed. Sign in."
-            : null;
+            : params.get("reset")
+              ? "Password changed. Sign in with the new one."
+              : null;
 
   return (
     <AuthCard title="Sign in">
@@ -37,6 +39,11 @@ export function SignInScreen() {
         onSubmit={(email, password) => api().signIn(email, password)}
         onDone={() => router.replace("/")}
       />
+      <p className="text-sm text-muted-foreground">
+        <Link href="/reset-password" className="text-primary underline-offset-4 hover:underline">
+          Forgot your password?
+        </Link>
+      </p>
       <p className="text-sm text-muted-foreground">
         New here?{" "}
         <Link href="/sign-up" className="text-primary underline-offset-4 hover:underline">
