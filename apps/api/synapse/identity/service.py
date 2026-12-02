@@ -16,7 +16,7 @@ import structlog
 from opentelemetry import trace
 
 from synapse.audit import service as audit
-from synapse.audit.core.events import Actor, EventType, Result
+from synapse.audit.service import Actor, EventType, Result
 from synapse.errors import NotFoundError
 from synapse.identity import mail, repository
 from synapse.identity.core import devices, emails, passwords_policy

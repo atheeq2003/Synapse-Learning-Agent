@@ -61,3 +61,178 @@ forbidden_modules =
     langchain_community
     langchain_anthropic
     langchain_openai
+
+[importlinter:contract:module-layers]
+name = inside a module: service above repository above core
+type = layers
+containers =
+    synapse.identity
+    synapse.audit
+    synapse.graph
+    synapse.learning
+    synapse.tutor
+    synapse.memory
+    synapse.budget
+layers =
+    (service)
+    (repository)
+    (core)
+
+[importlinter:contract:edge-uses-services]
+name = http reaches modules through service (or pure core), never repository
+type = forbidden
+source_modules =
+    synapse.http
+forbidden_modules =
+    synapse.*.repository
+allow_indirect_imports = True
+
+[importlinter:contract:platform-is-the-base]
+name = platform imports no module and no edge
+type = forbidden
+source_modules =
+    synapse.platform
+forbidden_modules =
+    synapse.http
+    synapse.cli
+    synapse.identity
+    synapse.audit
+    synapse.graph
+    synapse.learning
+    synapse.tutor
+    synapse.memory
+    synapse.budget
+
+[importlinter:contract:modules-not-above-edge]
+name = modules do not import http or cli
+type = forbidden
+source_modules =
+    synapse.identity
+    synapse.audit
+    synapse.graph
+    synapse.learning
+    synapse.tutor
+    synapse.memory
+    synapse.budget
+forbidden_modules =
+    synapse.http
+    synapse.cli
+
+[importlinter:contract:identity-only-through-service]
+name = other modules use identity only through its service
+type = forbidden
+source_modules =
+    synapse.audit
+    synapse.graph
+    synapse.learning
+    synapse.tutor
+    synapse.memory
+    synapse.budget
+forbidden_modules =
+    synapse.identity
+ignore_imports =
+    synapse.** -> synapse.identity.service
+    synapse.** -> synapse.identity
+unmatched_ignore_imports_alerting = none
+
+[importlinter:contract:audit-only-through-service]
+name = other modules use audit only through its service
+type = forbidden
+source_modules =
+    synapse.identity
+    synapse.graph
+    synapse.learning
+    synapse.tutor
+    synapse.memory
+    synapse.budget
+forbidden_modules =
+    synapse.audit
+ignore_imports =
+    synapse.** -> synapse.audit.service
+    synapse.** -> synapse.audit
+unmatched_ignore_imports_alerting = none
+
+[importlinter:contract:graph-only-through-service]
+name = other modules use graph only through its service
+type = forbidden
+source_modules =
+    synapse.identity
+    synapse.audit
+    synapse.learning
+    synapse.tutor
+    synapse.memory
+    synapse.budget
+forbidden_modules =
+    synapse.graph
+ignore_imports =
+    synapse.** -> synapse.graph.service
+    synapse.** -> synapse.graph
+unmatched_ignore_imports_alerting = none
+
+[importlinter:contract:learning-only-through-service]
+name = other modules use learning only through its service
+type = forbidden
+source_modules =
+    synapse.identity
+    synapse.audit
+    synapse.graph
+    synapse.tutor
+    synapse.memory
+    synapse.budget
+forbidden_modules =
+    synapse.learning
+ignore_imports =
+    synapse.** -> synapse.learning.service
+    synapse.** -> synapse.learning
+unmatched_ignore_imports_alerting = none
+
+[importlinter:contract:tutor-only-through-service]
+name = other modules use tutor only through its service
+type = forbidden
+source_modules =
+    synapse.identity
+    synapse.audit
+    synapse.graph
+    synapse.learning
+    synapse.memory
+    synapse.budget
+forbidden_modules =
+    synapse.tutor
+ignore_imports =
+    synapse.** -> synapse.tutor.service
+    synapse.** -> synapse.tutor
+unmatched_ignore_imports_alerting = none
+
+[importlinter:contract:memory-only-through-service]
+name = other modules use memory only through its service
+type = forbidden
+source_modules =
+    synapse.identity
+    synapse.audit
+    synapse.graph
+    synapse.learning
+    synapse.tutor
+    synapse.budget
+forbidden_modules =
+    synapse.memory
+ignore_imports =
+    synapse.** -> synapse.memory.service
+    synapse.** -> synapse.memory
+unmatched_ignore_imports_alerting = none
+
+[importlinter:contract:budget-only-through-service]
+name = other modules use budget only through its service
+type = forbidden
+source_modules =
+    synapse.identity
+    synapse.audit
+    synapse.graph
+    synapse.learning
+    synapse.tutor
+    synapse.memory
+forbidden_modules =
+    synapse.budget
+ignore_imports =
+    synapse.** -> synapse.budget.service
+    synapse.** -> synapse.budget
+unmatched_ignore_imports_alerting = none

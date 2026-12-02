@@ -140,6 +140,14 @@ export function createWebApi(options: WebApiOptions = {}) {
       toResult<unknown>(client.POST("/v1/auth/confirm-email", { body: { token } })),
     resendConfirmation: (email: string) =>
       toResult<unknown>(client.POST("/v1/auth/confirm-email/resend", { body: { email } })),
+    requestPasswordReset: (email: string) =>
+      toResult<unknown>(client.POST("/v1/auth/password-reset", { body: { email } })),
+    resetPassword: (token: string, newPassword: string) =>
+      toResult<unknown>(
+        client.POST("/v1/auth/password-reset/confirm", {
+          body: { token, new_password: newPassword },
+        }),
+      ),
   };
 }
 

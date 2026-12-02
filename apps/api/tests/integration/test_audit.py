@@ -84,6 +84,7 @@ def assert_limited(response: Any, *, at_most: int) -> None:
     assert response.headers["content-type"] == "application/problem+json"
     assert response.json()["code"] == "rate_limited"
     assert 1 <= int(response.headers["Retry-After"]) <= at_most
+    assert response.headers["cache-control"] == "no-store"
     assert not response.headers.get_list("set-cookie")
 
 
@@ -205,7 +206,8 @@ def test_oauth_sign_up_link_and_refusal_are_audited(api: Oauth) -> None:
     owner = signed_up(api)
     before = api.owner("SELECT count(*) AS n FROM audit_events WHERE actor_user_id IS NULL")[0].n
     refused = fake_oauth.flow(api, "github", api.provider.grant("github", subject(), owner))
-    assert refused.status_code == 409
+    assert refused.status_code == 303
+    assert refused.headers["location"].endswith("/sign-in?error=oauth_email_in_use")
     after = api.owner("SELECT count(*) AS n FROM audit_events WHERE actor_user_id IS NULL")[0].n
     assert after == before + 1
 
@@ -226,7 +228,8 @@ def test_a_failed_oauth_callback_is_audited_as_anonymous(api: Oauth) -> None:
     start = fake_oauth.begin(api, "github")
     assert start.status_code == 302
     response = fake_oauth.finish(api, "github", "bad-code", state="wrong")
-    assert response.status_code == 400
+    assert response.status_code == 303
+    assert response.headers["location"].endswith("/sign-in?error=oauth_failed")
     rows = api.owner(
         "SELECT * FROM audit_events WHERE actor_user_id IS NULL ORDER BY occurred_at DESC LIMIT 1"
     )
@@ -527,6 +530,67 @@ def test_limits_log_the_route_and_never_the_address_or_ip(strict: Oauth) -> None
     assert event["route"] == "sign_in"
     for secret in (email, ip, ip_hash(ip), "6.6.6.6"):
         assert secret not in logs.text
+
+
+def post_from(api: Api, path: str, body: dict[str, Any], ip: str) -> Any:
+    return api.client.post(f"/v1/auth/{path}", json=body, headers=via(ip))
+
+
+def test_matrix_token_routes_limit_guessing_per_ip(strict: Oauth) -> None:
+    routes = (
+        ("confirm-email", {"token": "not-a-token"}, 20),
+        ("password-reset/confirm", {"token": "not-a-token", "new_password": NEW_PASSWORD}, 10),
+    )
+    for path, body, limit in routes:
+        ip = new_ip()
+        for _ in range(limit):
+            assert post_from(strict, path, body, ip).status_code != 429
+        assert_limited(post_from(strict, path, body, ip), at_most=3600)
+        # The limit is per address: another client still gets the route's normal answer.
+        assert post_from(strict, path, body, new_ip()).status_code != 429
+
+
+def test_the_two_token_routes_count_separately(strict: Oauth) -> None:
+    ip = new_ip()
+    body = {"token": "not-a-token", "new_password": NEW_PASSWORD}
+    for _ in range(10):
+        post_from(strict, "password-reset/confirm", body, ip)
+    assert_limited(post_from(strict, "password-reset/confirm", body, ip), at_most=3600)
+    assert post_from(strict, "confirm-email", {"token": "not-a-token"}, ip).status_code != 429
+
+
+def test_oauth_start_is_limited_per_ip(strict: Oauth) -> None:
+    ip = new_ip()
+    for _ in range(30):
+        response = strict.client.get(
+            "/v1/auth/oauth/github/start", headers=via(ip), follow_redirects=False
+        )
+        assert response.status_code == 302
+    blocked = strict.client.get(
+        "/v1/auth/oauth/github/start", headers=via(ip), follow_redirects=False
+    )
+    assert_limited(blocked, at_most=3600)
+
+
+def test_refused_oauth_callbacks_stop_filling_the_audit_log(strict: Oauth) -> None:
+    ip = new_ip()
+    for _ in range(30):
+        response = strict.client.get(
+            "/v1/auth/oauth/github/callback",
+            params={"code": "x", "state": "y"},
+            headers=via(ip),
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+    assert len(events_from(strict, ip)) == 30
+    blocked = strict.client.get(
+        "/v1/auth/oauth/github/callback",
+        params={"code": "x", "state": "y"},
+        headers=via(ip),
+        follow_redirects=False,
+    )
+    assert_limited(blocked, at_most=3600)
+    assert len(events_from(strict, ip)) == 30  # the refused callback wrote nothing
 
 
 def test_a_bad_limits_file_stops_startup_naming_the_problem(stack: Stack, tmp_path: Path) -> None:

@@ -384,7 +384,7 @@
   "paths": {
     "/v1/auth/confirm-email": {
       "post": {
-        "description": "Confirm the address with the token from the emailed link.",
+        "description": "Confirm the address with the token from the emailed link.\n\n429 `rate_limited` above the per-IP limit.",
         "operationId": "confirm_email",
         "requestBody": {
           "content": {
@@ -454,7 +454,7 @@
     },
     "/v1/auth/oauth/{provider}/callback": {
       "get": {
-        "description": "Finish the flow the provider sent the browser back from.\n\n400 `oauth_failed` for anything that is not a clean, fresh, matching answer; 409\n`oauth_email_in_use` when the address has an account that has not linked this provider.",
+        "description": "Finish the flow the provider sent the browser back from.\n\nA refused flow sends the browser to the web app's `/sign-in?error=<code>`, where the code is\n`oauth_failed` (not a clean, fresh, matching answer), `oauth_email_in_use` (the address has an\naccount that has not linked this provider) or `oauth_account_in_use`. An instance with no web\napp answers the same refusals as problems: 400, 409 and 409. 429 `rate_limited` above the\nper-IP limit.",
         "operationId": "oauth_callback",
         "parameters": [
           {
@@ -538,7 +538,7 @@
     },
     "/v1/auth/oauth/{provider}/start": {
       "get": {
-        "description": "Send the browser to the provider. With a working session, the flow links the provider to\nthat account.",
+        "description": "Send the browser to the provider. With a working session, the flow links the provider to\nthat account.\n\n429 `rate_limited` above the per-IP limit.",
         "operationId": "oauth_start",
         "parameters": [
           {
@@ -609,7 +609,7 @@
     },
     "/v1/auth/password-reset/confirm": {
       "post": {
-        "description": "Set a new password with the token from the emailed link.",
+        "description": "Set a new password with the token from the emailed link.\n\n429 `rate_limited` above the per-IP limit.",
         "operationId": "reset_password",
         "requestBody": {
           "content": {

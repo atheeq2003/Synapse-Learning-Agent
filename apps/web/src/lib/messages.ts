@@ -27,6 +27,13 @@ const BY_CODE: Record<string, string> = {
   network_error: "Can't reach Synapse. Check your connection and try again.",
 };
 
+const OAUTH_REFUSALS = new Set(["oauth_failed", "oauth_email_in_use", "oauth_account_in_use"]);
+
+/** The message for the `error` the API puts on `/sign-in` after a refused provider sign-in. */
+export function oauthRefusalText(code: string | null): string | null {
+  return code !== null && OAUTH_REFUSALS.has(code) ? (BY_CODE[code] ?? null) : null;
+}
+
 export function failureText(failure: Failure): string {
   if (failure.code === "rate_limited") {
     return failure.retryAfter === null

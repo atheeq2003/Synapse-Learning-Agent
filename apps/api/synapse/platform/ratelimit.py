@@ -22,7 +22,16 @@ from redis.exceptions import RedisError
 from synapse.errors import RateLimitedError
 
 DEFAULT_FILE: Final = Path(__file__).resolve().parents[4] / "config" / "limits.yaml"
-ROUTES: Final = ("sign_in", "sign_up", "password_reset", "confirm_resend")
+ROUTES: Final = (
+    "sign_in",
+    "sign_up",
+    "password_reset",
+    "confirm_resend",
+    "confirm_email",
+    "password_reset_confirm",
+    "oauth_start",
+    "oauth_callback",
+)
 # Routes that also count attempts per account: their rule must be in the file.
 ACCOUNT_ROUTES: Final = ("sign_in", "password_reset", "confirm_resend")
 

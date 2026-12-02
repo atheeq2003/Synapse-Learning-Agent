@@ -138,8 +138,15 @@ async def sign_up(
 @router.post(
     "/confirm-email", status_code=204, response_class=Response, openapi_extra=effects("write")
 )
-async def confirm_email(body: ConfirmEmail, request: Request) -> Response:
-    """Confirm the address with the token from the emailed link."""
+async def confirm_email(
+    body: ConfirmEmail,
+    request: Request,
+    _limit: Annotated[Limit, Depends(rate_limited("confirm_email"))],
+) -> Response:
+    """Confirm the address with the token from the emailed link.
+
+    429 `rate_limited` above the per-IP limit.
+    """
     context = _context(request)
     user_id = await service.user_for_token(context.database, body.token)
     async with context.database.user_tx(user_id) as uow:
@@ -203,9 +210,15 @@ async def request_password_reset(
     openapi_extra=effects("write"),
 )
 async def reset_password(
-    body: PasswordResetConfirm, request: Request, ip: ClientIpHash
+    body: PasswordResetConfirm,
+    request: Request,
+    ip: ClientIpHash,
+    _limit: Annotated[Limit, Depends(rate_limited("password_reset_confirm"))],
 ) -> Response:
-    """Set a new password with the token from the emailed link."""
+    """Set a new password with the token from the emailed link.
+
+    429 `rate_limited` above the per-IP limit.
+    """
     context = _context(request)
     user_id = await service.user_for_token(context.database, body.token)
     async with context.database.user_tx(user_id) as uow:

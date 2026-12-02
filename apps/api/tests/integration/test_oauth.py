@@ -15,7 +15,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from synapse.http.session import CSRF_COOKIE, SESSION_COOKIE
-from synapse.http.v1.oauth import STATE_COOKIE
+from synapse.http.v1.oauth import STATE_COOKIE, STATE_COOKIE_PATH
 from synapse.identity import passwords
 from synapse.platform.db import Database
 from synapse.platform.email import FakeMailer
@@ -97,6 +97,20 @@ def assert_problem(response: Any, status: int, code: str) -> None:
         not line.startswith((f"{SESSION_COOKIE}=", f"{CSRF_COOKIE}="))
         for line in response.headers.get_list("set-cookie")
     )
+
+
+def assert_refused(response: Any, code: str) -> None:
+    """A refused callback sends the browser to the sign-in screen with the code and no session."""
+    assert response.status_code == 303, response.text
+    assert response.headers["location"] == f"{WEB}/sign-in?error={code}"
+    assert not response.content
+    assert response.headers["cache-control"] == "no-store"
+    cookies = response.headers.get_list("set-cookie")
+    assert all(not line.startswith((f"{SESSION_COOKIE}=", f"{CSRF_COOKIE}=")) for line in cookies)
+    cleared = [line for line in cookies if line.startswith(f"{STATE_COOKIE}=")]
+    assert len(cleared) == 1, cookies
+    assert "max-age=0" in cleared[0].lower()
+    assert f"path={STATE_COOKIE_PATH}" in cleared[0].lower()
 
 
 def github_signup(api: Oauth, email: str, *, verified: bool = True, sub: str | None = None) -> Any:
@@ -309,8 +323,7 @@ def test_matrix_email_of_a_password_account_is_refused_not_linked(
     email = signed_up(api)
     accounts = count_rows(api, "oauth_accounts")
     response = github_signup(api, email, verified=verified)
-    assert_problem(response, 409, "oauth_email_in_use")
-    assert "Sign in with your existing method" in response.json()["detail"]
+    assert_refused(response, "oauth_email_in_use")
     assert count_rows(api, "oauth_accounts") == accounts
     assert accounts_of(api, email) == []
     assert len(users_with(api, email)) == 1
@@ -352,7 +365,7 @@ def test_matrix_a_provider_account_linked_elsewhere_is_refused(api: Oauth) -> No
     token, _ = password_session(api, other)
     before = count_rows(api, "oauth_accounts")
     response = fake_oauth.flow(api, "github", api.provider.grant("github", sub, other), token=token)
-    assert_problem(response, 409, "oauth_account_in_use")
+    assert_refused(response, "oauth_account_in_use")
     assert accounts_of(api, other) == []
     assert count_rows(api, "oauth_accounts") == before
 
@@ -365,7 +378,7 @@ def test_a_second_account_of_the_same_provider_is_refused(api: Oauth) -> None:
     response = fake_oauth.flow(
         api, "github", api.provider.grant("github", subject(), email), token=token
     )
-    assert_problem(response, 409, "oauth_account_in_use")
+    assert_refused(response, "oauth_account_in_use")
     assert len(accounts_of(api, email)) == 1
 
 
@@ -376,7 +389,7 @@ def test_a_link_flow_ends_if_its_session_is_gone_at_the_callback(api: Oauth) -> 
     code = api.provider.grant("github", subject(), email)
     # The callback arrives without the session (signed out, another browser profile, ...).
     response = fake_oauth.finish(api, "github", code, state=fake_oauth.state_of(start))
-    assert_problem(response, 400, "oauth_failed")
+    assert_refused(response, "oauth_failed")
     assert accounts_of(api, email) == []
 
 
@@ -389,7 +402,7 @@ def test_a_link_flow_cannot_be_finished_by_another_user(api: Oauth) -> None:
     response = fake_oauth.finish(
         api, "github", code, state=fake_oauth.state_of(start), token=tokens[1]
     )
-    assert_problem(response, 400, "oauth_failed")
+    assert_refused(response, "oauth_failed")
     assert accounts_of(api, email) == accounts_of(api, other) == []
 
 
@@ -464,7 +477,7 @@ def test_matrix_bad_flows_write_nothing_and_say_oauth_failed(api: Oauth) -> None
         ),
     }
     for name, response in cases.items():
-        assert_problem(response, 400, "oauth_failed")
+        assert_refused(response, "oauth_failed")
         assert good not in response.text, name
         assert state not in response.text, name
     assert_nothing_written(api, before)
@@ -480,7 +493,7 @@ def test_matrix_a_state_works_once_only(api: Oauth) -> None:
     replay = fake_oauth.finish(
         api, "github", api.provider.grant("github", subject(), email), state=state
     )
-    assert_problem(replay, 400, "oauth_failed")
+    assert_refused(replay, "oauth_failed")
     assert_nothing_written(api, before)
 
 
@@ -489,7 +502,7 @@ def test_a_code_the_provider_refuses_is_oauth_failed(api: Oauth) -> None:
     logs = LogCapture(api.settings)
     state = fake_oauth.state_of(fake_oauth.begin(api, "github"))
     response = fake_oauth.finish(api, "github", "forged-code", state=state)
-    assert_problem(response, 400, "oauth_failed")
+    assert_refused(response, "oauth_failed")
     assert "forged-code" not in response.text
     (failure,) = logs.events("oauth_exchange_failed")
     assert failure["provider"] == "github"
@@ -519,7 +532,7 @@ def test_a_github_user_with_no_email_at_all_is_oauth_failed(api: Oauth) -> None:
     before = table_counts(api)
     api.provider.github_emails = []
     response = github_signup(api, unique_email())
-    assert_problem(response, 400, "oauth_failed")
+    assert_refused(response, "oauth_failed")
     assert_nothing_written(api, before)
 
 
@@ -651,3 +664,18 @@ def test_deleting_the_user_removes_their_provider_accounts(api: Oauth) -> None:
     assert len(accounts_of(api, email)) == 1
     api.owner("DELETE FROM users WHERE email = :email", email=email)
     assert accounts_of(api, email) == []
+
+
+def test_without_a_web_app_a_refused_callback_is_a_problem(stack: Stack) -> None:
+    for api in make(
+        stack, feature_email="false", web_base_url="", resend_api_key="", email_from=""
+    ):
+        email = unique_email()
+        api.sign_up(email)  # no email is sent, so the account counts as confirmed
+        response = github_signup(api, email)
+        assert_problem(response, 409, "oauth_email_in_use")
+        assert "Sign in with your existing method" in response.json()["detail"]
+        response = fake_oauth.finish(
+            api, "github", "x", state=fake_oauth.state_of(fake_oauth.begin(api, "github"))
+        )
+        assert_problem(response, 400, "oauth_failed")

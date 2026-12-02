@@ -11,6 +11,7 @@ from pathlib import Path
 from sqlalchemy.exc import DBAPIError
 
 from synapse.cli.smoke import main as smoke_main
+from synapse.identity.core.emails import normalize
 from synapse.platform.maint import delete_user, migrate_url_from_env
 from synapse.platform.roles import bootstrap_roles
 from synapse.platform.settings import SettingsError, load_settings
@@ -72,7 +73,7 @@ def _openapi(output: Path | None) -> int:
 
 def _delete_user(email: str) -> int:
     try:
-        deleted = asyncio.run(delete_user(migrate_url_from_env(), email))
+        deleted = asyncio.run(delete_user(migrate_url_from_env(), normalize(email)))
     except SettingsError as error:
         print(error, file=sys.stderr)
         return 1

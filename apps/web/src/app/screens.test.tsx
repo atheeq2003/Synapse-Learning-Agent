@@ -21,6 +21,8 @@ const fake = vi.hoisted(() => ({
   signOut: vi.fn(),
   confirmEmail: vi.fn(),
   resendConfirmation: vi.fn(),
+  requestPasswordReset: vi.fn(),
+  resetPassword: vi.fn(),
 }));
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
@@ -30,6 +32,7 @@ vi.mock("@/lib/api", async (original) => ({
 import { isActive } from "@/components/app-rail";
 import { ConfirmScreen } from "./confirm/confirm-screen";
 import { HomeScreen } from "./home-screen";
+import { ResetPasswordScreen } from "./reset-password/reset-password-screen";
 import { SignInScreen } from "./sign-in/sign-in-screen";
 import { SignUpScreen } from "./sign-up/sign-up-screen";
 
@@ -139,8 +142,24 @@ describe("sign in", () => {
   });
 
   test.each([
+    ["oauth_failed", "Sign-in with the provider didn't finish. Try again."],
+    ["oauth_account_in_use", "That account is linked to another Synapse account."],
+  ])("a refused provider sign-in (%s) says why", (code, text) => {
+    nav.params = new URLSearchParams(`error=${code}`);
+    render(<SignInScreen />);
+    expect(screen.getByRole("status")).toHaveTextContent(text);
+  });
+
+  test("an unknown error code shows no message", () => {
+    nav.params = new URLSearchParams("error=something_else");
+    render(<SignInScreen />);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  test.each([
     ["created=1", "Account created. Sign in."],
     ["confirmed=1", "Email confirmed. Sign in."],
+    ["reset=1", "Password changed. Sign in with the new one."],
   ])("says so after %s", (query, text) => {
     nav.params = new URLSearchParams(query);
     render(<SignInScreen />);
@@ -225,6 +244,76 @@ describe("confirm", () => {
     render(<ConfirmScreen />);
     expect(await screen.findByLabelText("Email")).toHaveValue("");
     vi.restoreAllMocks();
+  });
+});
+
+describe("reset password", () => {
+  test("sign-in links to it", () => {
+    render(<SignInScreen />);
+    expect(screen.getByRole("link", { name: "Forgot your password?" })).toHaveAttribute(
+      "href",
+      "/reset-password",
+    );
+  });
+
+  test("without a token it asks for an email and says nothing about the account", async () => {
+    fake.requestPasswordReset.mockResolvedValue({ ok: true, data: null });
+    render(<ResetPasswordScreen />);
+    expect(screen.getByRole("heading", { name: "Reset your password" })).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("Email"), " dana@example.test ");
+    await userEvent.click(screen.getByRole("button", { name: "Send link" }));
+    expect(fake.requestPasswordReset).toHaveBeenCalledWith("dana@example.test");
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "If that address has an account, a reset link is on its way.",
+    );
+  });
+
+  test("a request over the limit shows the wait and blocks the form", async () => {
+    fake.requestPasswordReset.mockResolvedValue(failure("rate_limited", 90, 429));
+    render(<ResetPasswordScreen />);
+    await userEvent.type(screen.getByLabelText("Email"), "dana@example.test");
+    await userEvent.click(screen.getByRole("button", { name: "Send link" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Try again in 2 minutes.");
+    expect(screen.getByRole("button", { name: /Send link \(90\)/ })).toBeDisabled();
+  });
+
+  test("with a token it sets the password, drops the token from the address and signs in", async () => {
+    nav.params = new URLSearchParams("token=abc");
+    window.history.pushState(null, "", "/reset-password?token=abc");
+    fake.resetPassword.mockResolvedValue({ ok: true, data: null });
+    render(<ResetPasswordScreen />);
+    expect(screen.getByRole("heading", { name: "Choose a new password" })).toBeInTheDocument();
+    expect(window.location.search).toBe("");
+    await userEvent.type(screen.getByLabelText("New password"), "a new long password");
+    await userEvent.click(screen.getByRole("button", { name: "Set password" }));
+    expect(fake.resetPassword).toHaveBeenCalledWith("abc", "a new long password");
+    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith("/sign-in?reset=1"));
+  });
+
+  test("a short password is explained and the form stays", async () => {
+    nav.params = new URLSearchParams("token=abc");
+    fake.resetPassword.mockResolvedValue(failure("validation_failed", null, 422));
+    render(<ResetPasswordScreen />);
+    await userEvent.type(screen.getByLabelText("New password"), "short");
+    await userEvent.click(screen.getByRole("button", { name: "Set password" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("A password has 12 to 128 characters.");
+    expect(screen.getByLabelText("New password")).toBeInTheDocument();
+    expect(nav.replace).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["token_expired", "This link has expired."],
+    ["token_used", "This link was already used."],
+    ["token_invalid", "This link doesn't work."],
+  ])("a %s link says so and offers a new one", async (code, text) => {
+    nav.params = new URLSearchParams("token=abc");
+    fake.resetPassword.mockResolvedValue(failure(code));
+    render(<ResetPasswordScreen />);
+    await userEvent.type(screen.getByLabelText("New password"), "a new long password");
+    await userEvent.click(screen.getByRole("button", { name: "Set password" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(text);
+    expect(screen.getByRole("button", { name: "Send link" })).toBeInTheDocument();
+    expect(nav.replace).not.toHaveBeenCalled();
   });
 });
 

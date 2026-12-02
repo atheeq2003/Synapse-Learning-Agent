@@ -149,3 +149,30 @@ def test_route_template_without_the_app_uses_the_route_path() -> None:
     assert _route_template({"route": route}) == "/items/{item_id}"
     assert _route_template({"route": object()}) is None
     assert _route_template({}) is None
+
+
+def test_v1_answers_are_never_stored(env: pytest.MonkeyPatch) -> None:
+    with TestClient(app_with_test_routes()) as client:
+        ok = client.get("/v1/instance")
+        missing = client.get("/v1/no-such-route")
+        unauthenticated = client.get("/v1/me")
+    for response in (ok, missing, unauthenticated):
+        assert response.headers["Cache-Control"] == "no-store"
+    assert (ok.status_code, missing.status_code, unauthenticated.status_code) == (200, 404, 401)
+
+
+def test_paths_outside_v1_are_left_alone(env: pytest.MonkeyPatch) -> None:
+    with TestClient(app_with_test_routes()) as client:
+        assert "Cache-Control" not in client.get("/livez").headers
+        assert "Cache-Control" not in client.get("/items/1").headers
+
+
+def test_a_route_may_set_its_own_cache_control(env: pytest.MonkeyPatch) -> None:
+    app = app_with_test_routes()
+
+    @app.get("/v1/cached")
+    async def cached() -> PlainTextResponse:
+        return PlainTextResponse("x", headers={"Cache-Control": "private, max-age=5"})
+
+    with TestClient(app) as client:
+        assert client.get("/v1/cached").headers["Cache-Control"] == "private, max-age=5"

@@ -13,14 +13,15 @@ with their existing method first, then runs this flow again.
 import hmac
 from dataclasses import dataclass
 from typing import Annotated, Final
+from urllib.parse import urlencode
 
 import structlog
-from fastapi import APIRouter, Query, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import RedirectResponse
 from starlette.background import BackgroundTask
 
-from synapse.errors import NotFoundError
-from synapse.http.client import client_country, ip_hash
+from synapse.errors import DomainError, NotFoundError
+from synapse.http.client import Limit, client_country, ip_hash, rate_limited
 from synapse.http.effects import effects
 from synapse.http.session import now, session_user, set_session_cookies
 from synapse.http.v1.auth import links_for
@@ -67,9 +68,16 @@ def _parts(request: Request, provider: str) -> _Parts:
 @router.get(
     "/{provider}/start", status_code=302, response_class=Response, openapi_extra=effects("write")
 )
-async def oauth_start(provider: str, request: Request) -> Response:
+async def oauth_start(
+    provider: str,
+    request: Request,
+    _limit: Annotated[Limit, Depends(rate_limited("oauth_start"))],
+) -> Response:
     """Send the browser to the provider. With a working session, the flow links the provider to
-    that account."""
+    that account.
+
+    429 `rate_limited` above the per-IP limit.
+    """
     parts = _parts(request, provider)
     link_user_id = await session_user(request)
     url, state = await parts.client.start(parts.provider, link_user_id)
@@ -93,24 +101,47 @@ async def oauth_start(provider: str, request: Request) -> Response:
 async def oauth_callback(
     provider: str,
     request: Request,
+    _limit: Annotated[Limit, Depends(rate_limited("oauth_callback"))],
     code: Annotated[str | None, Query()] = None,
     state: Annotated[str | None, Query()] = None,
     error: Annotated[str | None, Query()] = None,
 ) -> Response:
     """Finish the flow the provider sent the browser back from.
 
-    400 `oauth_failed` for anything that is not a clean, fresh, matching answer; 409
-    `oauth_email_in_use` when the address has an account that has not linked this provider.
+    A refused flow sends the browser to the web app's `/sign-in?error=<code>`, where the code is
+    `oauth_failed` (not a clean, fresh, matching answer), `oauth_email_in_use` (the address has an
+    account that has not linked this provider) or `oauth_account_in_use`. An instance with no web
+    app answers the same refusals as problems: 400, 409 and 409. 429 `rate_limited` above the
+    per-IP limit.
     """
     parts = _parts(request, provider)
     try:
         return await _finish(request, parts, code=code, state=state, error=error)
-    except (OAuthFailedError, OAuthEmailInUseError):
-        # The attempt's transaction (if any) has rolled back: audit the refusal on its own.
-        await service.record_sign_in_failure(
-            parts.database, None, now=now(), ip_hash=ip_hash(request)
-        )
-        raise
+    except (OAuthFailedError, OAuthEmailInUseError, OAuthAccountInUseError) as refused:
+        if not isinstance(refused, OAuthAccountInUseError):
+            # The attempt's transaction (if any) has rolled back: audit the refusal on its own.
+            await service.record_sign_in_failure(
+                parts.database, None, now=now(), ip_hash=ip_hash(request)
+            )
+        return _refusal(parts, refused)
+
+
+def _refusal(parts: _Parts, refused: DomainError) -> Response:
+    """Back to the sign-in screen with the refusal's code; no web app, no redirect: re-raise."""
+    base = parts.settings.web_base_url
+    if base is None:
+        raise refused
+    response = RedirectResponse(
+        f"{base.rstrip('/')}/sign-in?{urlencode({'error': refused.code})}", status_code=303
+    )
+    response.delete_cookie(
+        STATE_COOKIE,
+        path=STATE_COOKIE_PATH,
+        secure=parts.settings.cookie_secure,
+        httponly=True,
+        samesite="lax",
+    )
+    return response
 
 
 async def _finish(

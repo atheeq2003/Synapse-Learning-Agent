@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -37,7 +39,7 @@ async def seed(stack: Stack) -> None:
 
 async def test_delete_user_removes_the_user_and_cascades_only_theirs(stack: Stack) -> None:
     await seed(stack)
-    assert await delete_user(stack.migrate_url, "  Maint-A@Example.com ") == 1
+    assert await delete_user(stack.migrate_url, "maint-a@example.com") == 1
     assert (
         await count(stack.admin_url, "SELECT count(*) FROM users WHERE email LIKE 'maint-%'") == 1
     )
@@ -68,3 +70,12 @@ def test_cli_delete_user_succeeds(
     stack.env(monkeypatch)
     assert main(["maint", "delete-user", "--email", "nobody@example.com"]) == 0
     assert capsys.readouterr().out.splitlines() == ["Deleted 0 users."]
+
+
+def test_cli_delete_user_normalizes_the_email(
+    stack: Stack, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    asyncio.run(seed(stack))
+    stack.env(monkeypatch)
+    assert main(["maint", "delete-user", "--email", "  Maint-B@Example.com "]) == 0
+    assert capsys.readouterr().out.splitlines() == ["Deleted 1 user."]
