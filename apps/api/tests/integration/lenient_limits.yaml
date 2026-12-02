@@ -11,3 +11,11 @@ password_reset:
 confirm_resend:
   ip: { limit: 100000, window_seconds: 60 }
   account: { limit: 100000, window_seconds: 60 }
+confirm_email:
+  ip: { limit: 100000, window_seconds: 60 }
+password_reset_confirm:
+  ip: { limit: 100000, window_seconds: 60 }
+oauth_start:
+  ip: { limit: 100000, window_seconds: 60 }
+oauth_callback:
+  ip: { limit: 100000, window_seconds: 60 }

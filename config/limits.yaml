@@ -12,3 +12,14 @@ password_reset:
 confirm_resend:
   ip: { limit: 5, window_seconds: 3600 }
   account: { limit: 3, window_seconds: 3600 }
+# Token routes: one click on an emailed link is one attempt, so these only stop token guessing.
+confirm_email:
+  ip: { limit: 20, window_seconds: 3600 }
+password_reset_confirm:
+  ip: { limit: 10, window_seconds: 3600 }
+# The browser's trip to a provider and back. A refused callback writes an audit row, so the
+# callback limit also bounds how fast one address can add rows.
+oauth_start:
+  ip: { limit: 30, window_seconds: 3600 }
+oauth_callback:
+  ip: { limit: 30, window_seconds: 3600 }
