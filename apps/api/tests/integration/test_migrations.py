@@ -14,7 +14,7 @@ from tests.integration.conftest import API, Stack, alembic_config
 
 pytestmark = pytest.mark.integration
 
-IDENTITY_TABLES = {"users", "email_tokens", "sessions", "oauth_accounts"}
+IDENTITY_TABLES = {"users", "email_tokens", "sessions", "oauth_accounts", "audit_events"}
 
 
 def ini() -> Config:
@@ -61,6 +61,8 @@ def test_identity_migration_downgrades_and_upgrades_on_a_fresh_database(stack: S
         asyncio.run(bootstrap_roles(fresh.settings()))
         config = alembic_config(fresh.migrate_url)
         command.upgrade(config, "head")
+        command.downgrade(config, "0004")
+        assert asyncio.run(tables(fresh.migrate_url)) == IDENTITY_TABLES - {"audit_events"}
         command.downgrade(config, "0003")
         assert asyncio.run(tables(fresh.migrate_url)) == {"users", "email_tokens", "sessions"}
         command.downgrade(config, "0002")

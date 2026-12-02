@@ -1,0 +1,40 @@
+"""What the audit log records. Pure: names and shapes only."""
+
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Literal
+from uuid import UUID
+
+
+class EventType(StrEnum):
+    SIGN_IN = "sign_in"
+    SESSION_CREATED = "session_created"
+    SESSION_REVOKED = "session_revoked"
+    PASSWORD_CHANGED = "password_changed"  # noqa: S105 (an event name, not a password)
+    EMAIL_CHANGED = "email_changed"
+    OAUTH_LINKED = "oauth_linked"
+
+
+class Result(StrEnum):
+    SUCCESS = "success"
+    FAILURE = "failure"
+
+
+@dataclass(frozen=True, slots=True)
+class Actor:
+    """Who did it: a known user, or anonymous (an attempt that names no account)."""
+
+    kind: Literal["user", "anonymous"]
+    user_id: UUID | None = None
+
+    def __post_init__(self) -> None:
+        if (self.kind == "user") != (self.user_id is not None):
+            raise ValueError("a user actor has an id and an anonymous actor has none")
+
+    @classmethod
+    def user(cls, user_id: UUID) -> "Actor":
+        return cls("user", user_id)
+
+    @classmethod
+    def anonymous(cls) -> "Actor":
+        return cls("anonymous")

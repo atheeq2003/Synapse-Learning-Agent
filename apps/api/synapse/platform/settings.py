@@ -94,6 +94,10 @@ class Settings(BaseSettings):
     # Session cookies. Unset domain: host-only cookies. Secure off only for plain-HTTP local use.
     cookie_domain: str | None = None
     cookie_secure: bool = True
+    # Rate limits. How many proxies in front of the API append to `X-Forwarded-For` (0: none, the
+    # socket peer is the client), and an optional replacement for `config/limits.yaml`.
+    trusted_proxy_hops: int = Field(default=0, ge=0)
+    limits_file: str | None = None
     # OAuth sign-in. A provider is on when both its client id and secret are set. Declared before
     # `api_base_url`, whose check (needed when any provider is on) reads them.
     github_client_id: str | None = None

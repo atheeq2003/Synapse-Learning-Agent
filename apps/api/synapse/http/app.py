@@ -17,6 +17,7 @@ from synapse.http.problems import PROBLEM_MEDIA_TYPE, install_problem_handlers
 from synapse.platform.db import Database, migrations_head
 from synapse.platform.email import Mailer, ResendMailer
 from synapse.platform.oauth import OAuthClient
+from synapse.platform.ratelimit import RateLimiter, load_limits
 from synapse.platform.settings import Settings, load_settings
 from synapse.platform.telemetry import configure_telemetry, instrument_app, instrument_engine
 
@@ -26,6 +27,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings: Settings = app.state.settings
     # Read first: if it fails, no client has been opened yet.
     app.state.schema_head = migrations_head()
+    limits = load_limits(settings.limits_file)
     database = Database(settings.database_url.get_secret_value())
     instrument_engine(database.engine.sync_engine)
     redis = Redis.from_url(
@@ -37,6 +39,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.database = database
     app.state.redis = redis
     app.state.mailer = mailer  # tests put a FakeMailer here
+    app.state.limiter = RateLimiter(redis, limits)
     app.state.oauth = OAuthClient(settings, redis)  # tests give it a fake provider transport
     try:
         yield

@@ -11,9 +11,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
 from pydantic import AfterValidator, BaseModel, Field, SecretStr
 
+from synapse.http.client import ClientIpHash, Limit, rate_limited
 from synapse.http.effects import effects
 from synapse.http.session import (
     CurrentSession,
@@ -24,6 +25,7 @@ from synapse.http.session import (
 from synapse.http.v1.me import Me
 from synapse.identity import service
 from synapse.identity.core import emails, passwords_policy
+from synapse.identity.errors import InvalidCredentialsError
 from synapse.identity.mail import Links
 from synapse.platform.db import Database
 from synapse.platform.email import EmailMessage, Mailer, send_quietly
@@ -111,8 +113,16 @@ def _accepted(
 
 
 @router.post("/sign-up", status_code=202, response_class=Response, openapi_extra=effects("write"))
-async def sign_up(body: SignUp, request: Request, background: BackgroundTasks) -> Response:
-    """Create an account. A confirmation link is emailed when the instance sends email."""
+async def sign_up(
+    body: SignUp,
+    request: Request,
+    background: BackgroundTasks,
+    _limit: Annotated[Limit, Depends(rate_limited("sign_up"))],
+) -> Response:
+    """Create an account. A confirmation link is emailed when the instance sends email.
+
+    429 `rate_limited` above the per-IP limit.
+    """
     context = _context(request)
     async with context.database.user_tx(new_id()) as uow:
         message = await service.sign_up(
@@ -144,9 +154,16 @@ async def confirm_email(body: ConfirmEmail, request: Request) -> Response:
     openapi_extra=effects("write"),
 )
 async def resend_confirmation(
-    body: EmailAddress, request: Request, background: BackgroundTasks
+    body: EmailAddress,
+    request: Request,
+    background: BackgroundTasks,
+    limit: Annotated[Limit, Depends(rate_limited("confirm_resend"))],
 ) -> Response:
-    """Email a new confirmation link, if the address has an unconfirmed account."""
+    """Email a new confirmation link, if the address has an unconfirmed account.
+
+    429 `rate_limited` above the per-IP or per-address limit.
+    """
+    await limit.for_account(body.email)
     context = _context(request)
     message = None
     user_id = await service.find_user_by_email(context.database, body.email)
@@ -160,9 +177,16 @@ async def resend_confirmation(
     "/password-reset", status_code=202, response_class=Response, openapi_extra=effects("write")
 )
 async def request_password_reset(
-    body: EmailAddress, request: Request, background: BackgroundTasks
+    body: EmailAddress,
+    request: Request,
+    background: BackgroundTasks,
+    limit: Annotated[Limit, Depends(rate_limited("password_reset"))],
 ) -> Response:
-    """Email a password reset link, if the address has an account."""
+    """Email a password reset link, if the address has an account.
+
+    429 `rate_limited` above the per-IP or per-address limit.
+    """
+    await limit.for_account(body.email)
     context = _context(request)
     message = None
     user_id = await service.find_user_by_email(context.database, body.email)
@@ -178,7 +202,9 @@ async def request_password_reset(
     response_class=Response,
     openapi_extra=effects("write"),
 )
-async def reset_password(body: PasswordResetConfirm, request: Request) -> Response:
+async def reset_password(
+    body: PasswordResetConfirm, request: Request, ip: ClientIpHash
+) -> Response:
     """Set a new password with the token from the emailed link."""
     context = _context(request)
     user_id = await service.user_for_token(context.database, body.token)
@@ -188,25 +214,43 @@ async def reset_password(body: PasswordResetConfirm, request: Request) -> Respon
             token=body.token,
             new_password=body.new_password.get_secret_value(),
             now=_now(),
+            ip_hash=ip,
         )
     return Response(status_code=204)
 
 
 @router.post("/sign-in", openapi_extra=effects("write"))
-async def sign_in(body: SignIn, request: Request, response: Response) -> Me:
+async def sign_in(
+    body: SignIn,
+    request: Request,
+    response: Response,
+    ip: ClientIpHash,
+    limit: Annotated[Limit, Depends(rate_limited("sign_in"))],
+) -> Me:
     """Start a session: sets the `synapse_session` and `synapse_csrf` cookies.
 
-    401 `invalid_credentials` for an unknown address or a wrong password alike.
+    401 `invalid_credentials` for an unknown address or a wrong password alike; 429
+    `rate_limited` above the per-IP or per-address limit. A wrong password or unknown address is
+    audited as a failed sign-in; a 429 writes no row.
     """
+    await limit.for_account(body.email)
     context = _context(request)
     password = body.password.get_secret_value()
     user_id = await service.find_user_by_email(context.database, body.email)
-    if user_id is None:
-        await service.reject_sign_in(password)
-    async with context.database.user_tx(user_id) as uow:
-        signed_in = await service.sign_in(
-            uow, password=password, user_agent=request.headers.get("user-agent"), now=_now()
-        )
+    try:
+        if user_id is None:
+            await service.reject_sign_in(password)
+        async with context.database.user_tx(user_id) as uow:
+            signed_in = await service.sign_in(
+                uow,
+                password=password,
+                user_agent=request.headers.get("user-agent"),
+                now=_now(),
+                ip_hash=ip,
+            )
+    except InvalidCredentialsError:
+        await service.record_sign_in_failure(context.database, user_id, now=_now(), ip_hash=ip)
+        raise
     set_session_cookies(response, request.app.state.settings, signed_in.token)
     return Me.of(signed_in.account)
 
@@ -217,9 +261,9 @@ async def sign_in(body: SignIn, request: Request, response: Response) -> Me:
     response_class=Response,
     openapi_extra={**effects("write"), **csrf_header()},
 )
-async def sign_out(principal: CurrentSession, request: Request) -> Response:
+async def sign_out(principal: CurrentSession, request: Request, ip: ClientIpHash) -> Response:
     """End this session and clear its cookies. Needs the `X-Synapse-CSRF` header."""
-    await service.sign_out(principal.uow, session_id=principal.session_id, now=_now())
+    await service.sign_out(principal.uow, session_id=principal.session_id, now=_now(), ip_hash=ip)
     response = Response(status_code=204)
     clear_session_cookies(response, request.app.state.settings)
     return response

@@ -469,3 +469,23 @@ def test_cookie_secure_must_be_a_boolean(env: pytest.MonkeyPatch) -> None:
     env.setenv("COOKIE_SECURE", "canary")
     with pytest.raises(SettingsError, match="invalid settings: COOKIE_SECURE"):
         load_settings()
+
+
+def test_rate_limit_settings_default_to_no_proxy_and_the_shipped_file(
+    env: pytest.MonkeyPatch,
+) -> None:
+    settings = load_settings()
+    assert settings.trusted_proxy_hops == 0
+    assert settings.limits_file is None
+
+
+def test_trusted_proxy_hops_is_read_from_the_environment(env: pytest.MonkeyPatch) -> None:
+    env.setenv("TRUSTED_PROXY_HOPS", "2")
+    assert load_settings().trusted_proxy_hops == 2
+
+
+@pytest.mark.parametrize("value", ["-1", "many"])
+def test_trusted_proxy_hops_must_be_a_count(env: pytest.MonkeyPatch, value: str) -> None:
+    env.setenv("TRUSTED_PROXY_HOPS", value)
+    with pytest.raises(SettingsError, match="invalid settings: TRUSTED_PROXY_HOPS"):
+        load_settings()

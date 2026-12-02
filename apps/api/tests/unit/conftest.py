@@ -39,6 +39,8 @@ OPTIONAL_ENV = (
     "GOOGLE_CLIENT_ID",
     "GOOGLE_CLIENT_SECRET",
     "API_BASE_URL",
+    "TRUSTED_PROXY_HOPS",
+    "LIMITS_FILE",
 )
 # What an instance that sends email needs on top of VALID_ENV.
 EMAIL_ENV = {

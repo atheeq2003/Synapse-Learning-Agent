@@ -1,0 +1,14 @@
+# Rate limits, one rule per route and subject. Read at startup; a mistake stops the API.
+# `ip` counts attempts per client address, `account` per account email (both only as hashes).
+# `limit` attempts are allowed in any `window_seconds`; the next one gets 429 with Retry-After.
+sign_in:
+  ip: { limit: 5, window_seconds: 60 }
+  account: { limit: 10, window_seconds: 900 }
+sign_up:
+  ip: { limit: 5, window_seconds: 3600 }
+password_reset:
+  ip: { limit: 5, window_seconds: 3600 }
+  account: { limit: 3, window_seconds: 3600 }
+confirm_resend:
+  ip: { limit: 5, window_seconds: 3600 }
+  account: { limit: 3, window_seconds: 3600 }
