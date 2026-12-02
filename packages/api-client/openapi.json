@@ -568,7 +568,7 @@
     },
     "/v1/auth/sign-in": {
       "post": {
-        "description": "Start a session: sets the `synapse_session` and `synapse_csrf` cookies.\n\n401 `invalid_credentials` for an unknown address or a wrong password alike; 429\n`rate_limited` above the per-IP or per-address limit. Every refusal is audited.",
+        "description": "Start a session: sets the `synapse_session` and `synapse_csrf` cookies.\n\n401 `invalid_credentials` for an unknown address or a wrong password alike; 429\n`rate_limited` above the per-IP or per-address limit. A wrong password or unknown address is\naudited as a failed sign-in; a 429 writes no row.",
         "operationId": "sign_in",
         "requestBody": {
           "content": {

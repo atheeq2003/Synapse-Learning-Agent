@@ -1,4 +1,4 @@
-# Rate limits, one rule per route and subject (AD-24). Read at startup; a mistake stops the API.
+# Rate limits, one rule per route and subject. Read at startup; a mistake stops the API.
 # `ip` counts attempts per client address, `account` per account email (both only as hashes).
 # `limit` attempts are allowed in any `window_seconds`; the next one gets 429 with Retry-After.
 sign_in:

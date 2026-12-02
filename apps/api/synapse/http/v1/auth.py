@@ -230,7 +230,8 @@ async def sign_in(
     """Start a session: sets the `synapse_session` and `synapse_csrf` cookies.
 
     401 `invalid_credentials` for an unknown address or a wrong password alike; 429
-    `rate_limited` above the per-IP or per-address limit. Every refusal is audited.
+    `rate_limited` above the per-IP or per-address limit. A wrong password or unknown address is
+    audited as a failed sign-in; a 429 writes no row.
     """
     await limit.for_account(body.email)
     context = _context(request)
