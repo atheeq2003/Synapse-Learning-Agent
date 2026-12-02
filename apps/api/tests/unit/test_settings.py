@@ -501,3 +501,55 @@ def test_trusted_proxy_hops_must_be_a_count(env: pytest.MonkeyPatch, value: str)
     env.setenv("TRUSTED_PROXY_HOPS", value)
     with pytest.raises(SettingsError, match="invalid settings: TRUSTED_PROXY_HOPS"):
         load_settings()
+
+
+@pytest.mark.parametrize(
+    ("mode", "override", "expected"),
+    [
+        ("hosted", None, True),
+        ("self_host", None, False),
+        ("self_host", "true", True),
+        ("hosted", "false", False),
+    ],
+)
+def test_text_goes_to_langfuse_only_on_hosted_unless_overridden(
+    env: pytest.MonkeyPatch, mode: str, override: str | None, expected: bool
+) -> None:
+    env.setenv("INSTANCE_MODE", mode)
+    for name, value in EMAIL_ENV.items():  # a hosted instance sends email, so it needs these
+        env.setenv(name, value)
+    if override is not None:
+        env.setenv("LLM_TRACE_CONTENT", override)
+    assert load_settings().llm_text_traced() is expected
+
+
+@pytest.mark.parametrize(
+    ("name", "other"),
+    [
+        ("LANGFUSE_SECRET_KEY", "LANGFUSE_PUBLIC_KEY"),
+        ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"),
+    ],
+)
+def test_langfuse_keys_come_as_a_pair(env: pytest.MonkeyPatch, name: str, other: str) -> None:
+    env.setenv(name, "canary-key")
+    with pytest.raises(SettingsError) as caught:
+        load_settings()
+    assert "LANGFUSE_SECRET_KEY (set together with LANGFUSE_PUBLIC_KEY)" in str(caught.value)
+    assert "canary" not in str(caught.value)
+    env.setenv(other, "canary-other")
+    settings = load_settings()
+    assert settings.langfuse_public_key is not None and settings.langfuse_secret_key is not None
+
+
+def test_langfuse_host_must_be_a_web_address(env: pytest.MonkeyPatch) -> None:
+    env.setenv("LANGFUSE_HOST", "langfuse.example.com")
+    with pytest.raises(SettingsError, match="invalid settings: LANGFUSE_HOST"):
+        load_settings()
+
+
+def test_llm_settings_are_optional_and_the_key_stays_secret(env: pytest.MonkeyPatch) -> None:
+    settings = load_settings()
+    assert settings.anthropic_api_key is None
+    assert settings.langfuse_public_key is None
+    env.setenv("ANTHROPIC_API_KEY", "sk-ant-canary")
+    assert "canary" not in repr(load_settings())
