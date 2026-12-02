@@ -7,8 +7,10 @@ OpenAPI document can be exported anywhere. `create_app(settings)` adds what a ru
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any, Final
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from redis.asyncio import Redis
 
 from synapse.http import health, v1
@@ -57,6 +59,14 @@ def _mailer(settings: Settings) -> Mailer | None:
     return ResendMailer(settings.resend_api_key.get_secret_value(), settings.email_from)
 
 
+CORS_ALLOWED_HEADERS: Final = [
+    "Content-Type",
+    "traceparent",
+    "baggage",
+    "sentry-trace",
+    "X-Request-ID",
+    "X-Synapse-CSRF",
+]
 TITLE: Final = "Synapse API"
 API_VERSION: Final = "1"
 
@@ -104,5 +114,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = build_app(lifespan)
     app.state.settings = settings
     app.add_middleware(RequestContextMiddleware)
+    origin = web_origin(settings)
+    if origin is not None:
+        # Added after the request-context layer, so a preflight is answered before it runs.
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=[origin],
+            allow_credentials=True,
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+            allow_headers=CORS_ALLOWED_HEADERS,
+            expose_headers=["Retry-After", "X-Request-ID"],
+            max_age=600,
+        )
     instrument_app(app)
     return app
+
+
+def web_origin(settings: Settings) -> str | None:
+    """The web app's origin (scheme, host, port) from `WEB_BASE_URL`; none when it is unset."""
+    if settings.web_base_url is None:
+        return None
+    parts = urlsplit(settings.web_base_url)
+    return f"{parts.scheme}://{parts.netloc}"
