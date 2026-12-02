@@ -15,7 +15,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from synapse.http.session import CSRF_COOKIE, SESSION_COOKIE
-from synapse.http.v1.oauth import STATE_COOKIE
+from synapse.http.v1.oauth import STATE_COOKIE, STATE_COOKIE_PATH
 from synapse.identity import passwords
 from synapse.platform.db import Database
 from synapse.platform.email import FakeMailer
@@ -104,10 +104,13 @@ def assert_refused(response: Any, code: str) -> None:
     assert response.status_code == 303, response.text
     assert response.headers["location"] == f"{WEB}/sign-in?error={code}"
     assert not response.content
-    assert all(
-        not line.startswith((f"{SESSION_COOKIE}=", f"{CSRF_COOKIE}="))
-        for line in response.headers.get_list("set-cookie")
-    )
+    assert response.headers["cache-control"] == "no-store"
+    cookies = response.headers.get_list("set-cookie")
+    assert all(not line.startswith((f"{SESSION_COOKIE}=", f"{CSRF_COOKIE}=")) for line in cookies)
+    cleared = [line for line in cookies if line.startswith(f"{STATE_COOKIE}=")]
+    assert len(cleared) == 1, cookies
+    assert "max-age=0" in cleared[0].lower()
+    assert f"path={STATE_COOKIE_PATH}" in cleared[0].lower()
 
 
 def github_signup(api: Oauth, email: str, *, verified: bool = True, sub: str | None = None) -> Any:

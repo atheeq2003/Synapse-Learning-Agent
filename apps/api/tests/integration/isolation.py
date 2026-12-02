@@ -131,7 +131,10 @@ def _link_the_github_account_of_a(api: Api, a: User, b: User) -> Any:
     """Every user has a linked GitHub account; B, signed in, tries to link A's."""
     provider: fake_oauth.FakeProvider = api.client.app.state.fake_oauth  # type: ignore[attr-defined]
     code = provider.grant("github", a.github_subject, b.email)
-    return fake_oauth.flow(api, "github", code, token=b.token)
+    response = fake_oauth.flow(api, "github", code, token=b.token)
+    # A successful link also answers 303: only the sign-in error tells a refusal from a link.
+    assert response.headers["location"].endswith("/sign-in?error=oauth_account_in_use")
+    return response
 
 
 REGISTRY: Final[dict[Key, Kind]] = {

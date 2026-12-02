@@ -84,6 +84,7 @@ def assert_limited(response: Any, *, at_most: int) -> None:
     assert response.headers["content-type"] == "application/problem+json"
     assert response.json()["code"] == "rate_limited"
     assert 1 <= int(response.headers["Retry-After"]) <= at_most
+    assert response.headers["cache-control"] == "no-store"
     assert not response.headers.get_list("set-cookie")
 
 
