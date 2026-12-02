@@ -21,7 +21,7 @@ concurrency:
 
 env:
   NEXT_TELEMETRY_DISABLED: "1"
-  # The commit CI just passed (for a manual run, the branch it was started on).
+  # The commit CI just passed (for a manual run, the head of main: other branches are refused).
   SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
 
 jobs:
@@ -29,7 +29,7 @@ jobs:
     name: deploy
     if: >-
       vars.DEPLOY_ENABLED == 'true' &&
-      (github.event_name == 'workflow_dispatch' ||
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -55,7 +55,8 @@ jobs:
           uv run alembic upgrade head
 
       # 2. API. Railway builds apps/api/Dockerfile and moves traffic only after /readyz passes
-      #    (railway.toml). Then wait until the hosted /readyz answers.
+      #    (railway.toml). Then wait until /readyz reports this commit: the old release would answer
+      #    too, so a bare 200 proves nothing. RELEASE on Railway is the commit (docs/deployment.md).
       - name: Deploy the API to Railway
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
@@ -68,10 +69,10 @@ jobs:
           API_BASE_URL: ${{ vars.API_BASE_URL }}
         run: |
           for _ in $(seq 1 60); do
-            curl -sf "$API_BASE_URL/readyz" > /dev/null && exit 0
+            curl -sf --max-time 10 "$API_BASE_URL/readyz" | grep -q "\"release\":\"$SHA\"" && exit 0
             sleep 5
           done
-          echo "The API did not pass /readyz in 5 minutes."
+          echo "The API did not report release $SHA on /readyz in 5 minutes."
           exit 1
 
       # 3. Web, built by Vercel with the project's own environment variables.
@@ -113,7 +114,8 @@ jobs:
           WEB_BASE_URL: ${{ vars.WEB_BASE_URL }}
         run: uv run synapse smoke
       - name: Remove the test user
-        if: always()
+        # Nothing to remove when the account was never picked.
+        if: always() && env.SMOKE_EMAIL != ''
         working-directory: apps/api
         env:
           MIGRATE_DATABASE_URL: ${{ secrets.MIGRATE_DATABASE_URL }}

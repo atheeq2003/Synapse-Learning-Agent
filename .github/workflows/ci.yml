@@ -174,7 +174,7 @@ jobs:
           retention-days: 7
 
   image-scan:
-    # Build the API image and fail on a critical finding that has a fix (NFR-8).
+    # Build the API image and fail on a critical finding that has a fix.
     name: image-scan
     runs-on: ubuntu-latest
     timeout-minutes: 15

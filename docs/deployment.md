@@ -18,15 +18,16 @@ setup. Self-hosting with Docker Compose is a separate guide that arrives with it
 1. **Migrate.** `alembic upgrade head` runs once, as `synapse_migrate`, before any new code starts.
    Schema changes add first and remove later, so the release still running keeps working.
 2. **API.** `railway up` builds and starts the new release. The job then waits until
-   `$API_BASE_URL/readyz` answers.
+   `$API_BASE_URL/readyz` reports this commit as its `release`, so the old release answering does
+   not count.
 3. **Web.** `vercel build` and `vercel deploy --prebuilt --prod`.
 4. **Smoke.** `synapse smoke` signs up a throwaway account (a Resend test address), signs in, reads
    `/v1/me` and checks the browser preflight from the web origin. `synapse maint delete-user` then
-   removes the account, even when a step failed. Account deletion in the API arrives in a later release;
+   removes the account, even when a step failed after the account was picked. Account deletion in the API arrives in a later release;
    until then this command is the only way to remove a user.
 
-The deploy jobs run only when the repository variable `DEPLOY_ENABLED` is `true`. Until then the
-workflow ends as skipped and `main` stays green. CI also builds the API image and fails on a critical
+Manual runs are accepted only from `main`. The deploy jobs run only when the repository variable
+`DEPLOY_ENABLED` is `true`. Until then the workflow ends as skipped and `main` stays green. CI also builds the API image and fails on a critical
 vulnerability that has a fix (Trivy, `image-scan`).
 
 ## One-time setup
@@ -49,7 +50,7 @@ vulnerability that has a fix (Trivy, `image-scan`).
    | `API_BASE_URL` | `https://api.example.com` |
    | `COOKIE_DOMAIN` | `example.com`, so the session cookie works on both subdomains |
    | `TRUSTED_PROXY_HOPS` | `1` |
-   | `RELEASE` | any label, for example the commit |
+   | `RELEASE` | `${{RAILWAY_GIT_COMMIT_SHA}}` (the deploy waits for `/readyz` to report the commit it deployed) |
 
    Hosted mode turns email on, so also set `RESEND_API_KEY` and `EMAIL_FROM`, or set
    `FEATURE_EMAIL=false` until email is ready. Add `SENTRY_DSN` and the OAuth client ids and secrets
