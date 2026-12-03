@@ -331,3 +331,95 @@ async def test_the_app_role_cannot_rewrite_a_stored_topic(stack: Stack) -> None:
                 await uow.session.execute(text("DELETE FROM user_topics"))
     finally:
         await database.dispose()
+
+
+# --- Calibration (Story 2.8) ---------------------------------------------------------------
+
+
+def resolved_topic(api: Api, user: User) -> str:
+    install(api.client.app, answers(unique("Calibrated")))  # type: ignore[arg-type]
+    response = post(api, user, {"text": "calibrated"})
+    assert response.status_code == 200, response.text
+    return str(response.json()["topic_id"])
+
+
+def calibrate(api: Api, user: User, topic_id: str, body: dict[str, Any]) -> Any:
+    return api.client.put(f"/v1/topics/{topic_id}/calibration", json=body, headers=user.headers())
+
+
+def stored(api: Api, topic_id: str) -> Any:
+    (row,) = api.owner("SELECT calibration, shown_depth FROM user_topics WHERE id = :t", t=topic_id)
+    return row
+
+
+def test_calibration_answers_are_saved_with_their_depth(api: Api, user: User) -> None:
+    topic_id = resolved_topic(api, user)
+    body = {"answers": {"goal": "mastery", "background": "new", "depth": "balanced"}}
+    response = calibrate(api, user, topic_id, body)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"topic_id": topic_id, "shown_depth": 3, "skipped": False}
+    row = stored(api, topic_id)
+    assert (row.calibration, row.shown_depth) == (body["answers"], 3)
+
+
+def test_skip_saves_the_default_depth(api: Api, user: User) -> None:
+    topic_id = resolved_topic(api, user)
+    response = calibrate(api, user, topic_id, {"answers": {}})
+    assert response.status_code == 200, response.text
+    assert response.json()["skipped"] is True
+    row = stored(api, topic_id)
+    assert (row.calibration, row.shown_depth) == ({}, 2)
+
+
+def test_saving_again_replaces_the_answers(api: Api, user: User) -> None:
+    topic_id = resolved_topic(api, user)
+    calibrate(api, user, topic_id, {"answers": {"depth": "thorough", "goal": "work"}})
+    calibrate(api, user, topic_id, {"answers": {"depth": "quick", "goal": "work"}})
+    assert stored(api, topic_id).shown_depth == 1
+
+
+def test_calibration_never_changes_the_base_map(api: Api, user: User) -> None:
+    topic_id = resolved_topic(api, user)
+    count = "SELECT (SELECT count(*) FROM concepts), (SELECT count(*) FROM base_maps)"
+    before = api.owner(count)
+    calibrate(api, user, topic_id, {"answers": {"depth": "thorough", "goal": "mastery"}})
+    assert api.owner(count) == before
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        {"goal": "work"},
+        {"goal": "nope", "background": "new"},
+        {"mood": "work", "background": "new"},
+        {"goal": "work", "background": "new", "depth": "quick", "x": "y"},
+    ],
+)
+def test_bad_calibration_answers_are_invalid_and_stored_nowhere(
+    api: Api, user: User, answers: dict[str, str]
+) -> None:
+    topic_id = resolved_topic(api, user)
+    response = calibrate(api, user, topic_id, {"answers": answers})
+    assert response.status_code == 422
+    assert stored(api, topic_id).calibration is None
+
+
+def test_a_topic_waiting_for_a_meaning_cannot_be_calibrated(api: Api, user: User) -> None:
+    install(api.client.app, answers("One thing", "Another thing"))  # type: ignore[arg-type]
+    topic_id = str(post(api, user, {"text": "ambiguous"}).json()["topic_id"])
+    response = calibrate(api, user, topic_id, {"answers": {}})
+    assert (response.status_code, response.json()["code"]) == (409, "topic_not_resolved")
+
+
+def test_an_unknown_topic_is_not_found_for_calibration(api: Api, user: User) -> None:
+    response = calibrate(api, user, str(uuid4()), {"answers": {}})
+    assert (response.status_code, response.json()["code"]) == (404, "not_found")
+
+
+def test_calibration_needs_a_session(api: Api) -> None:
+    assert api.client.put(
+        f"/v1/topics/{uuid4()}/calibration", json={"answers": {}}
+    ).status_code in (
+        401,
+        403,
+    )
