@@ -1,0 +1,150 @@
+"""SQL for the shared graph tables. Reads work in any unit of work; writes need `content_tx`."""
+
+from collections.abc import Sequence
+from datetime import datetime
+from typing import Final
+from uuid import UUID
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from synapse.graph.core.dedup import Neighbour
+
+_FIND_BY_NAME: Final = text(
+    """
+    SELECT id FROM concepts WHERE lower(name) = :key
+    UNION ALL
+    SELECT old_id FROM concept_aliases WHERE alias_name = :key
+    """
+)
+_NEIGHBOURS: Final = text(
+    """
+    SELECT id, name, description, 1 - (embedding <=> CAST(:vector AS vector)) AS similarity
+    FROM concepts ORDER BY embedding <=> CAST(:vector AS vector) LIMIT :limit
+    """
+)
+_INSERT_CONCEPT: Final = text(
+    """
+    INSERT INTO concepts (id, name, description, embedding, prompt_id, model, created_at)
+    VALUES (:id, :name, :description, CAST(:vector AS vector), :prompt_id, :model, :now)
+    """
+)
+_INSERT_ALIAS: Final = text(
+    """
+    INSERT INTO concept_aliases (old_id, new_id, alias_name, created_at)
+    VALUES (:old_id, :new_id, :alias_name, :now)
+    """
+)
+# The alias links reachable from :id; UNION (not ALL) stops a loop in bad data.
+_ALIAS_CHAIN: Final = text(
+    """
+    WITH RECURSIVE chain(old_id, new_id) AS (
+        SELECT old_id, new_id FROM concept_aliases WHERE old_id = :id
+        UNION
+        SELECT a.old_id, a.new_id FROM concept_aliases a JOIN chain c ON a.old_id = c.new_id
+    )
+    SELECT old_id, new_id FROM chain
+    """
+)
+_CONCEPT_EXISTS: Final = text("SELECT 1 FROM concepts WHERE id = :id")
+_INSERT_EDGE: Final = text(
+    """
+    INSERT INTO edges (id, src_id, dst_id, type, created_at)
+    VALUES (:id, :src, :dst, :type, :now) ON CONFLICT (src_id, dst_id, type) DO NOTHING
+    RETURNING id
+    """
+)
+# Every prerequisite edge reachable from :start, following edges forward.
+_REACHABLE: Final = text(
+    """
+    WITH RECURSIVE reach(src_id, dst_id) AS (
+        SELECT src_id, dst_id FROM edges WHERE type = 'prerequisite_of' AND src_id = :start
+        UNION
+        SELECT e.src_id, e.dst_id FROM edges e JOIN reach r ON e.src_id = r.dst_id
+        WHERE e.type = 'prerequisite_of'
+    )
+    SELECT src_id, dst_id FROM reach
+    """
+)
+
+
+def vector_literal(vector: Sequence[float]) -> str:
+    """pgvector's text form, `[0.1,0.2,...]`, bound as a parameter and cast in SQL."""
+    return "[" + ",".join(repr(float(x)) for x in vector) + "]"
+
+
+async def find_id_by_key(session: AsyncSession, key: str) -> UUID | None:
+    """The id a normalised name already goes by (a concept's own or an alias's), if any."""
+    return await session.scalar(_FIND_BY_NAME, {"key": key})  # type: ignore[no-any-return]
+
+
+async def nearest(session: AsyncSession, vector: Sequence[float], limit: int) -> list[Neighbour]:
+    result = await session.execute(_NEIGHBOURS, {"vector": vector_literal(vector), "limit": limit})
+    return [Neighbour(row.id, row.name, row.description, float(row.similarity)) for row in result]
+
+
+async def insert_concept(
+    session: AsyncSession,
+    *,
+    concept_id: UUID,
+    name: str,
+    description: str,
+    vector: Sequence[float],
+    prompt_id: str | None,
+    model: str | None,
+    now: datetime,
+) -> None:
+    await session.execute(
+        _INSERT_CONCEPT,
+        {
+            "id": concept_id,
+            "name": name,
+            "description": description,
+            "vector": vector_literal(vector),
+            "prompt_id": prompt_id,
+            "model": model,
+            "now": now,
+        },
+    )
+
+
+async def insert_alias(
+    session: AsyncSession, *, old_id: UUID, new_id: UUID, alias_name: str, now: datetime
+) -> None:
+    await session.execute(
+        _INSERT_ALIAS, {"old_id": old_id, "new_id": new_id, "alias_name": alias_name, "now": now}
+    )
+
+
+async def alias_chain(session: AsyncSession, concept_id: UUID) -> dict[UUID, UUID]:
+    """`old -> new` links on the way from `concept_id` to its surviving concept."""
+    result = await session.execute(_ALIAS_CHAIN, {"id": concept_id})
+    return {row.old_id: row.new_id for row in result}
+
+
+async def concept_exists(session: AsyncSession, concept_id: UUID) -> bool:
+    return await session.scalar(_CONCEPT_EXISTS, {"id": concept_id}) is not None
+
+
+async def insert_edge(
+    session: AsyncSession,
+    *,
+    edge_id: UUID,
+    src: UUID,
+    dst: UUID,
+    edge_type: str,
+    now: datetime,
+) -> bool:
+    """True when a new row was written, false when the edge already existed."""
+    row = await session.scalar(
+        _INSERT_EDGE, {"id": edge_id, "src": src, "dst": dst, "type": edge_type, "now": now}
+    )
+    return row is not None
+
+
+async def reachable_prerequisites(session: AsyncSession, start: UUID) -> dict[UUID, set[UUID]]:
+    """The prerequisite edges reachable from `start`, as `source -> targets`."""
+    graph: dict[UUID, set[UUID]] = {}
+    for row in await session.execute(_REACHABLE, {"start": start}):
+        graph.setdefault(row.src_id, set()).add(row.dst_id)
+    return graph

@@ -19,9 +19,22 @@ from sqlalchemy.exc import ArgumentError
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from synapse.platform.settings import APP_ROLE, MIGRATE_ROLE, Settings, SettingsError
+from synapse.platform.settings import (
+    APP_ROLE,
+    CONTENT_ROLE,
+    MIGRATE_ROLE,
+    Settings,
+    SettingsError,
+)
 
-__all__ = ["APP_ROLE", "MIGRATE_ROLE", "bootstrap_roles", "role_login", "scram_verifier"]
+__all__ = [
+    "APP_ROLE",
+    "CONTENT_ROLE",
+    "MIGRATE_ROLE",
+    "bootstrap_roles",
+    "role_login",
+    "scram_verifier",
+]
 
 _ATTRIBUTES = "LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE"
 _BUILD_ROLE = {
@@ -37,6 +50,7 @@ _SCHEMA_STATEMENTS = (
     text("SELECT format('ALTER SCHEMA public OWNER TO %I', CAST(:migrate AS text))"),
     text("SELECT 'REVOKE ALL ON SCHEMA public FROM PUBLIC'"),
     text("SELECT format('GRANT USAGE ON SCHEMA public TO %I', CAST(:app AS text))"),
+    text("SELECT format('GRANT USAGE ON SCHEMA public TO %I', CAST(:content AS text))"),
 )
 
 
@@ -69,14 +83,25 @@ async def bootstrap_roles(settings: Settings) -> None:
     migrate = role_login(
         settings.require("migrate_database_url"), "MIGRATE_DATABASE_URL", MIGRATE_ROLE
     )
+    # The content role always exists, because migrations grant to it. Without its URL it gets a
+    # random password nobody knows, so it cannot log in until CONTENT_DATABASE_URL is set.
+    if settings.content_database_url is None:
+        content = RoleLogin(name=CONTENT_ROLE, password=secrets.token_urlsafe(32))
+    else:
+        content = role_login(
+            settings.content_database_url.get_secret_value(),
+            "CONTENT_DATABASE_URL",
+            CONTENT_ROLE,
+        )
     engine = create_async_engine(admin_url, poolclass=NullPool)
     try:
         async with engine.begin() as connection:
             await connection.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS vector")
-            for login in (migrate, app):
+            for login in (migrate, app, content):
                 await _upsert_role(connection, login)
+            names = {"app": app.name, "migrate": migrate.name, "content": content.name}
             for build in _SCHEMA_STATEMENTS:
-                await _run_built(connection, build, {"app": app.name, "migrate": migrate.name})
+                await _run_built(connection, build, names)
     finally:
         await engine.dispose()
 

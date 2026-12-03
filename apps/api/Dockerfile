@@ -7,6 +7,9 @@ ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 WORKDIR /app/apps/api
 COPY apps/api/pyproject.toml apps/api/uv.lock apps/api/README.md ./
 RUN uv sync --locked --no-dev --no-install-project
+# Bake the embedding model into the image: the app loads it with no network (AD-9).
+COPY apps/api/synapse/platform/embedder.py /tmp/embedder_warmup/embedder.py
+RUN .venv/bin/python -c "import sys; sys.path.insert(0, '/tmp/embedder_warmup'); import embedder; embedder.warm_up('/opt/models')"
 
 FROM python:3.13-slim
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PATH="/app/apps/api/.venv/bin:$PATH" \
@@ -14,6 +17,8 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PATH="/app/apps/api/.venv/bin:$
 RUN useradd --system --uid 10001 --no-create-home synapse
 WORKDIR /app/apps/api
 COPY --from=build /app/apps/api/.venv ./.venv
+COPY --from=build /opt/models /opt/models
+ENV EMBEDDING_CACHE_DIR=/opt/models
 COPY apps/api/alembic.ini ./
 COPY apps/api/migrations ./migrations
 COPY apps/api/synapse ./synapse

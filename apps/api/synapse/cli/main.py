@@ -207,7 +207,7 @@ def _bootstrap_roles() -> int:
         cause = error.orig if isinstance(error, DBAPIError) and error.orig else error
         print(f"Roles bootstrap failed: {type(cause).__name__}.", file=sys.stderr)
         return 1
-    print("Roles synapse_app and synapse_migrate are ready.")
+    print("Roles synapse_app, synapse_migrate and synapse_content are ready.")
     return 0
 
 

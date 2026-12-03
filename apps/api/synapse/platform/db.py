@@ -42,6 +42,42 @@ class UnitOfWork:
     scope: UserScope
 
 
+# One fixed key: every writer of the shared graph takes this lock, so two builds never close a cycle
+# between them and a dedup pass never races a merge (AD-4).
+GRAPH_WRITE_LOCK_KEY = 4_204_001
+_GRAPH_WRITE_LOCK = text("SELECT pg_advisory_xact_lock(:key)")
+
+
+@dataclass(frozen=True, slots=True)
+class ContentUnitOfWork:
+    """One transaction for shared content. There is no user scope: shared tables hold none."""
+
+    session: AsyncSession
+
+    async def lock_graph(self) -> None:
+        """Wait for the graph-write lock; it is released when the transaction ends."""
+        await self.session.execute(_GRAPH_WRITE_LOCK, {"key": GRAPH_WRITE_LOCK_KEY})
+
+
+class ContentDatabase:
+    """Connects as `synapse_content`, which can write only the shared tables (AD-22)."""
+
+    def __init__(self, url: str, *, pool_size: int = 3, max_overflow: int = 5) -> None:
+        self.engine: AsyncEngine = create_async_engine(
+            url, pool_size=pool_size, max_overflow=max_overflow, pool_pre_ping=True
+        )
+        self._sessions = async_sessionmaker(self.engine, expire_on_commit=False)
+
+    @asynccontextmanager
+    async def content_tx(self) -> AsyncIterator[ContentUnitOfWork]:
+        """Commit when the body succeeds, roll back and re-raise when it fails."""
+        async with self._sessions() as session, session.begin():
+            yield ContentUnitOfWork(session=session)
+
+    async def dispose(self) -> None:
+        await self.engine.dispose()
+
+
 class Database:
     def __init__(self, url: str, *, pool_size: int = 5, max_overflow: int = 10) -> None:
         self.engine: AsyncEngine = create_async_engine(
@@ -76,6 +112,18 @@ class Database:
         async with self.engine.connect() as connection:
             revision = await connection.scalar(text("SELECT version_num FROM alembic_version"))
         return None if revision is None else str(revision)
+
+    async def embedding_config(self) -> tuple[str, int] | None:
+        """The embedding model and dimension the stored vectors were made with, if recorded."""
+        async with self.engine.connect() as connection:
+            row = (
+                await connection.execute(
+                    text(
+                        "SELECT embedding_model, embedding_dim FROM instance_settings WHERE id = 1"
+                    )
+                )
+            ).first()
+        return None if row is None else (str(row[0]), int(row[1]))
 
     async def dispose(self) -> None:
         await self.engine.dispose()
