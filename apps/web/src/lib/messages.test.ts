@@ -48,6 +48,9 @@ test("a 429 toast names the Retry-After wait in seconds", () => {
     actions: [],
   });
   expect(toastFor(fail("rate_limited"))?.message).toBe("Too many requests. Try again in a moment.");
+  expect(toastFor(fail("rate_limited", 0))?.message).toBe(
+    "Too many requests. Try again in a moment.",
+  );
 });
 
 test("a budget that would be exceeded offers a key or self-hosting", () => {

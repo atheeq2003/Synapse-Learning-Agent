@@ -39,7 +39,8 @@ export const BUDGET_EXCEEDED_ACTIONS = ["Add your own key", "Self-host"] as cons
  *  the wait from `Retry-After`; "budget would be exceeded" offers the two ways out. */
 export function toastFor(failure: Failure): Toast | null {
   if (failure.code === "rate_limited") {
-    const wait = failure.retryAfter === null ? "a moment" : `${failure.retryAfter} s`;
+    const wait =
+      failure.retryAfter !== null && failure.retryAfter > 0 ? `${failure.retryAfter} s` : "a moment";
     return { message: `Too many requests. Try again in ${wait}.`, actions: [] };
   }
   if (failure.code === "budget_exceeded") {

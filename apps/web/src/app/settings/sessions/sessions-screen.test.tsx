@@ -238,7 +238,13 @@ describe("system banner", () => {
     render(<SettingsScreen />);
     await screen.findByRole("link", { name: "Sessions" });
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  test("no banner when the status call fails", async () => {
     fake.status.mockResolvedValue(failure("network_error", 0));
+    render(<SettingsScreen />);
+    await screen.findByRole("link", { name: "Sessions" });
+    await waitFor(() => expect(fake.status).toHaveBeenCalled());
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 });
