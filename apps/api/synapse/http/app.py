@@ -6,6 +6,7 @@ OpenAPI document can be exported anywhere. `create_app(settings)` adds what a ru
 
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from datetime import UTC, datetime
 from typing import Any, Final
 from urllib.parse import urlsplit
 
@@ -13,6 +14,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from redis.asyncio import Redis
 
+from synapse.budget.config import load_budget_config
+from synapse.budget.service import Budgeter
 from synapse.http import health, v1
 from synapse.http.middleware import NoStoreMiddleware, RequestContextMiddleware
 from synapse.http.problems import PROBLEM_MEDIA_TYPE, install_problem_handlers
@@ -38,7 +41,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         socket_timeout=health.CHECK_TIMEOUT_SECONDS,
     )
     mailer = _mailer(settings)
+    budget_config = load_budget_config(settings.budgets_file)
     app.state.database = database
+    app.state.budget_config = budget_config
+    # Present only where budgets run; the gateway is built with it, so self-host writes no rows.
+    app.state.budget = (
+        Budgeter(database, budget_config, lambda: datetime.now(UTC))
+        if settings.flags().budgets
+        else None
+    )
     app.state.redis = redis
     app.state.mailer = mailer  # tests put a FakeMailer here
     app.state.limiter = RateLimiter(redis, limits)

@@ -337,6 +337,38 @@
         "title": "SignUp",
         "type": "object"
       },
+      "Usage": {
+        "description": "Whole micro-USD (1_000_000 = $1). `limit_micro_usd` is null when this instance runs no\nbudgets (self-host), and then `used_micro_usd` is 0.",
+        "properties": {
+          "limit_micro_usd": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit Micro Usd"
+          },
+          "resets_on": {
+            "format": "date",
+            "title": "Resets On",
+            "type": "string"
+          },
+          "used_micro_usd": {
+            "title": "Used Micro Usd",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "used_micro_usd",
+          "limit_micro_usd",
+          "resets_on"
+        ],
+        "title": "Usage",
+        "type": "object"
+      },
       "ValidationIssue": {
         "description": "Where a value was wrong and what kind of wrong; never the value or a message.",
         "properties": {
@@ -944,6 +976,43 @@
         "summary": "Revoke Session",
         "x-synapse-effects": [
           "write"
+        ]
+      }
+    },
+    "/v1/usage": {
+      "get": {
+        "description": "This month's spend against the plan's limit, and the date it resets (UTC).",
+        "operationId": "get_usage",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Usage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Usage",
+        "x-synapse-effects": [
+          "read"
         ]
       }
     }

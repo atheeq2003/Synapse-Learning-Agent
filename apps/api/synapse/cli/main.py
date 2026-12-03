@@ -6,12 +6,17 @@ import json
 import os
 import sys
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy.exc import DBAPIError
 
+from synapse.budget import service as budget_service
+from synapse.budget.config import load_budget_config
+from synapse.budget.errors import BudgetConfigError
 from synapse.cli.smoke import main as smoke_main
 from synapse.identity.core.emails import normalize
+from synapse.platform.db import Database
 from synapse.platform.llm.prompt_check import DEFAULT_BASE, PromptCheckError, check_prompts
 from synapse.platform.maint import delete_user, migrate_url_from_env
 from synapse.platform.roles import bootstrap_roles
@@ -37,6 +42,11 @@ def _parser() -> argparse.ArgumentParser:
         "smoke",
         help="sign up, sign in and read /v1/me on a running API "
         "(env API_BASE_URL, SMOKE_EMAIL, SMOKE_PASSWORD, optional WEB_BASE_URL)",
+    )
+    budget = groups.add_parser("budget", help="budget upkeep (connects as DATABASE_URL)")
+    budget_actions = budget.add_subparsers(dest="action", required=True, metavar="ACTION")
+    budget_actions.add_parser(
+        "sweep", help="release reservations that expired; run it every minute"
     )
     prompts = groups.add_parser("prompts", help="check the versioned prompt files")
     prompt_actions = prompts.add_subparsers(dest="action", required=True, metavar="ACTION")
@@ -65,6 +75,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return smoke_main(os.environ)
     if args.group == "prompts":
         return _check_prompts(None if args.skip_history else args.base)
+    if args.group == "budget":
+        return _sweep_budget()
     if args.group == "maint":
         return _delete_user(args.email)
     return _bootstrap_roles()
@@ -111,6 +123,29 @@ def _delete_user(email: str) -> int:
         print(f"Delete failed: {type(cause).__name__}.", file=sys.stderr)
         return 1
     print(f"Deleted {deleted} user{'' if deleted == 1 else 's'}.")
+    return 0
+
+
+def _sweep_budget() -> int:
+    async def run() -> int:
+        settings = load_settings()
+        config = load_budget_config(settings.budgets_file)
+        database = Database(settings.database_url.get_secret_value())
+        try:
+            return await budget_service.sweep(database, now=datetime.now(UTC), config=config)
+        finally:
+            await database.dispose()
+
+    try:
+        released = asyncio.run(run())
+    except (SettingsError, BudgetConfigError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    except (DBAPIError, OSError) as error:
+        cause = error.orig if isinstance(error, DBAPIError) and error.orig else error
+        print(f"Budget sweep failed: {type(cause).__name__}.", file=sys.stderr)
+        return 1
+    print(f"Released {released} expired reservation{'' if released == 1 else 's'}.")
     return 0
 
 

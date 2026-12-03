@@ -287,6 +287,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Usage
+         * @description This month's spend against the plan's limit, and the date it resets (UTC).
+         */
+        get: operations["get_usage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -440,6 +460,22 @@ export interface components {
              * Format: password
              */
             password: string;
+        };
+        /**
+         * Usage
+         * @description Whole micro-USD (1_000_000 = $1). `limit_micro_usd` is null when this instance runs no
+         *     budgets (self-host), and then `used_micro_usd` is 0.
+         */
+        Usage: {
+            /** Limit Micro Usd */
+            limit_micro_usd: number | null;
+            /**
+             * Resets On
+             * Format: date
+             */
+            resets_on: string;
+            /** Used Micro Usd */
+            used_micro_usd: number;
         };
         /**
          * ValidationIssue
@@ -850,6 +886,35 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_usage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Usage"];
+                };
             };
             /** @description Problem (RFC 9457 problem+json) */
             default: {
