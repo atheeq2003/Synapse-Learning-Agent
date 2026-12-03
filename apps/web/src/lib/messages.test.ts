@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { failureText, waitText } from "./messages";
+import { failureText, toastFor, waitText } from "./messages";
 
 const fail = (code: string, retryAfter: number | null = null) => ({
   ok: false as const,
@@ -40,4 +40,25 @@ test("microcopy has no exclamation marks", () => {
     "x",
   ];
   for (const code of codes) expect(failureText(fail(code))).not.toMatch(/!/);
+});
+
+test("a 429 toast names the Retry-After wait in seconds", () => {
+  expect(toastFor(fail("rate_limited", 12))).toEqual({
+    message: "Too many requests. Try again in 12 s.",
+    actions: [],
+  });
+  expect(toastFor(fail("rate_limited"))?.message).toBe("Too many requests. Try again in a moment.");
+});
+
+test("a budget that would be exceeded offers a key or self-hosting", () => {
+  expect(toastFor(fail("budget_exceeded"))).toEqual({
+    message: "This month's budget would be exceeded.",
+    actions: ["Add your own key", "Self-host"],
+  });
+});
+
+test("other failures have no toast, and the new codes have screen text", () => {
+  expect(toastFor(fail("validation_failed"))).toBeNull();
+  expect(failureText(fail("breaker_open"))).toMatch(/spending limit/);
+  expect(failureText(fail("map_allowance_exceeded"))).toMatch(/new maps/);
 });

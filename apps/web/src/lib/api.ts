@@ -15,6 +15,7 @@ export type Me = components["schemas"]["Me"];
 export type SessionItem = components["schemas"]["SessionItem"];
 export type SessionList = components["schemas"]["SessionList"];
 export type Usage = components["schemas"]["Usage"];
+export type Status = components["schemas"]["Status"];
 export type OAuthProvider = Instance["oauth_providers"][number];
 
 export const CSRF_COOKIE = "synapse_csrf";
@@ -137,6 +138,7 @@ export function createWebApi(options: WebApiOptions = {}) {
           },
         }),
       ),
+    status: () => toResult<Status>(client.GET("/v1/status")),
     usage: () => toResult<Usage>(client.GET("/v1/usage")),
     confirmEmail: (token: string) =>
       toResult<unknown>(client.POST("/v1/auth/confirm-email", { body: { token } })),
