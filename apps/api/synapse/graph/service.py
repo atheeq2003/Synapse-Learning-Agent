@@ -21,6 +21,7 @@ from synapse.budget import service as budget
 from synapse.budget.service import BreakerOpenError, BudgetConfig
 from synapse.errors import NotFoundError
 from synapse.graph import builds, repository, topics
+from synapse.graph.core import calibration
 from synapse.graph.core.aliases import resolve
 from synapse.graph.core.cycles import would_close_cycle
 from synapse.graph.core.dedup import MatchVerdict, candidates, clean_name, name_key
@@ -34,9 +35,11 @@ from synapse.graph.core.policy import (
 )
 from synapse.graph.core.senses import Sense, TopicSenses
 from synapse.graph.errors import (
+    InvalidCalibrationError,
     InvalidSenseError,
     MapBuildBusyError,
     TopicAlreadyResolvedError,
+    TopicNotResolvedError,
     TopicRefusedError,
     TopicUnavailableError,
 )
@@ -323,6 +326,30 @@ async def choose_sense(
         log.info("topic_resolved", topic_id=str(topic_id), concept_id=str(ref.id), how=ref.how)
     record_topic_resolve(time.perf_counter() - started)
     return TopicResolution(topic_id, ref.id, sense.name, [])
+
+
+async def save_calibration(
+    uow: UnitOfWork, *, topic_id: UUID, answers: dict[str, str], max_depth: int
+) -> int:
+    """Store the learner's calibration answers (none: skipped) and return the depth to show.
+
+    The depth comes from `graph.core.calibration`; the base map is not touched. Saving again
+    replaces the earlier answers.
+    """
+    user_id = uow.scope.user_id
+    with tracer.start_as_current_span("graph.save_calibration"):
+        row = await topics.get(uow.session, topic_id, user_id)
+        if row is None:
+            raise NotFoundError
+        if row.status != "resolved":
+            raise TopicNotResolvedError
+        try:
+            depth = calibration.shown_depth(answers, max_depth=max_depth)
+        except calibration.InvalidAnswersError:
+            raise InvalidCalibrationError from None
+        await topics.calibrate(uow.session, topic_id, user_id, answers, depth)
+        log.info("topic_calibrated", topic_id=str(topic_id), skipped=not answers, depth=depth)
+    return depth
 
 
 async def _check_policy(text: str, gateway: LlmGateway, user_id: UUID) -> None:

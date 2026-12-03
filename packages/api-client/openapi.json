@@ -1,6 +1,47 @@
 {
   "components": {
     "schemas": {
+      "CalibrationRequest": {
+        "description": "`answers` maps a question (`goal`, `background`, `depth`) to an option id or `other`. Send\n2 or 3 answers, or none to skip.",
+        "properties": {
+          "answers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "maxProperties": 3,
+            "title": "Answers",
+            "type": "object"
+          }
+        },
+        "title": "CalibrationRequest",
+        "type": "object"
+      },
+      "CalibrationSaved": {
+        "properties": {
+          "shown_depth": {
+            "description": "How many levels of the map to show.",
+            "minimum": 1.0,
+            "title": "Shown Depth",
+            "type": "integer"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "boolean"
+          },
+          "topic_id": {
+            "format": "uuid",
+            "title": "Topic Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "topic_id",
+          "shown_depth",
+          "skipped"
+        ],
+        "title": "CalibrationSaved",
+        "type": "object"
+      },
       "ConfirmEmail": {
         "properties": {
           "token": {
@@ -1520,6 +1561,74 @@
         "summary": "Post Topic",
         "x-synapse-effects": [
           "llm",
+          "write"
+        ]
+      }
+    },
+    "/v1/topics/{topic_id}/calibration": {
+      "put": {
+        "description": "Save the answers to the calibration questions, or skip with no answers. The server turns\nthem into the depth to show (the default depth on skip); the base map never changes. Saving\nagain replaces the earlier answers. 404 for a topic that is not yours, 409\n`topic_not_resolved` while it waits for a meaning, 422 `invalid_calibration`.",
+        "operationId": "put_topic_calibration",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "topic_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Topic Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalibrationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalibrationSaved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Put Topic Calibration",
+        "x-synapse-effects": [
           "write"
         ]
       }

@@ -30,6 +30,14 @@ _RESOLVE: Final = text(
 )
 
 
+_CALIBRATE: Final = text(
+    """
+    UPDATE user_topics SET calibration = :calibration, shown_depth = :shown_depth
+    WHERE id = :id AND user_id = :user_id AND status = 'resolved' RETURNING id
+    """
+).bindparams(bindparam("calibration", type_=JSONB))
+
+
 @dataclass(frozen=True, slots=True)
 class TopicRow:
     id: UUID
@@ -84,5 +92,20 @@ async def resolve(session: AsyncSession, topic_id: UUID, user_id: UUID, concept_
     """Set the chosen concept. False when the topic was not waiting for a choice."""
     result = await session.execute(
         _RESOLVE, {"id": topic_id, "user_id": user_id, "concept_id": concept_id}
+    )
+    return result.first() is not None
+
+
+async def calibrate(
+    session: AsyncSession,
+    topic_id: UUID,
+    user_id: UUID,
+    answers: dict[str, str],
+    shown_depth: int,
+) -> bool:
+    """Save the answers (empty: skipped) and their depth. False when the topic is not resolved."""
+    result = await session.execute(
+        _CALIBRATE,
+        {"id": topic_id, "user_id": user_id, "calibration": answers, "shown_depth": shown_depth},
     )
     return result.first() is not None

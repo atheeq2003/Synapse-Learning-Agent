@@ -16,6 +16,8 @@ export type SessionItem = components["schemas"]["SessionItem"];
 export type SessionList = components["schemas"]["SessionList"];
 export type Usage = components["schemas"]["Usage"];
 export type Status = components["schemas"]["Status"];
+export type TopicResolved = components["schemas"]["TopicResolved"];
+export type CalibrationSaved = components["schemas"]["CalibrationSaved"];
 export type OAuthProvider = Instance["oauth_providers"][number];
 
 export const CSRF_COOKIE = "synapse_csrf";
@@ -82,7 +84,10 @@ export function createWebApi(options: WebApiOptions = {}) {
       const { data, error, response } = await call;
       if (response.ok) return { ok: true, data: data as T };
       const problem = error as Partial<Problem> | undefined;
-      const wait = Number.parseInt(response.headers.get("Retry-After") ?? "", 10);
+      const wait = Number.parseInt(
+        response.headers.get("Retry-After") ?? "",
+        10,
+      );
       return {
         ok: false,
         code: problem?.code ?? "unknown",
@@ -108,17 +113,23 @@ export function createWebApi(options: WebApiOptions = {}) {
       return result;
     },
     async signIn(email: string, password: string): Promise<Result<Me>> {
-      const result = await toResult<Me>(client.POST("/v1/auth/sign-in", { body: { email, password } }));
+      const result = await toResult<Me>(
+        client.POST("/v1/auth/sign-in", { body: { email, password } }),
+      );
       if (result.ok) signedIn = true;
       return result;
     },
     signUp: (email: string, password: string) =>
-      toResult<unknown>(client.POST("/v1/auth/sign-up", { body: { email, password } })),
+      toResult<unknown>(
+        client.POST("/v1/auth/sign-up", { body: { email, password } }),
+      ),
     async signOut(): Promise<Result<unknown>> {
       const result = await toResult<unknown>(
         client.POST("/v1/auth/sign-out", {
           // Declared as a required header; the request hook sets the same value.
-          params: { header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" } },
+          params: {
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
         }),
       );
       // A failed sign-out leaves the session alive, so a later 401 must still redirect.
@@ -127,7 +138,9 @@ export function createWebApi(options: WebApiOptions = {}) {
     },
     sessions: (cursor?: string | null) =>
       toResult<SessionList>(
-        client.GET("/v1/sessions", { params: { query: cursor ? { cursor } : {} } }),
+        client.GET("/v1/sessions", {
+          params: { query: cursor ? { cursor } : {} },
+        }),
       ),
     revokeSession: (sessionId: string) =>
       toResult<unknown>(
@@ -138,14 +151,49 @@ export function createWebApi(options: WebApiOptions = {}) {
           },
         }),
       ),
+    createTopic: (text: string) =>
+      toResult<TopicResolved>(
+        client.POST("/v1/topics", {
+          body: { text },
+          params: {
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
+        }),
+      ),
+    chooseSense: (topicId: string, index: number) =>
+      toResult<TopicResolved>(
+        client.POST("/v1/topics/{topic_id}/sense", {
+          body: { index },
+          params: {
+            path: { topic_id: topicId },
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
+        }),
+      ),
+    saveCalibration: (topicId: string, answers: Record<string, string>) =>
+      toResult<CalibrationSaved>(
+        client.PUT("/v1/topics/{topic_id}/calibration", {
+          body: { answers },
+          params: {
+            path: { topic_id: topicId },
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
+        }),
+      ),
     status: () => toResult<Status>(client.GET("/v1/status")),
     usage: () => toResult<Usage>(client.GET("/v1/usage")),
     confirmEmail: (token: string) =>
-      toResult<unknown>(client.POST("/v1/auth/confirm-email", { body: { token } })),
+      toResult<unknown>(
+        client.POST("/v1/auth/confirm-email", { body: { token } }),
+      ),
     resendConfirmation: (email: string) =>
-      toResult<unknown>(client.POST("/v1/auth/confirm-email/resend", { body: { email } })),
+      toResult<unknown>(
+        client.POST("/v1/auth/confirm-email/resend", { body: { email } }),
+      ),
     requestPasswordReset: (email: string) =>
-      toResult<unknown>(client.POST("/v1/auth/password-reset", { body: { email } })),
+      toResult<unknown>(
+        client.POST("/v1/auth/password-reset", { body: { email } }),
+      ),
     resetPassword: (token: string, newPassword: string) =>
       toResult<unknown>(
         client.POST("/v1/auth/password-reset/confirm", {
