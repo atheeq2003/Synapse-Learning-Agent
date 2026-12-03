@@ -213,6 +213,45 @@
         "title": "Problem",
         "type": "object"
       },
+      "SenseChoice": {
+        "properties": {
+          "index": {
+            "description": "Position in the senses the response offered.",
+            "maximum": 3.0,
+            "minimum": 0.0,
+            "title": "Index",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "index"
+        ],
+        "title": "SenseChoice",
+        "type": "object"
+      },
+      "SenseOption": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "name",
+          "description"
+        ],
+        "title": "SenseOption",
+        "type": "object"
+      },
       "SessionItem": {
         "properties": {
           "country": {
@@ -355,6 +394,78 @@
           "resets_at"
         ],
         "title": "Status",
+        "type": "object"
+      },
+      "TopicRequest": {
+        "properties": {
+          "text": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "TopicRequest",
+        "type": "object"
+      },
+      "TopicResolved": {
+        "description": "`resolved`: `concept_id` and `name` are set. `needs_sense`: pick one of `senses`.",
+        "properties": {
+          "concept_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Concept Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "senses": {
+            "items": {
+              "$ref": "#/components/schemas/SenseOption"
+            },
+            "title": "Senses",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "resolved",
+              "needs_sense"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "topic_id": {
+            "format": "uuid",
+            "title": "Topic Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "topic_id",
+          "status",
+          "concept_id",
+          "name",
+          "senses"
+        ],
+        "title": "TopicResolved",
         "type": "object"
       },
       "Usage": {
@@ -1028,6 +1139,134 @@
         "summary": "Get Status",
         "x-synapse-effects": [
           "read"
+        ]
+      }
+    },
+    "/v1/topics": {
+      "post": {
+        "description": "Resolve a typed topic to a canonical concept, or list 2 to 4 meanings to choose from.\n\n422 `topic_refused` when the content policy says no (nothing is stored); 403\n`email_not_confirmed`; 503 `topic_unavailable` when the check cannot run.",
+        "operationId": "post_topic",
+        "parameters": [
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TopicRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopicResolved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Post Topic",
+        "x-synapse-effects": [
+          "llm",
+          "write"
+        ]
+      }
+    },
+    "/v1/topics/{topic_id}/sense": {
+      "post": {
+        "description": "Pick one of the meanings a topic offered. 403 `email_not_confirmed`, 404 for a topic that\nis not yours, 409 `topic_already_resolved` when it already has a meaning, 422 `invalid_sense`\nfor a bad index.",
+        "operationId": "post_topic_sense",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "topic_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Topic Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SenseChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopicResolved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Post Topic Sense",
+        "x-synapse-effects": [
+          "llm",
+          "write"
         ]
       }
     },

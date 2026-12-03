@@ -6,6 +6,7 @@ graph-write lock that checks again what the read saw. `ConceptWriter` opens thos
 the plain functions below take the unit of work and never commit.
 """
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -16,21 +17,39 @@ import structlog
 from opentelemetry import trace
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from synapse.graph import repository
+from synapse.errors import NotFoundError
+from synapse.graph import repository, topics
 from synapse.graph.core.aliases import resolve
 from synapse.graph.core.cycles import would_close_cycle
 from synapse.graph.core.dedup import MatchVerdict, candidates, clean_name, name_key
 from synapse.graph.core.edges import EdgeType
-from synapse.platform.db import ContentDatabase, ContentUnitOfWork
+from synapse.graph.core.policy import (
+    POLICY_VERSION,
+    PolicyVerdict,
+    hits_denylist,
+    normalise_text,
+    refused,
+)
+from synapse.graph.core.senses import Sense, TopicSenses
+from synapse.graph.errors import (
+    InvalidSenseError,
+    TopicAlreadyResolvedError,
+    TopicRefusedError,
+    TopicUnavailableError,
+)
+from synapse.platform.db import ContentDatabase, ContentUnitOfWork, UnitOfWork
 from synapse.platform.embedder import Embedder, concept_text
 from synapse.platform.ids import new_id
 from synapse.platform.llm.errors import LlmError
-from synapse.platform.llm.gateway import LlmGateway
+from synapse.platform.llm.gateway import LlmGateway, Structured
+from synapse.platform.telemetry.metrics import record_topic_resolve
 
 log = structlog.get_logger("synapse.graph")
 tracer = trace.get_tracer("synapse.graph")
 
 MATCH_PROMPT: Final = "concept_match@v1"
+POLICY_PROMPT: Final = "topic_policy@v1"
+NORMALISE_PROMPT: Final = "topic_normalise@v1"
 NEIGHBOUR_LIMIT: Final = 5
 
 EdgeOutcome = Literal["added", "duplicate", "dropped_cycle", "dropped_self"]
@@ -197,3 +216,135 @@ class ConceptWriter:
             )
             log.info("concept_created", concept_id=str(concept_id))
             return ConceptRef(concept_id, "created")
+
+
+@dataclass(frozen=True, slots=True)
+class TopicResolution:
+    """Where a typed topic stands: resolved to a concept, or waiting for the user's choice."""
+
+    topic_id: UUID
+    concept_id: UUID | None
+    name: str | None
+    senses: list[Sense]
+
+
+async def resolve_topic(
+    uow: UnitOfWork,
+    *,
+    text: str,
+    gateway: LlmGateway,
+    concepts: ConceptWriter,
+    now: datetime,
+) -> TopicResolution:
+    """Check the policy, name the topic's meanings, and resolve it unless the user must choose.
+
+    Refused topics leave no row and no log of their text. The policy check and the naming step
+    fail closed: if either cannot run, the topic is not resolved. Calls to the model are charged
+    to the user; the concept itself is shared content. No row is written before every model
+    call has answered.
+    """
+    started = time.perf_counter()
+    user_id = uow.scope.user_id
+    with tracer.start_as_current_span("graph.resolve_topic"):
+        text = normalise_text(text)
+        await _check_policy(text, gateway, user_id)
+        answer = await _name_senses(text, gateway, user_id)
+        found = answer.value
+        topic_id = new_id()
+        prompt_id, model = answer.result.prompt_id, answer.result.model
+        if found.ambiguous:
+            await topics.insert(
+                uow.session,
+                topic_id=topic_id,
+                user_id=user_id,
+                raw_text=text,
+                concept_id=None,
+                senses=[s.model_dump() for s in found.senses],
+                policy_version=POLICY_VERSION,
+                prompt_id=prompt_id,
+                model=model,
+                now=now,
+            )
+            log.info("topic_needs_sense", topic_id=str(topic_id), senses=len(found.senses))
+            result = TopicResolution(topic_id, None, None, list(found.senses))
+        else:
+            (sense,) = found.senses
+            ref = await concepts.ensure_concept(
+                sense.name, sense.description, prompt_id=prompt_id, model=model
+            )
+            await topics.insert(
+                uow.session,
+                topic_id=topic_id,
+                user_id=user_id,
+                raw_text=text,
+                concept_id=ref.id,
+                senses=None,
+                policy_version=POLICY_VERSION,
+                prompt_id=prompt_id,
+                model=model,
+                now=now,
+            )
+            log.info("topic_resolved", topic_id=str(topic_id), concept_id=str(ref.id), how=ref.how)
+            result = TopicResolution(topic_id, ref.id, sense.name, [])
+    record_topic_resolve(time.perf_counter() - started)
+    return result
+
+
+async def choose_sense(
+    uow: UnitOfWork,
+    *,
+    topic_id: UUID,
+    index: int,
+    concepts: ConceptWriter,
+) -> TopicResolution:
+    """Resolve a waiting topic to the sense the user picked (`index` into the offered list)."""
+    started = time.perf_counter()
+    user_id = uow.scope.user_id
+    with tracer.start_as_current_span("graph.choose_sense"):
+        row = await topics.get(uow.session, topic_id, user_id)
+        if row is None:
+            raise NotFoundError
+        if row.status != "needs_sense" or row.senses is None:
+            raise TopicAlreadyResolvedError
+        if not 0 <= index < len(row.senses):
+            raise InvalidSenseError
+        sense = Sense.model_validate(row.senses[index])
+        ref = await concepts.ensure_concept(
+            sense.name, sense.description, prompt_id=row.prompt_id, model=row.model
+        )
+        if not await topics.resolve(uow.session, topic_id, user_id, ref.id):
+            raise TopicAlreadyResolvedError
+        log.info("topic_resolved", topic_id=str(topic_id), concept_id=str(ref.id), how=ref.how)
+    record_topic_resolve(time.perf_counter() - started)
+    return TopicResolution(topic_id, ref.id, sense.name, [])
+
+
+async def _check_policy(text: str, gateway: LlmGateway, user_id: UUID) -> None:
+    if hits_denylist(text):
+        log.info("topic_refused", reason="denylist", policy_version=POLICY_VERSION)
+        raise TopicRefusedError
+    try:
+        verdict = await gateway.structured(
+            PolicyVerdict, POLICY_PROMPT, {"topic": text}, user_id=user_id
+        )
+    except LlmError as error:
+        log.warning("topic_policy_failed", error=type(error).__name__)
+        raise TopicUnavailableError from None
+    if refused(verdict.value):
+        log.info(
+            "topic_refused",
+            reason="classifier",
+            category=verdict.value.category,
+            policy_version=POLICY_VERSION,
+        )
+        raise TopicRefusedError
+
+
+async def _name_senses(text: str, gateway: LlmGateway, user_id: UUID) -> Structured[TopicSenses]:
+    try:
+        return await gateway.structured(
+            TopicSenses, NORMALISE_PROMPT, {"topic": text}, user_id=user_id
+        )
+    except LlmError as error:
+        log.warning("topic_normalise_failed", error=type(error).__name__)
+        raise TopicUnavailableError from None

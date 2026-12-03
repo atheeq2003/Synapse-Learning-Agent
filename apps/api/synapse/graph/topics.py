@@ -1,0 +1,88 @@
+"""SQL for `user_topics`, the topics a user typed. Every query filters by the user (AD-6)."""
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Final
+from uuid import UUID
+
+from sqlalchemy import bindparam, text
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.asyncio import AsyncSession
+
+_INSERT: Final = text(
+    """
+    INSERT INTO user_topics
+        (id, user_id, raw_text, concept_id, status, senses, policy_version, prompt_id, model,
+         created_at)
+    VALUES (:id, :user_id, :raw_text, :concept_id, :status, :senses, :policy_version,
+            :prompt_id, :model, :now)
+    """
+).bindparams(bindparam("senses", type_=JSONB(none_as_null=True)))
+_GET: Final = text(
+    "SELECT id, raw_text, concept_id, status, senses, prompt_id, model FROM user_topics"
+    " WHERE id = :id AND user_id = :user_id"
+)
+_RESOLVE: Final = text(
+    """
+    UPDATE user_topics SET concept_id = :concept_id, status = 'resolved', senses = NULL
+    WHERE id = :id AND user_id = :user_id AND status = 'needs_sense' RETURNING id
+    """
+)
+
+
+@dataclass(frozen=True, slots=True)
+class TopicRow:
+    id: UUID
+    raw_text: str
+    concept_id: UUID | None
+    status: str
+    senses: list[dict[str, Any]] | None
+    prompt_id: str
+    model: str
+
+
+async def insert(
+    session: AsyncSession,
+    *,
+    topic_id: UUID,
+    user_id: UUID,
+    raw_text: str,
+    concept_id: UUID | None,
+    senses: list[dict[str, str]] | None,
+    policy_version: str,
+    prompt_id: str,
+    model: str,
+    now: datetime,
+) -> None:
+    await session.execute(
+        _INSERT,
+        {
+            "id": topic_id,
+            "user_id": user_id,
+            "raw_text": raw_text,
+            "concept_id": concept_id,
+            "status": "resolved" if concept_id is not None else "needs_sense",
+            "senses": senses,
+            "policy_version": policy_version,
+            "prompt_id": prompt_id,
+            "model": model,
+            "now": now,
+        },
+    )
+
+
+async def get(session: AsyncSession, topic_id: UUID, user_id: UUID) -> TopicRow | None:
+    row = (await session.execute(_GET, {"id": topic_id, "user_id": user_id})).first()
+    if row is None:
+        return None
+    return TopicRow(
+        row.id, row.raw_text, row.concept_id, row.status, row.senses, row.prompt_id, row.model
+    )
+
+
+async def resolve(session: AsyncSession, topic_id: UUID, user_id: UUID, concept_id: UUID) -> bool:
+    """Set the chosen concept. False when the topic was not waiting for a choice."""
+    result = await session.execute(
+        _RESOLVE, {"id": topic_id, "user_id": user_id, "concept_id": concept_id}
+    )
+    return result.first() is not None
