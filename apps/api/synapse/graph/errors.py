@@ -1,0 +1,27 @@
+"""Errors of the topic flow. Fixed words only: never the topic, a name or a model answer."""
+
+from synapse.errors import DomainError
+
+
+class TopicRefusedError(DomainError):
+    """The topic is outside the content policy. Nothing about it was stored."""
+
+    code = "topic_refused"
+    detail = "Synapse can't build a map for that topic. Try a different one."
+
+
+class TopicUnavailableError(DomainError):
+    """The policy check or the naming step could not run, so the topic was not resolved."""
+
+    code = "topic_unavailable"
+    detail = "Topics can't be resolved right now. Try again in a moment."
+
+
+class TopicAlreadyResolvedError(DomainError):
+    code = "topic_already_resolved"
+    detail = "This topic already has a meaning."
+
+
+class InvalidSenseError(DomainError):
+    code = "invalid_sense"
+    detail = "That is not one of the meanings offered."
