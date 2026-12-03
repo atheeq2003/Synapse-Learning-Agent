@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from synapse.budget import service
 from synapse.budget.config import BudgetConfig
+from synapse.budget.core.rules import month_start, next_reset
 from synapse.http.effects import effects
 from synapse.http.session import CurrentSession
 from synapse.platform.settings import Settings
@@ -29,9 +30,9 @@ async def get_usage(request: Request, principal: CurrentSession) -> Usage:
     settings: Settings = request.app.state.settings
     config: BudgetConfig = request.app.state.budget_config
     now = datetime.now(UTC)
-    found = await service.usage(principal.uow, now=now, config=config)
     if not settings.flags().budgets:
-        return Usage(used_micro_usd=0, limit_micro_usd=None, resets_on=found.resets_on)
+        return Usage(used_micro_usd=0, limit_micro_usd=None, resets_on=next_reset(month_start(now)))
+    found = await service.usage(principal.uow, now=now, config=config)
     return Usage(
         used_micro_usd=found.used_micro_usd,
         limit_micro_usd=found.limit_micro_usd,
