@@ -17,7 +17,8 @@ reservation:
   chars_per_token: 3
 
 # The whole instance's spend a UTC day (reserved plus settled). At the limit, calls on the
-# instance key get `breaker_open` until the next UTC day or `synapse breaker set-limit`.
+# instance key get `breaker_open` until the next UTC day or `synapse breaker set-limit`. Calls
+# already in flight still settle, so a day can end a little above the limit.
 breaker:
   daily_micro_usd: 10000000
 

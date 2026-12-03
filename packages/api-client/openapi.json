@@ -1001,7 +1001,7 @@
     },
     "/v1/status": {
       "get": {
-        "description": "No sign-in needed and no user data: the same answer for everyone.",
+        "description": "No sign-in needed and no user data: the same answer for everyone, so it may be cached\nbriefly by the browser.",
         "operationId": "get_status",
         "responses": {
           "200": {

@@ -1,13 +1,15 @@
 """`GET /v1/status`: whether the instance's daily spend breaker is open, for the web banner."""
 
 from datetime import UTC, datetime
+from typing import Annotated
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel
 
 from synapse.budget import service
 from synapse.budget.config import BudgetConfig
 from synapse.budget.core.rules import day_start, next_day
+from synapse.http.client import Limit, rate_limited
 from synapse.http.effects import effects
 from synapse.platform.db import Database
 from synapse.platform.llm.budget import INSTANCE_ACCOUNT
@@ -25,8 +27,14 @@ class Status(BaseModel):
 
 
 @router.get("/status", openapi_extra=effects("read"))
-async def get_status(request: Request) -> Status:
-    """No sign-in needed and no user data: the same answer for everyone."""
+async def get_status(
+    request: Request,
+    response: Response,
+    _limit: Annotated[Limit, Depends(rate_limited("status"))],
+) -> Status:
+    """No sign-in needed and no user data: the same answer for everyone, so it may be cached
+    briefly by the browser."""
+    response.headers["Cache-Control"] = "public, max-age=15"
     settings: Settings = request.app.state.settings
     now = datetime.now(UTC)
     if not settings.flags().budgets:

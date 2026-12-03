@@ -296,7 +296,8 @@ export interface paths {
         };
         /**
          * Get Status
-         * @description No sign-in needed and no user data: the same answer for everyone.
+         * @description No sign-in needed and no user data: the same answer for everyone, so it may be cached
+         *     briefly by the browser.
          */
         get: operations["get_status"];
         put?: never;

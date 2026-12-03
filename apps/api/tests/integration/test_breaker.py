@@ -123,6 +123,17 @@ async def test_settle_and_release_move_the_day_totals(database: Database) -> Non
     assert await day_totals(database, now) == (60, 0)
 
 
+async def test_a_late_settle_after_a_release_keeps_the_other_holds(database: Database) -> None:
+    now, config = day_at(40), small(10_000)
+    budgeter = port(database, now, config)
+    first = await budgeter.reserve(uuid4(), HUNDRED)
+    await budgeter.reserve(uuid4(), HUNDRED)  # a second hold that stays open
+    await budgeter.release(first)  # what the sweeper does to a slow call
+    assert await day_totals(database, now) == (0, 100)
+    await budgeter.settle(first, 60)  # the slow call finishes: its spend counts, no second return
+    assert await day_totals(database, now) == (60, 100)
+
+
 async def test_a_hold_is_returned_to_the_day_it_was_made_on(database: Database) -> None:
     config = small(10_000)
     first, second = day_at(6), day_at(7)
@@ -204,6 +215,18 @@ def test_set_limit_raises_the_limit_and_writes_an_operator_audit_event(
         assert ("breaker_limit_set", "operator", None) in rows
     finally:
         asyncio.run(clear_override(stack))
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+def test_set_limit_refuses_a_value_that_is_not_a_number_of_dollars(
+    stack: Stack,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    value: str,
+) -> None:
+    stack.env(monkeypatch)
+    assert main(["breaker", "set-limit", f"--usd={value}"]) == 1
+    assert "number of dollars" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("value", ["0", "-1", "0.0000001"])
@@ -356,6 +379,7 @@ def self_host_api(stack: Stack) -> Iterator[Api]:
 
 def test_status_is_open_to_everyone_and_closed_on_a_quiet_day(hosted_api: Api) -> None:
     response = hosted_api.client.get("/v1/status")  # no sign-in
+    assert response.headers["cache-control"] == "public, max-age=15"
     assert response.status_code == 200
     body = response.json()
     assert body["breaker_open"] is False
