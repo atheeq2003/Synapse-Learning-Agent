@@ -35,6 +35,9 @@ class PromptMeta(BaseModel):
     # Dotted path of the Pydantic model `structured` parses into; unset for plain text prompts.
     output_schema: str | None = None
     max_tokens: int = Field(default=DEFAULT_MAX_TOKENS, ge=1)
+    # How many tokens the answer usually runs to. The budget holds this (capped), not the
+    # `max_tokens` ceiling; unset, the ceiling is held.
+    expected_output_tokens: int | None = Field(default=None, ge=1)
 
 
 @dataclass(frozen=True)

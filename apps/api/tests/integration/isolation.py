@@ -144,6 +144,7 @@ REGISTRY: Final[dict[Key, Kind]] = {
     ("GET", "/v1/me"): OwnOnly(200),
     ("POST", "/v1/auth/sign-out"): OwnOnly(204),
     ("GET", "/v1/sessions"): OwnOnly(200),
+    ("GET", "/v1/usage"): OwnOnly(200),
     ("DELETE", "/v1/sessions/{session_id}"): Owned(_second_session_of_a),
     ("POST", "/v1/auth/sign-up"): PreAuth(
         lambda api, a, b: _post(api, b, "sign-up", {"email": b.email, "password": PASSWORD}),

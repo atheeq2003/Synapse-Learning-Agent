@@ -15,6 +15,7 @@ from tests.integration.conftest import API, Stack, alembic_config
 pytestmark = pytest.mark.integration
 
 IDENTITY_TABLES = {"users", "email_tokens", "sessions", "oauth_accounts", "audit_events"}
+HEAD_TABLES = IDENTITY_TABLES | {"budget_accounts", "budget_ledger"}
 
 
 def ini() -> Config:
@@ -68,11 +69,11 @@ def test_identity_migration_downgrades_and_upgrades_on_a_fresh_database(stack: S
         command.downgrade(config, "0002")
         assert asyncio.run(tables(fresh.migrate_url)) == {"users", "email_tokens"}
         command.upgrade(config, "head")
-        assert asyncio.run(tables(fresh.migrate_url)) == IDENTITY_TABLES
+        assert asyncio.run(tables(fresh.migrate_url)) == HEAD_TABLES
         command.downgrade(config, "0001")
         assert asyncio.run(tables(fresh.migrate_url)) == set()
         command.upgrade(config, "head")
-        assert asyncio.run(tables(fresh.migrate_url)) == IDENTITY_TABLES
+        assert asyncio.run(tables(fresh.migrate_url)) == HEAD_TABLES
         command.downgrade(config, "base")
     finally:
         asyncio.run(run_sql_autocommit(stack.admin_url, f"DROP DATABASE {name} WITH (FORCE)"))
