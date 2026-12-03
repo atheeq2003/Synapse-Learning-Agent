@@ -14,7 +14,13 @@ from sqlalchemy.pool import NullPool
 from testcontainers.community.postgres import PostgresContainer
 from testcontainers.community.redis import RedisContainer
 
-from synapse.platform.roles import APP_ROLE, CONTENT_ROLE, MIGRATE_ROLE, bootstrap_roles
+from synapse.platform.roles import (
+    APP_ROLE,
+    CONTENT_ROLE,
+    MIGRATE_ROLE,
+    SCHED_ROLE,
+    bootstrap_roles,
+)
 from synapse.platform.settings import Settings
 
 API = Path(__file__).resolve().parents[2]
@@ -23,6 +29,7 @@ USER_REF_SECRET = "integration-test-user-ref-secret-0123456789"
 APP_PASSWORD = "app-pw-'quoted' $1"
 MIGRATE_PASSWORD = 'migrate-pw-"quoted" %s'
 CONTENT_PASSWORD = "content-pw-'quoted' $2"
+SCHED_PASSWORD = "sched-pw-'quoted' $3"
 
 # A user-owned table for tests only: it shows how real tables scope rows to the current user.
 NOTES_TABLE = """
@@ -47,6 +54,7 @@ class Stack:
     migrate_url: str
     redis_url: str
     content_url: str
+    sched_url: str
 
     def settings(self, **overrides: str) -> Settings:
         values = {
@@ -55,6 +63,7 @@ class Stack:
             "migrate_database_url": self.migrate_url,
             "admin_database_url": self.admin_url,
             "content_database_url": self.content_url,
+            "sched_database_url": self.sched_url,
             "redis_url": self.redis_url,
             "user_ref_secret": USER_REF_SECRET,
             "limits_file": str(LENIENT_LIMITS),
@@ -69,6 +78,7 @@ class Stack:
             "MIGRATE_DATABASE_URL": self.migrate_url,
             "ADMIN_DATABASE_URL": self.admin_url,
             "CONTENT_DATABASE_URL": self.content_url,
+            "SCHED_DATABASE_URL": self.sched_url,
             "REDIS_URL": self.redis_url,
             "USER_REF_SECRET": USER_REF_SECRET,
         }.items():
@@ -110,6 +120,7 @@ def stack() -> Iterator[Stack]:
             migrate_url=as_role(admin_url, MIGRATE_ROLE, MIGRATE_PASSWORD),
             redis_url=f"redis://{host}:{port}/0",
             content_url=as_role(admin_url, CONTENT_ROLE, CONTENT_PASSWORD),
+            sched_url=as_role(admin_url, SCHED_ROLE, SCHED_PASSWORD),
         )
         asyncio.run(bootstrap_roles(stack.settings()))
         command.upgrade(alembic_config(stack.migrate_url), "head")

@@ -62,7 +62,8 @@ class FakeEmbedder:
 
 @pytest.fixture
 async def content(stack: Stack) -> AsyncIterator[ContentDatabase]:
-    wipe = "".join(f"DELETE FROM {t};" for t in reversed(SHARED_TABLES))  # noqa: S608
+    tables = ("map_builds", *reversed(SHARED_TABLES))
+    wipe = "".join(f"DELETE FROM {t};" for t in tables)  # noqa: S608
     await run_sql(stack.migrate_url, wipe)
     database = ContentDatabase(stack.content_url)
     yield database
