@@ -62,21 +62,30 @@ async def add_edge(
     Takes the graph-write lock first, so two builds cannot each add half of a loop. Both ends are
     resolved through aliases. A dropped edge is logged by ids and type, never by name.
     """
-    await uow.lock_graph()
-    src = await resolve_concept(uow.session, src)
-    dst = await resolve_concept(uow.session, dst)
-    if src == dst:
-        log.info("edge_dropped", reason="self", edge_type=edge_type)
-        return "dropped_self"
-    if edge_type == "prerequisite_of":
-        reachable = await repository.reachable_prerequisites(uow.session, dst)
-        if would_close_cycle(reachable, (src, dst)):
-            log.info("edge_dropped", reason="cycle", edge_type=edge_type)
-            return "dropped_cycle"
-    written = await repository.insert_edge(
-        uow.session, edge_id=new_id(), src=src, dst=dst, edge_type=edge_type, now=now
-    )
-    return "added" if written else "duplicate"
+    with tracer.start_as_current_span("graph.add_edge"):
+        await uow.lock_graph()
+        src = await resolve_concept(uow.session, src)
+        dst = await resolve_concept(uow.session, dst)
+        if src == dst:
+            log.info(
+                "edge_dropped", reason="self", edge_type=edge_type, src_id=str(src), dst_id=str(dst)
+            )
+            return "dropped_self"
+        if edge_type == "prerequisite_of":
+            reachable = await repository.reachable_prerequisites(uow.session, dst)
+            if would_close_cycle(reachable, (src, dst)):
+                log.info(
+                    "edge_dropped",
+                    reason="cycle",
+                    edge_type=edge_type,
+                    src_id=str(src),
+                    dst_id=str(dst),
+                )
+                return "dropped_cycle"
+        written = await repository.insert_edge(
+            uow.session, edge_id=new_id(), src=src, dst=dst, edge_type=edge_type, now=now
+        )
+        return "added" if written else "duplicate"
 
 
 class ConceptWriter:
@@ -137,9 +146,14 @@ class ConceptWriter:
                     shared=True,
                 )
             except LlmError as error:
-                # Doubt never merges. Only the class name: gateway errors carry no text anyway.
-                log.warning("concept_match_failed", error=type(error).__name__)
-                return None
+                # Doubt never merges; ask the next candidate. Only the class name is logged:
+                # gateway errors carry no text anyway.
+                log.warning(
+                    "concept_match_failed",
+                    error=type(error).__name__,
+                    candidate_id=str(candidate.concept_id),
+                )
+                continue
             if verdict.value.same_idea:
                 return candidate.concept_id
         return None
@@ -164,10 +178,11 @@ class ConceptWriter:
             if matched is not None:
                 target = await resolve_concept(uow.session, matched)
                 if await repository.concept_exists(uow.session, target):
+                    alias_id = new_id()
                     await repository.insert_alias(
-                        uow.session, old_id=new_id(), new_id=target, alias_name=key, now=now
+                        uow.session, old_id=alias_id, new_id=target, alias_name=key, now=now
                     )
-                    log.info("concept_merged", concept_id=str(target))
+                    log.info("concept_merged", concept_id=str(target), alias_id=str(alias_id))
                     return ConceptRef(target, "merged")
             concept_id = new_id()
             await repository.insert_concept(
