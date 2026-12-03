@@ -85,8 +85,8 @@ UPGRADE = [
     )
     """,
     "GRANT SELECT ON concepts, concept_aliases, edges, base_maps, base_map_nodes TO synapse_app",
-    "GRANT SELECT, INSERT ON concepts, concept_aliases, edges, base_maps TO synapse_content",
-    "GRANT SELECT, INSERT, DELETE ON base_map_nodes TO synapse_content",
+    "GRANT SELECT, INSERT ON concepts, concept_aliases, edges, base_maps, base_map_nodes"
+    " TO synapse_content",
     "GRANT UPDATE (description, embedding, prompt_id, model) ON concepts TO synapse_content",
     "ALTER TABLE instance_settings ADD COLUMN embedding_model text"
     " NOT NULL DEFAULT 'BAAI/bge-small-en-v1.5'",
