@@ -21,3 +21,5 @@ oauth_callback:
   ip: { limit: 100000, window_seconds: 60 }
 status:
   ip: { limit: 100000, window_seconds: 60 }
+topics:
+  ip: { limit: 100000, window_seconds: 60 }

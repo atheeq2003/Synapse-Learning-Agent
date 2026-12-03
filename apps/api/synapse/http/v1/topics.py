@@ -1,0 +1,112 @@
+"""`POST /v1/topics` and `POST /v1/topics/{topic_id}/sense`: type a topic, pick its meaning."""
+
+from datetime import UTC, datetime
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, Field, StringConstraints
+
+from synapse.graph import service
+from synapse.graph.core.policy import MAX_TOPIC_CHARS
+from synapse.graph.core.senses import MAX_SENSES
+from synapse.graph.errors import TopicUnavailableError
+from synapse.graph.service import ConceptWriter
+from synapse.http.client import Limit, rate_limited
+from synapse.http.effects import effects
+from synapse.http.session import CurrentSession, csrf_header
+from synapse.identity import service as identity
+from synapse.platform.llm.gateway import LlmGateway
+from synapse.platform.settings import Settings
+
+router = APIRouter()
+
+
+class TopicRequest(BaseModel):
+    text: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_TOPIC_CHARS)
+    ]
+
+
+class SenseChoice(BaseModel):
+    index: int = Field(
+        ge=0, le=MAX_SENSES - 1, description="Position in the senses the response offered."
+    )
+
+
+class SenseOption(BaseModel):
+    index: int
+    name: str
+    description: str
+
+
+class TopicResolved(BaseModel):
+    """`resolved`: `concept_id` and `name` are set. `needs_sense`: pick one of `senses`."""
+
+    topic_id: UUID
+    status: Literal["resolved", "needs_sense"]
+    concept_id: UUID | None
+    name: str | None
+    senses: list[SenseOption]
+
+
+def _body(found: service.TopicResolution) -> TopicResolved:
+    return TopicResolved(
+        topic_id=found.topic_id,
+        status="resolved" if found.concept_id is not None else "needs_sense",
+        concept_id=found.concept_id,
+        name=found.name,
+        senses=[
+            SenseOption(index=i, name=s.name, description=s.description)
+            for i, s in enumerate(found.senses)
+        ],
+    )
+
+
+def _parts(request: Request) -> tuple[ConceptWriter, LlmGateway]:
+    concepts = getattr(request.app.state, "concepts", None)
+    gateway = getattr(request.app.state, "gateway", None)
+    if concepts is None or gateway is None:
+        raise TopicUnavailableError
+    return concepts, gateway
+
+
+@router.post("/topics", openapi_extra=effects("write", "llm") | csrf_header())
+async def post_topic(
+    body: TopicRequest,
+    request: Request,
+    principal: CurrentSession,
+    _limit: Annotated[Limit, Depends(rate_limited("topics"))],
+) -> TopicResolved:
+    """Resolve a typed topic to a canonical concept, or list 2 to 4 meanings to choose from.
+
+    422 `topic_refused` when the content policy says no (nothing is stored); 403
+    `email_not_confirmed`; 503 `topic_unavailable` when the check cannot run.
+    """
+    settings: Settings = request.app.state.settings
+    await identity.require_confirmed_email(principal.uow, flags=settings.flags())
+    concepts, gateway = _parts(request)
+    found = await service.resolve_topic(
+        principal.uow, text=body.text, gateway=gateway, concepts=concepts, now=datetime.now(UTC)
+    )
+    return _body(found)
+
+
+@router.post("/topics/{topic_id}/sense", openapi_extra=effects("write", "llm") | csrf_header())
+async def post_topic_sense(
+    topic_id: UUID,
+    body: SenseChoice,
+    request: Request,
+    principal: CurrentSession,
+    _limit: Annotated[Limit, Depends(rate_limited("topics"))],
+) -> TopicResolved:
+    """Pick one of the meanings a topic offered. 403 `email_not_confirmed`, 404 for a topic that
+    is not yours, 409 `topic_already_resolved` when it already has a meaning, 422 `invalid_sense`
+    for a bad index."""
+    settings: Settings = request.app.state.settings
+    await identity.require_confirmed_email(principal.uow, flags=settings.flags())
+    concepts, _ = _parts(request)
+    found = await service.choose_sense(
+        principal.uow, topic_id=topic_id, index=body.index, concepts=concepts
+    )
+    return _body(found)

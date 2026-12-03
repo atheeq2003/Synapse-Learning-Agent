@@ -16,11 +16,14 @@ from redis.asyncio import Redis
 
 from synapse.budget.config import load_budget_config
 from synapse.budget.service import Budgeter
+from synapse.graph.service import ConceptWriter
 from synapse.http import health, v1
 from synapse.http.middleware import NoStoreMiddleware, RequestContextMiddleware
 from synapse.http.problems import PROBLEM_MEDIA_TYPE, install_problem_handlers
-from synapse.platform.db import Database, migrations_head
+from synapse.platform.db import ContentDatabase, Database, migrations_head
 from synapse.platform.email import Mailer, ResendMailer
+from synapse.platform.embedder import FastEmbedder
+from synapse.platform.llm.gateway import build_gateway
 from synapse.platform.oauth import OAuthClient
 from synapse.platform.ratelimit import RateLimiter, load_limits
 from synapse.platform.settings import Settings, load_settings
@@ -50,6 +53,25 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if settings.flags().budgets
         else None
     )
+    # Topic resolution writes shared concepts, so it needs the content role's URL. Without it
+    # the topic routes answer 503 `topic_unavailable` instead of the API refusing to start.
+    content_db = (
+        ContentDatabase(settings.content_database_url.get_secret_value())
+        if settings.content_database_url is not None
+        else None
+    )
+    app.state.content_database = content_db
+    app.state.gateway = build_gateway(settings, budget=app.state.budget)
+    app.state.concepts = (
+        ConceptWriter(
+            content_db,
+            FastEmbedder(settings.embedding_cache_dir),
+            app.state.gateway,
+            lambda: datetime.now(UTC),
+        )
+        if content_db is not None
+        else None
+    )
     app.state.redis = redis
     app.state.mailer = mailer  # tests put a FakeMailer here
     app.state.limiter = RateLimiter(redis, limits)
@@ -60,6 +82,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if mailer is not None:
             await mailer.aclose()
         await redis.aclose()
+        if content_db is not None:
+            await content_db.dispose()
         await database.dispose()
 
 

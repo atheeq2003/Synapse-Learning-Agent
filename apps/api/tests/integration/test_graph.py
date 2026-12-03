@@ -154,7 +154,8 @@ async def test_the_app_role_reads_shared_tables_but_cannot_write_them(
         with pytest.raises(DBAPIError, match="permission denied"):
             async with database.user_tx(uuid4()) as uow:
                 await uow.session.execute(
-                    text("INSERT INTO base_maps VALUES (:i, :i, 'p', 'm', now())"), {"i": uuid4()}
+                    text("INSERT INTO base_maps VALUES (:i, :i, 'p', 'm', now(), 'policy-1')"),
+                    {"i": uuid4()},
                 )
     finally:
         await database.dispose()

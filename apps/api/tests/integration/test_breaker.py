@@ -361,7 +361,11 @@ async def test_spend_and_breaker_state_are_exported(
     with pytest.raises(BreakerOpenError):
         await budgeter.reserve(uuid4(), HUNDRED)
     assert reading(reader, metrics.BREAKER_STATE) == 1
-    assert set(metrics.METRIC_NAMES) == {"synapse.breaker.state", "synapse.llm.spend_musd"}
+    assert set(metrics.METRIC_NAMES) == {
+        "synapse.breaker.state",
+        "synapse.llm.spend_musd",
+        "synapse.topic.resolve.duration",
+    }
 
 
 # --- over HTTP ------------------------------------------------------------------------------

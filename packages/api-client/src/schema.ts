@@ -308,6 +308,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/topics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Topic
+         * @description Resolve a typed topic to a canonical concept, or list 2 to 4 meanings to choose from.
+         *
+         *     422 `topic_refused` when the content policy says no (nothing is stored); 403
+         *     `email_not_confirmed`; 503 `topic_unavailable` when the check cannot run.
+         */
+        post: operations["post_topic"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/topics/{topic_id}/sense": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Topic Sense
+         * @description Pick one of the meanings a topic offered. 403 `email_not_confirmed`, 404 for a topic that
+         *     is not yours, 409 `topic_already_resolved` when it already has a meaning, 422 `invalid_sense`
+         *     for a bad index.
+         */
+        post: operations["post_topic_sense"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/usage": {
         parameters: {
             query?: never;
@@ -425,6 +470,23 @@ export interface components {
             /** Type */
             type: string;
         };
+        /** SenseChoice */
+        SenseChoice: {
+            /**
+             * Index
+             * @description Position in the senses the response offered.
+             */
+            index: number;
+        };
+        /** SenseOption */
+        SenseOption: {
+            /** Description */
+            description: string;
+            /** Index */
+            index: number;
+            /** Name */
+            name: string;
+        };
         /** SessionItem */
         SessionItem: {
             /** Country */
@@ -495,6 +557,33 @@ export interface components {
              * Format: date-time
              */
             resets_at: string;
+        };
+        /** TopicRequest */
+        TopicRequest: {
+            /** Text */
+            text: string;
+        };
+        /**
+         * TopicResolved
+         * @description `resolved`: `concept_id` and `name` are set. `needs_sense`: pick one of `senses`.
+         */
+        TopicResolved: {
+            /** Concept Id */
+            concept_id: string | null;
+            /** Name */
+            name: string | null;
+            /** Senses */
+            senses: components["schemas"]["SenseOption"][];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "resolved" | "needs_sense";
+            /**
+             * Topic Id
+             * Format: uuid
+             */
+            topic_id: string;
         };
         /**
          * Usage
@@ -949,6 +1038,80 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Status"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_topic: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The value of the `synapse_csrf` cookie. */
+                "X-Synapse-CSRF": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TopicRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopicResolved"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_topic_sense: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The value of the `synapse_csrf` cookie. */
+                "X-Synapse-CSRF": string;
+            };
+            path: {
+                topic_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SenseChoice"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopicResolved"];
                 };
             };
             /** @description Problem (RFC 9457 problem+json) */
