@@ -44,6 +44,7 @@ STATUS_BY_CODE: Final[Mapping[str, int]] = {
     "topic_refused": 422,
     "invalid_sense": 422,
     "topic_already_resolved": 409,
+    "topic_not_resolved": 409,
     "topic_unavailable": 503,
     "map_build_busy": 503,
     "not_found": 404,

@@ -4,10 +4,10 @@ While a build runs, nodes have no concept id yet (concepts reach the map only wh
 so events name nodes by `ref`, the normalised name. `map.done` carries the committed base map id.
 """
 
-from typing import Final, Literal
+from typing import Annotated, Final, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 EVENT_VERSION: Final = 1
 STREAM_PREFIX: Final = "syn:mapbuild:"
@@ -61,7 +61,12 @@ class MapDone(_Event):
 
 
 FailureCode = Literal[
-    "generation_failed", "lease_expired", "lease_lost", "breaker_open", "budget_exceeded"
+    "generation_failed",
+    "lease_expired",
+    "lease_lost",
+    "breaker_open",
+    "budget_exceeded",
+    "not_started",
 ]
 
 
@@ -70,7 +75,27 @@ class MapFailed(_Event):
     code: FailureCode
 
 
-MapEvent = MapNode | MapEdge | MapProgress | MapDone | MapFailed
+class MapReset(_Event):
+    """Drop every node and edge shown so far: a snapshot from Postgres follows."""
+
+    type: Literal["map.reset"] = "map.reset"
+
+
+class MapPath(_Event):
+    """The learning path as node refs in study order. Nothing emits it before Story 2.10."""
+
+    type: Literal["map.path"] = "map.path"
+    order: list[str]
+
+
+MapEvent = MapNode | MapEdge | MapProgress | MapPath | MapReset | MapDone | MapFailed
+EVENT_MODELS: Final = (MapNode, MapEdge, MapProgress, MapPath, MapReset, MapDone, MapFailed)
+_EVENT: Final[TypeAdapter[MapEvent]] = TypeAdapter(Annotated[MapEvent, Field(discriminator="type")])
+
+
+def parse_event(data: str) -> MapEvent:
+    """Read one stored event body; raises `ValidationError` for anything that is not one."""
+    return _EVENT.validate_json(data)
 
 
 def fields(event: MapEvent) -> dict[str, str]:

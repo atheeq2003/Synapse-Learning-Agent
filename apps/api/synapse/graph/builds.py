@@ -80,6 +80,31 @@ _EXPIRED: Final = text(
     "SELECT id FROM pending_jobs WHERE kind = 'map_build' AND lease_until < :now"
     " ORDER BY lease_until LIMIT :limit"
 )
+_LATEST: Final = text(
+    """
+    SELECT id, status, base_map_id, error_code FROM map_builds
+    WHERE topic_concept_id = :concept ORDER BY created_at DESC, id DESC LIMIT 1
+    """
+)
+_STATE: Final = text("SELECT id, status, base_map_id, error_code FROM map_builds WHERE id = :id")
+_SNAPSHOT_NODES: Final = text(
+    """
+    SELECT c.name, c.description, n.depth FROM base_map_nodes n
+    JOIN concepts c ON c.id = n.concept_id
+    WHERE n.base_map_id = :id ORDER BY n.position
+    """
+)
+# Only edges whose two ends are both on the map.
+_SNAPSHOT_EDGES: Final = text(
+    """
+    SELECT s.name AS src, d.name AS dst FROM edges e
+    JOIN base_map_nodes a ON a.concept_id = e.src_id AND a.base_map_id = :id
+    JOIN base_map_nodes b ON b.concept_id = e.dst_id AND b.base_map_id = :id
+    JOIN concepts s ON s.id = e.src_id
+    JOIN concepts d ON d.id = e.dst_id
+    WHERE e.type = 'prerequisite_of' ORDER BY e.created_at, e.id
+    """
+)
 _CONCEPT: Final = text("SELECT name FROM concepts WHERE id = :id")
 _INSERT_MAP: Final = text(
     """
@@ -98,6 +123,42 @@ _NODE_COUNT: Final = text("SELECT count(*) FROM base_map_nodes WHERE base_map_id
 class Claimed:
     concept_id: UUID
     name: str
+
+
+@dataclass(frozen=True, slots=True)
+class BuildState:
+    id: UUID
+    status: str
+    base_map_id: UUID | None
+    error_code: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class SnapshotNode:
+    name: str
+    description: str
+    depth: int
+
+
+async def latest_build(session: AsyncSession, concept_id: UUID) -> BuildState | None:
+    """The newest build of a concept: the running one if there is one, else the last to end."""
+    row = (await session.execute(_LATEST, {"concept": concept_id})).first()
+    return None if row is None else BuildState(*row)
+
+
+async def build_state(session: AsyncSession, build_id: UUID) -> BuildState | None:
+    row = (await session.execute(_STATE, {"id": build_id})).first()
+    return None if row is None else BuildState(*row)
+
+
+async def snapshot_nodes(session: AsyncSession, base_map_id: UUID) -> list[SnapshotNode]:
+    result = await session.execute(_SNAPSHOT_NODES, {"id": base_map_id})
+    return [SnapshotNode(r.name, r.description, r.depth) for r in result]
+
+
+async def snapshot_edges(session: AsyncSession, base_map_id: UUID) -> list[tuple[str, str]]:
+    result = await session.execute(_SNAPSHOT_EDGES, {"id": base_map_id})
+    return [(r.src, r.dst) for r in result]
 
 
 async def find_base_map(session: AsyncSession, concept_id: UUID) -> UUID | None:

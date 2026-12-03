@@ -33,3 +33,10 @@ class MapBuildBusyError(DomainError):
 
     code = "map_build_busy"
     detail = "The map could not be started. Try again in a moment."
+
+
+class TopicNotResolvedError(DomainError):
+    """The topic is still waiting for the learner to pick a meaning, so it has no map."""
+
+    code = "topic_not_resolved"
+    detail = "Pick a meaning for this topic first."
