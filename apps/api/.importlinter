@@ -83,6 +83,7 @@ name = http reaches modules through service (or pure core), never repository
 type = forbidden
 source_modules =
     synapse.http
+    synapse.worker
 forbidden_modules =
     synapse.*.repository
 allow_indirect_imports = True
@@ -95,6 +96,7 @@ source_modules =
 forbidden_modules =
     synapse.http
     synapse.cli
+    synapse.worker
     synapse.identity
     synapse.audit
     synapse.graph
@@ -117,6 +119,7 @@ source_modules =
 forbidden_modules =
     synapse.http
     synapse.cli
+    synapse.worker
 
 [importlinter:contract:identity-only-through-service]
 name = other modules use identity only through its service
@@ -260,6 +263,7 @@ source_modules =
     synapse.memory
     synapse.budget
     synapse.http
+    synapse.worker
 forbidden_modules =
     synapse.platform.llm.adapters
 allow_indirect_imports = True

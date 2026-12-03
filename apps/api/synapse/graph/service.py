@@ -9,7 +9,7 @@ the plain functions below take the unit of work and never commit.
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Final, Literal
 from uuid import UUID
 
@@ -17,8 +17,10 @@ import structlog
 from opentelemetry import trace
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from synapse.budget import service as budget
+from synapse.budget.service import BreakerOpenError, BudgetConfig
 from synapse.errors import NotFoundError
-from synapse.graph import repository, topics
+from synapse.graph import builds, repository, topics
 from synapse.graph.core.aliases import resolve
 from synapse.graph.core.cycles import would_close_cycle
 from synapse.graph.core.dedup import MatchVerdict, candidates, clean_name, name_key
@@ -33,6 +35,7 @@ from synapse.graph.core.policy import (
 from synapse.graph.core.senses import Sense, TopicSenses
 from synapse.graph.errors import (
     InvalidSenseError,
+    MapBuildBusyError,
     TopicAlreadyResolvedError,
     TopicRefusedError,
     TopicUnavailableError,
@@ -51,6 +54,9 @@ MATCH_PROMPT: Final = "concept_match@v1"
 POLICY_PROMPT: Final = "topic_policy@v1"
 NORMALISE_PROMPT: Final = "topic_normalise@v1"
 NEIGHBOUR_LIMIT: Final = 5
+# A new build is `running` from the start. This lease covers the wait in the queue; the worker
+# that takes the build replaces it with its own, shorter and renewed one.
+QUEUE_GRACE: Final = timedelta(minutes=2)
 
 EdgeOutcome = Literal["added", "duplicate", "dropped_cycle", "dropped_self"]
 
@@ -348,3 +354,63 @@ async def _name_senses(text: str, gateway: LlmGateway, user_id: UUID) -> Structu
     except LlmError as error:
         log.warning("topic_normalise_failed", error=type(error).__name__)
         raise TopicUnavailableError from None
+
+
+@dataclass(frozen=True, slots=True)
+class MapBuildRequest:
+    """What asking for a topic's map led to. `started` is the only case that needs a message."""
+
+    status: Literal["cached", "started", "attached"]
+    build_id: UUID | None
+    base_map_id: UUID | None
+
+
+async def request_map_build(
+    uow: UnitOfWork,
+    *,
+    concept_id: UUID,
+    now: datetime,
+    budget_config: BudgetConfig | None,
+    traceparent: str | None,
+    request_id: str | None,
+) -> MapBuildRequest:
+    """Ask for the base map of a topic's concept.
+
+    A cached map costs nothing. A build already running is joined, free of charge. Only a build
+    this call starts counts against the user's new-map allowance (`budget_config` is None when the
+    instance runs no budgets). The caller sends the job message after its transaction commits.
+    """
+    with tracer.start_as_current_span("graph.request_map_build"):
+        concept_id = await resolve_concept(uow.session, concept_id)
+        cached = await builds.find_base_map(uow.session, concept_id)
+        if cached is not None:
+            return MapBuildRequest("cached", None, cached)
+        running = await builds.active_build(uow.session, concept_id)
+        if running is not None:
+            log.info("map_build_attached", build_id=str(running))
+            return MapBuildRequest("attached", running, None)
+        if budget_config is not None:
+            status = await budget.breaker_status(uow, now=now, config=budget_config)
+            if status.is_open:
+                raise BreakerOpenError(status.resets_at)
+        build_id = new_id()
+        written = await builds.insert_build(
+            uow.session,
+            build_id=build_id,
+            concept_id=concept_id,
+            lease_until=now + QUEUE_GRACE,
+            traceparent=traceparent,
+            request_id=request_id,
+            now=now,
+        )
+        if not written:
+            # Someone started it between the read and the write.
+            running = await builds.active_build(uow.session, concept_id)
+            if running is None:
+                raise MapBuildBusyError
+            return MapBuildRequest("attached", running, None)
+        if budget_config is not None:
+            # Raises when today's allowance is used up; the caller's rollback drops the row too.
+            await budget.claim_new_map(uow, now=now, config=budget_config)
+        log.info("map_build_started", build_id=str(build_id))
+        return MapBuildRequest("started", build_id, None)

@@ -16,6 +16,9 @@ VALID_ENV = {
     "USER_REF_SECRET": "unit-test-user-ref-secret-0123456789abcdef",
 }
 OPTIONAL_ENV = (
+    "SCHED_DATABASE_URL",
+    "MAP_MAX_DEPTH",
+    "MAP_MAX_NODES",
     "MIGRATE_DATABASE_URL",
     "ADMIN_DATABASE_URL",
     "RELEASE",

@@ -28,6 +28,7 @@ HEAD_TABLES = IDENTITY_TABLES | {
     "base_maps",
     "base_map_nodes",
     "user_topics",
+    "map_builds",
 }
 
 
@@ -71,6 +72,7 @@ def test_identity_migration_downgrades_and_upgrades_on_a_fresh_database(stack: S
         migrate_url=with_database(stack.migrate_url, name),
         redis_url=stack.redis_url,
         content_url=with_database(stack.content_url, name),
+        sched_url=with_database(stack.sched_url, name),
     )
     try:
         asyncio.run(bootstrap_roles(fresh.settings()))
@@ -84,11 +86,13 @@ def test_identity_migration_downgrades_and_upgrades_on_a_fresh_database(stack: S
         assert asyncio.run(tables(fresh.migrate_url)) == {"users", "email_tokens"}
         command.upgrade(config, "head")
         assert asyncio.run(tables(fresh.migrate_url)) == HEAD_TABLES
+        command.downgrade(config, "0010")
+        assert asyncio.run(tables(fresh.migrate_url)) == HEAD_TABLES - {"map_builds"}
         command.downgrade(config, "0009")
-        assert asyncio.run(tables(fresh.migrate_url)) == HEAD_TABLES - {"user_topics"}
+        assert asyncio.run(tables(fresh.migrate_url)) == HEAD_TABLES - {"map_builds", "user_topics"}
         command.downgrade(config, "0008")
         assert asyncio.run(tables(fresh.migrate_url)) == (
-            HEAD_TABLES - GRAPH_TABLES - {"user_topics"}
+            HEAD_TABLES - GRAPH_TABLES - {"map_builds", "user_topics"}
         )
         command.upgrade(config, "head")
         command.downgrade(config, "0001")

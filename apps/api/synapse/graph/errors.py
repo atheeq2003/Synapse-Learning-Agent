@@ -25,3 +25,11 @@ class TopicAlreadyResolvedError(DomainError):
 class InvalidSenseError(DomainError):
     code = "invalid_sense"
     detail = "That is not one of the meanings offered."
+
+
+class MapBuildBusyError(DomainError):
+    """Another request started this map's build at the same moment and it ended before this one
+    could attach. Asking again starts a new build."""
+
+    code = "map_build_busy"
+    detail = "The map could not be started. Try again in a moment."
