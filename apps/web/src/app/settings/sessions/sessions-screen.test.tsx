@@ -14,6 +14,7 @@ vi.mock("next/navigation", () => ({
 
 const fake = vi.hoisted(() => ({
   instance: vi.fn(),
+  status: vi.fn(),
   usage: vi.fn(),
   me: vi.fn(),
   sessions: vi.fn(),
@@ -57,6 +58,10 @@ beforeEach(() => {
   fake.me.mockResolvedValue({
     ok: true,
     data: { id: "1", email: "dana@example.test", email_confirmed: true, created_at: "x" },
+  });
+  fake.status.mockResolvedValue({
+    ok: true,
+    data: { breaker_open: false, resets_at: "2026-12-04T00:00:00Z" },
   });
 });
 
@@ -184,6 +189,63 @@ describe("usage line", () => {
     render(<SettingsScreen />);
     await waitFor(() => expect(fake.usage).toHaveBeenCalled());
     expect(screen.queryByText("Usage")).not.toBeInTheDocument();
+  });
+});
+
+describe("system banner", () => {
+  const hosted = {
+    ok: true,
+    data: { mode: "hosted", flags: { budgets: true }, oauth_providers: [] },
+  };
+  const spent = {
+    ok: true,
+    data: { used_micro_usd: 500_000, limit_micro_usd: 500_000, resets_on: "2027-01-01" },
+  };
+  const tripped = {
+    ok: true,
+    data: { breaker_open: true, resets_at: "2026-12-04T00:00:00Z" },
+  };
+
+  test("an open breaker shows its banner with the reset time and no dismiss", async () => {
+    fake.instance.mockResolvedValue(hosted);
+    fake.usage.mockResolvedValue(failure("network_error", 0));
+    fake.status.mockResolvedValue(tripped);
+    render(<SettingsScreen />);
+    expect(await screen.findByText(/spending limit for today.*back at 00:00 UTC/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
+  });
+
+  test("the breaker banner wins over a spent budget, one banner at a time", async () => {
+    fake.instance.mockResolvedValue(hosted);
+    fake.usage.mockResolvedValue(spent);
+    fake.status.mockResolvedValue(tripped);
+    render(<SettingsScreen />);
+    await screen.findByText(/spending limit for today/);
+    expect(screen.queryByText(/used this month's budget/)).not.toBeInTheDocument();
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+  });
+
+  test("a spent budget shows its banner and it can be dismissed", async () => {
+    fake.instance.mockResolvedValue(hosted);
+    fake.usage.mockResolvedValue(spent);
+    render(<SettingsScreen />);
+    expect(await screen.findByText(/used this month's budget/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText(/used this month's budget/)).not.toBeInTheDocument();
+  });
+
+  test("no banner when nothing is wrong or the status cannot be read", async () => {
+    render(<SettingsScreen />);
+    await screen.findByRole("link", { name: "Sessions" });
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  test("no banner when the status call fails", async () => {
+    fake.status.mockResolvedValue(failure("network_error", 0));
+    render(<SettingsScreen />);
+    await screen.findByRole("link", { name: "Sessions" });
+    await waitFor(() => expect(fake.status).toHaveBeenCalled());
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 });
 

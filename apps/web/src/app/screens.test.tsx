@@ -15,6 +15,7 @@ vi.mock("next/navigation", () => ({
 
 const fake = vi.hoisted(() => ({
   instance: vi.fn(),
+  status: vi.fn(),
   me: vi.fn(),
   signIn: vi.fn(),
   signUp: vi.fn(),
@@ -63,6 +64,10 @@ beforeEach(() => {
   nav.params = new URLSearchParams();
   nav.path = "/";
   fake.instance.mockResolvedValue(instance());
+  fake.status.mockResolvedValue({
+    ok: true,
+    data: { breaker_open: false, resets_at: "2026-12-04T00:00:00Z" },
+  });
 });
 
 describe("sign in", () => {

@@ -3,20 +3,24 @@
 import argparse
 import asyncio
 import json
+import math
 import os
 import sys
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import UUID
 
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.pool import NullPool
 
 from synapse.budget import service as budget_service
 from synapse.budget.config import load_budget_config
 from synapse.budget.errors import BudgetConfigError
 from synapse.cli.smoke import main as smoke_main
 from synapse.identity.core.emails import normalize
-from synapse.platform.db import Database
+from synapse.platform.db import Database, UnitOfWork, UserScope
 from synapse.platform.llm.prompt_check import DEFAULT_BASE, PromptCheckError, check_prompts
 from synapse.platform.maint import delete_user, migrate_url_from_env
 from synapse.platform.roles import bootstrap_roles
@@ -48,6 +52,15 @@ def _parser() -> argparse.ArgumentParser:
     budget_actions.add_parser(
         "sweep", help="release reservations that expired; run it every minute"
     )
+    breaker = groups.add_parser(
+        "breaker",
+        help="the daily spend breaker (connects as MIGRATE_DATABASE_URL)",
+    )
+    breaker_actions = breaker.add_subparsers(dest="action", required=True, metavar="ACTION")
+    set_limit = breaker_actions.add_parser(
+        "set-limit", help="set the instance's daily spend limit and record it in the audit log"
+    )
+    set_limit.add_argument("--usd", required=True, type=float, help="dollars a UTC day, above 0")
     prompts = groups.add_parser("prompts", help="check the versioned prompt files")
     prompt_actions = prompts.add_subparsers(dest="action", required=True, metavar="ACTION")
     check = prompt_actions.add_parser(
@@ -75,6 +88,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return smoke_main(os.environ)
     if args.group == "prompts":
         return _check_prompts(None if args.skip_history else args.base)
+    if args.group == "breaker":
+        return _set_breaker_limit(args.usd)
     if args.group == "budget":
         return _sweep_budget()
     if args.group == "maint":
@@ -146,6 +161,38 @@ def _sweep_budget() -> int:
         print(f"Budget sweep failed: {type(cause).__name__}.", file=sys.stderr)
         return 1
     print(f"Released {released} expired reservation{'' if released == 1 else 's'}.")
+    return 0
+
+
+def _set_breaker_limit(usd: float) -> int:
+    if not math.isfinite(usd):
+        print("The limit must be a number of dollars.", file=sys.stderr)
+        return 1
+    micro_usd = round(usd * 1_000_000)
+    if micro_usd <= 0:
+        print("The limit must be above 0 dollars.", file=sys.stderr)
+        return 1
+
+    async def run() -> None:
+        engine = create_async_engine(migrate_url_from_env(), poolclass=NullPool)
+        try:
+            async with AsyncSession(engine) as session, session.begin():
+                # No user acts here: the operator does, and the audit row says so.
+                uow = UnitOfWork(session=session, scope=UserScope(user_id=UUID(int=0)))
+                await budget_service.set_limit(uow, micro_usd=micro_usd, now=datetime.now(UTC))
+        finally:
+            await engine.dispose()
+
+    try:
+        asyncio.run(run())
+    except SettingsError as error:
+        print(error, file=sys.stderr)
+        return 1
+    except (DBAPIError, OSError) as error:
+        cause = error.orig if isinstance(error, DBAPIError) and error.orig else error
+        print(f"Setting the limit failed: {type(cause).__name__}.", file=sys.stderr)
+        return 1
+    print(f"The daily limit is now ${micro_usd / 1_000_000:g}.")
     return 0
 
 

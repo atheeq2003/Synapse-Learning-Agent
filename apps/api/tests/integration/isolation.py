@@ -141,6 +141,7 @@ REGISTRY: Final[dict[Key, Kind]] = {
     ("GET", "/livez"): NoUserData("process check only"),
     ("GET", "/readyz"): NoUserData("dependency checks only"),
     ("GET", "/v1/instance"): NoUserData("instance flags only"),
+    ("GET", "/v1/status"): NoUserData("the instance breaker only"),
     ("GET", "/v1/me"): OwnOnly(200),
     ("POST", "/v1/auth/sign-out"): OwnOnly(204),
     ("GET", "/v1/sessions"): OwnOnly(200),

@@ -29,17 +29,29 @@ class _Reservation(BaseModel):
     chars_per_token: int = Field(gt=0)
 
 
+class _Breaker(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    daily_micro_usd: int = Field(gt=0)
+
+
 class _File(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     plans: dict[str, _Plan]
     reservation: _Reservation
+    breaker: _Breaker
+    new_maps_per_day: int = Field(ge=0)
 
 
 @dataclass(frozen=True)
 class BudgetConfig:
     limits: dict[str, int]
     knobs: Knobs
+    # The instance's daily spend limit (an operator's `set-limit` overrides it) and how many new
+    # uncached maps one user may start a day.
+    breaker_daily_micro_usd: int = 10_000_000
+    new_maps_per_day: int = 3
 
     def limit(self, plan: str) -> int:
         try:
@@ -71,4 +83,6 @@ def load_budget_config(path: Path | str | None = None) -> BudgetConfig:
             reservation_seconds=parsed.reservation.seconds,
             chars_per_token=parsed.reservation.chars_per_token,
         ),
+        breaker_daily_micro_usd=parsed.breaker.daily_micro_usd,
+        new_maps_per_day=parsed.new_maps_per_day,
     )

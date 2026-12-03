@@ -10,6 +10,8 @@ plans:
   free: { monthly_micro_usd: 500000 }
   instance: { monthly_micro_usd: 9 }
 reservation: { output_cap_tokens: 100, seconds: 60, chars_per_token: 4 }
+breaker: { daily_micro_usd: 7 }
+new_maps_per_day: 2
 """
 
 
@@ -28,7 +30,15 @@ def test_the_shipped_file_loads_with_a_half_dollar_free_plan() -> None:
 def test_a_file_is_read(tmp_path: Path) -> None:
     config = load_budget_config(write(tmp_path, GOOD))
     assert config.limit("instance") == 9
+    assert config.breaker_daily_micro_usd == 7
+    assert config.new_maps_per_day == 2
     assert config.knobs.chars_per_token == 4
+
+
+def test_the_shipped_file_sets_ten_dollars_a_day_and_three_new_maps() -> None:
+    config = load_budget_config()
+    assert config.breaker_daily_micro_usd == 10_000_000
+    assert config.new_maps_per_day == 3
 
 
 @pytest.mark.parametrize(

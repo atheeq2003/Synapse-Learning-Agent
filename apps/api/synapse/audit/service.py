@@ -35,6 +35,7 @@ async def record(
             now=now,
             event_type=event_type,
             actor_user_id=actor.user_id,
+            actor_kind=actor.kind,
             result=result,
             ip_hash=ip_hash,
         )

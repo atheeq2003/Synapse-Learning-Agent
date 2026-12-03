@@ -337,6 +337,26 @@
         "title": "SignUp",
         "type": "object"
       },
+      "Status": {
+        "description": "`breaker_open` is true while uncached LLM calls on the instance key are stopped.\n`resets_at` is when the day's spend starts again from zero (the next UTC midnight).",
+        "properties": {
+          "breaker_open": {
+            "title": "Breaker Open",
+            "type": "boolean"
+          },
+          "resets_at": {
+            "format": "date-time",
+            "title": "Resets At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "breaker_open",
+          "resets_at"
+        ],
+        "title": "Status",
+        "type": "object"
+      },
       "Usage": {
         "description": "Whole micro-USD (1_000_000 = $1). `limit_micro_usd` is null when this instance runs no\nbudgets (self-host), and then `used_micro_usd` is 0.",
         "properties": {
@@ -976,6 +996,38 @@
         "summary": "Revoke Session",
         "x-synapse-effects": [
           "write"
+        ]
+      }
+    },
+    "/v1/status": {
+      "get": {
+        "description": "No sign-in needed and no user data: the same answer for everyone, so it may be cached\nbriefly by the browser.",
+        "operationId": "get_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "summary": "Get Status",
+        "x-synapse-effects": [
+          "read"
         ]
       }
     },

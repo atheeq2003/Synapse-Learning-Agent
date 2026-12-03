@@ -13,6 +13,7 @@ class EventType(StrEnum):
     PASSWORD_CHANGED = "password_changed"  # noqa: S105 (an event name, not a password)
     EMAIL_CHANGED = "email_changed"
     OAUTH_LINKED = "oauth_linked"
+    BREAKER_LIMIT_SET = "breaker_limit_set"  # an operator action (AD-27)
 
 
 class Result(StrEnum):
@@ -22,9 +23,10 @@ class Result(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class Actor:
-    """Who did it: a known user, or anonymous (an attempt that names no account)."""
+    """Who did it: a known user, anonymous (an attempt that names no account), or the operator
+    (a `synapse` CLI command, no user)."""
 
-    kind: Literal["user", "anonymous"]
+    kind: Literal["user", "anonymous", "operator"]
     user_id: UUID | None = None
 
     def __post_init__(self) -> None:
@@ -38,3 +40,7 @@ class Actor:
     @classmethod
     def anonymous(cls) -> "Actor":
         return cls("anonymous")
+
+    @classmethod
+    def operator(cls) -> "Actor":
+        return cls("operator")

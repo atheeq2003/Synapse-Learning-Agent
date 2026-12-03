@@ -25,7 +25,29 @@ const BY_CODE: Record<string, string> = {
   oauth_account_in_use: "That account is linked to another Synapse account.",
   session_is_current: "This is the session you are using. Sign out instead.",
   network_error: "Can't reach Synapse. Check your connection and try again.",
+  breaker_open: "Synapse has reached its spending limit for today. Cached maps still work.",
+  map_allowance_exceeded: "You have used today's new maps. Maps already built still open.",
+  budget_exceeded: "This month's budget would be exceeded.",
 };
+
+/** A short message with optional actions, for the toast host (UX-DR33). */
+export type Toast = { message: string; actions: readonly string[] };
+
+export const BUDGET_EXCEEDED_ACTIONS = ["Add your own key", "Self-host"] as const;
+
+/** The toast a failed call shows, or null when the screen words the failure itself. A 429 shows
+ *  the wait from `Retry-After`; "budget would be exceeded" offers the two ways out. */
+export function toastFor(failure: Failure): Toast | null {
+  if (failure.code === "rate_limited") {
+    const wait =
+      failure.retryAfter !== null && failure.retryAfter > 0 ? `${failure.retryAfter} s` : "a moment";
+    return { message: `Too many requests. Try again in ${wait}.`, actions: [] };
+  }
+  if (failure.code === "budget_exceeded") {
+    return { message: BY_CODE.budget_exceeded ?? "", actions: BUDGET_EXCEEDED_ACTIONS };
+  }
+  return null;
+}
 
 const OAUTH_REFUSALS = new Set(["oauth_failed", "oauth_email_in_use", "oauth_account_in_use"]);
 

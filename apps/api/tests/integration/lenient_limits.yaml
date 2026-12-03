@@ -19,3 +19,5 @@ oauth_start:
   ip: { limit: 100000, window_seconds: 60 }
 oauth_callback:
   ip: { limit: 100000, window_seconds: 60 }
+status:
+  ip: { limit: 100000, window_seconds: 60 }

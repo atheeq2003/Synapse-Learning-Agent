@@ -38,6 +38,8 @@ STATUS_BY_CODE: Final[Mapping[str, int]] = {
     "not_authenticated": 401,
     "email_not_confirmed": 403,
     "budget_exceeded": 402,
+    "map_allowance_exceeded": 429,
+    "breaker_open": 503,
     "csrf_failed": 403,
     "not_found": 404,
     "method_not_allowed": 405,
