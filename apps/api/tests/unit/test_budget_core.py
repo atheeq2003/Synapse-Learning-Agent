@@ -1,5 +1,5 @@
 import random
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
@@ -90,10 +90,9 @@ def test_release_never_goes_below_zero() -> None:
     assert rules.after_release(Balance(date(2026, 12, 1), 0, 10), reserved=80).reserved == 0
 
 
-def test_expiry() -> None:
+def test_a_reservation_expires_after_its_lifetime() -> None:
     now = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
-    assert rules.is_expired(rules.expires_at(now, KNOBS), rules.expires_at(now, KNOBS))
-    assert not rules.is_expired(rules.expires_at(now, KNOBS), now)
+    assert rules.expires_at(now, KNOBS) - now == timedelta(seconds=KNOBS.reservation_seconds)
 
 
 @pytest.mark.parametrize("seed", range(20))

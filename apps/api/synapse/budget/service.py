@@ -46,6 +46,13 @@ async def reserve(
 ) -> Reservation:
     """Hold the estimated cost. Raises `BudgetExceededError` (nothing is written) when it does
     not fit in what is left this month."""
+    with tracer.start_as_current_span("budget.reserve"):
+        return await _reserve(uow, estimate, now, config)
+
+
+async def _reserve(
+    uow: UnitOfWork, estimate: CallEstimate, now: datetime, config: BudgetConfig
+) -> Reservation:
     user_id = uow.scope.user_id
     session = uow.session
     kind, plan = _kind(user_id)
@@ -65,6 +72,7 @@ async def reserve(
     )
     balance = rules.roll(Balance(account.period, account.settled, account.reserved), period)
     if not rules.decide(balance, config.limit(account.plan), amount).allowed:
+        log.info("budget_refused", kind=kind, amount_musd=amount)
         raise BudgetExceededError(rules.next_reset(balance.period))
     balance = rules.after_reserve(balance, amount)
     reservation_id = new_id()
@@ -86,6 +94,7 @@ async def reserve(
         now=now,
         expires_at=rules.expires_at(now, config.knobs),
     )
+    log.info("budget_reserved", kind=kind, amount_musd=amount)
     return Reservation(id=reservation_id, account_user_id=user_id)
 
 
@@ -106,6 +115,20 @@ async def release(
 
 
 async def _close(
+    uow: UnitOfWork,
+    reservation_id: UUID,
+    kind: str,
+    actual: int,
+    now: datetime,
+    config: BudgetConfig,
+) -> bool:
+    with tracer.start_as_current_span(f"budget.{kind}"):
+        closed = await _close_hold(uow, reservation_id, kind, actual, now, config)
+    log.info("budget_closed", close=kind, changed=closed)
+    return closed
+
+
+async def _close_hold(
     uow: UnitOfWork,
     reservation_id: UUID,
     kind: str,
@@ -177,11 +200,20 @@ async def sweep(database: Database, *, now: datetime, config: BudgetConfig) -> i
     with tracer.start_as_current_span("budget.sweep"):
         due = await repository.expired_reservations(database, due=now, limit=SWEEP_BATCH)
         released = 0
+        failed = 0
         for user_id, reservation_id in due:
-            async with database.user_tx(user_id) as uow:
-                if await release(uow, reservation_id=reservation_id, now=now, config=config):
-                    released += 1
-        log.info("budget_swept", released=released)
+            try:
+                async with database.user_tx(user_id) as uow:
+                    if await release(uow, reservation_id=reservation_id, now=now, config=config):
+                        released += 1
+            except Exception as error:  # one bad hold must not stop the rest
+                failed += 1
+                log.error(
+                    "budget_sweep_item_failed",
+                    reservation_id=str(reservation_id),
+                    error_type=type(error).__name__,
+                )
+        log.info("budget_swept", released=released, failed=failed)
         return released
 
 

@@ -99,7 +99,3 @@ def after_settle(balance: Balance, *, reserved: int, actual: int, still_held: bo
 
 def after_release(balance: Balance, *, reserved: int) -> Balance:
     return Balance(balance.period, balance.settled, max(balance.reserved - reserved, 0))
-
-
-def is_expired(expires: datetime, now: datetime) -> bool:
-    return expires <= now
