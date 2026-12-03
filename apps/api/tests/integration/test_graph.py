@@ -9,13 +9,16 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
+from structlog.testing import capture_logs
 
 from synapse.graph import repository, service
 from synapse.graph.core.dedup import SIMILARITY_THRESHOLD
 from synapse.platform.db import ContentDatabase, Database
 from synapse.platform.embedder import EMBEDDING_DIM
 from synapse.platform.ids import new_id
+from synapse.platform.llm.adapters.base import Completion, LlmRequest
 from synapse.platform.llm.adapters.fixture import FixtureAdapter
+from synapse.platform.llm.errors import LlmProviderError
 from synapse.platform.llm.prompts import DEFAULT_ROOT
 from tests.integration.conftest import Stack, run_sql
 from tests.llm import FakeRecorder, gateway
@@ -32,6 +35,16 @@ def unit(axis: int, tilt: float = 0.0) -> list[float]:
     vector[axis] = 1.0
     vector[axis + 1] = tilt
     return vector
+
+
+class CountingAdapter(FixtureAdapter):
+    """A fixture adapter that counts the model calls it receives."""
+
+    calls = 0
+
+    async def complete(self, request: LlmRequest) -> Completion:
+        self.calls += 1
+        return await super().complete(request)
 
 
 class FakeEmbedder:
@@ -157,6 +170,8 @@ async def test_the_app_role_reads_shared_tables_but_cannot_write_them(
         "CREATE TABLE intruder (id int)",
         "DELETE FROM concepts",
         "UPDATE edges SET type = 'part_of'",
+        "UPDATE concepts SET name = 'renamed'",
+        "DELETE FROM base_map_nodes",
     ],
 )
 async def test_the_content_role_can_write_only_the_shared_tables(
@@ -174,7 +189,7 @@ async def test_a_new_name_far_from_everything_is_a_new_concept_with_no_llm_call(
     content: ContentDatabase,
 ) -> None:
     embedder = FakeEmbedder({"backpropagation": unit(0), "sourdough": unit(10)})
-    calls = FixtureAdapter({})  # any LLM call would raise fixture_missing and be logged
+    calls = CountingAdapter({"concept_match@v1": json.dumps({"same_idea": True})})
     llm = gateway(DEFAULT_ROOT, FakeRecorder(), calls)
     concepts = service.ConceptWriter(content, embedder, llm, lambda: NOW)
     first = await concepts.ensure_concept("Backpropagation", "how networks learn")
@@ -182,6 +197,7 @@ async def test_a_new_name_far_from_everything_is_a_new_concept_with_no_llm_call(
     assert (first.how, second.how) == ("created", "created")
     assert first.id != second.id
     assert await count(content, "concepts") == 2
+    assert calls.calls == 0
 
 
 async def test_a_confirmed_synonym_reuses_the_concept_and_writes_an_alias(
@@ -222,6 +238,35 @@ async def test_unusable_model_output_never_merges(content: ContentDatabase) -> N
     assert second.how == "created"
 
 
+async def test_a_failed_match_call_moves_on_to_the_next_candidate(
+    content: ContentDatabase,
+) -> None:
+    class FailsOnce(CountingAdapter):
+        armed = False
+
+        async def complete(self, request: LlmRequest) -> Completion:
+            if self.armed:
+                self.armed = False
+                raise LlmProviderError("unavailable")
+            return await super().complete(request)
+
+    embedder = FakeEmbedder(
+        {"gradient": unit(0), "gradient descent": unit(0, tilt=0.1), "sgd": unit(0, tilt=0.2)}
+    )
+    adapter = FailsOnce({"concept_match@v1": json.dumps({"same_idea": True})})
+    concepts = service.ConceptWriter(
+        content, embedder, gateway(DEFAULT_ROOT, FakeRecorder(), adapter), lambda: NOW
+    )
+    separate = writer(content, embedder, same=False)  # the two stored concepts stay distinct
+    await separate.ensure_concept("Gradient", "")
+    await separate.ensure_concept("Gradient descent", "")
+    adapter.armed = True  # the first of SGD's two candidates fails, the second answers
+    with capture_logs() as logs:
+        merged = await concepts.ensure_concept("SGD", "")
+    assert merged.how == "merged"
+    assert [e["event"] for e in logs].count("concept_match_failed") == 1
+
+
 async def test_the_threshold_decides_who_is_asked(content: ContentDatabase) -> None:
     assert 0 < SIMILARITY_THRESHOLD < 1
     far = unit(0, tilt=5.0)  # cosine with unit(0) is about 0.196, well below the threshold
@@ -259,8 +304,14 @@ async def test_an_edge_that_closes_a_loop_is_dropped_and_logged(content: Content
     a, b, c = await make_concepts(content, "A", "B", "C")
     assert await put(content, a, b) == "added"
     assert await put(content, b, c) == "added"
-    assert await put(content, c, a) == "dropped_cycle"
-    assert await put(content, a, a) == "dropped_self"
+    with capture_logs() as logs:
+        assert await put(content, c, a) == "dropped_cycle"
+        assert await put(content, a, a) == "dropped_self"
+    dropped = [e for e in logs if e["event"] == "edge_dropped"]
+    assert [(e["reason"], e["src_id"], e["dst_id"]) for e in dropped] == [
+        ("cycle", str(c), str(a)),
+        ("self", str(a), str(a)),
+    ]
     assert await put(content, a, b) == "duplicate"
     assert await count(content, "edges") == 2
 

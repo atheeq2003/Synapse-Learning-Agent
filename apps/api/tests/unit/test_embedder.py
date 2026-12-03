@@ -15,7 +15,10 @@ from synapse.platform.embedder import (
 CACHE = Path(
     os.environ.get("EMBEDDING_CACHE_DIR") or Path(__file__).resolve().parents[2] / ".models"
 )
-needs_model = pytest.mark.skipif(not CACHE.is_dir(), reason="model files are not on this machine")
+# Skipped on a machine without the files; in CI (which downloads them) a missing cache fails.
+needs_model = pytest.mark.skipif(
+    not CACHE.is_dir() and not os.environ.get("CI"), reason="model files are not on this machine"
+)
 
 
 def test_concept_text_joins_name_and_description() -> None:
@@ -49,7 +52,6 @@ def test_vectors_have_the_right_size_and_similar_names_are_close() -> None:
     assert cosine(vectors[0], vectors[1]) > cosine(vectors[0], vectors[2])
 
 
-@needs_model
 def test_a_missing_model_fails_instead_of_downloading(tmp_path: Path) -> None:
-    with pytest.raises(Exception, match=r".+"):
+    with pytest.raises(ValueError, match="Could not load model"):
         asyncio.run(FastEmbedder(str(tmp_path)).embed(["anything"]))

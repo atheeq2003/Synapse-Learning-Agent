@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from synapse.cli.main import main
-from synapse.platform.roles import APP_ROLE, MIGRATE_ROLE, bootstrap_roles
+from synapse.platform.roles import APP_ROLE, CONTENT_ROLE, MIGRATE_ROLE, bootstrap_roles
 from tests.integration.conftest import Stack, as_role
 
 pytestmark = [pytest.mark.integration, pytest.mark.anyio]
@@ -92,6 +92,24 @@ async def test_bootstrap_twice_updates_passwords_and_keeps_attributes(stack: Sta
         await bootstrap_roles(stack.settings())
     assert await fetch(stack.app_url, "SELECT current_user") == [(APP_ROLE,)]
     assert await fetch(stack.migrate_url, "SELECT current_user") == [(MIGRATE_ROLE,)]
+
+
+async def test_bootstrap_without_a_content_url_keeps_the_role_but_no_one_can_log_in(
+    stack: Stack,
+) -> None:
+    try:
+        await bootstrap_roles(stack.settings(content_database_url=None))  # type: ignore[arg-type]
+        attributes = await fetch(
+            stack.admin_url,
+            "SELECT rolcanlogin, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole"
+            " FROM pg_roles WHERE rolname = 'synapse_content'",
+        )
+        assert attributes == [(True, False, False, False, False)]
+        with pytest.raises(DBAPIError, match="password authentication failed"):
+            await fetch(stack.content_url, "SELECT 1")
+    finally:
+        await bootstrap_roles(stack.settings())
+    assert await fetch(stack.content_url, "SELECT current_user") == [(CONTENT_ROLE,)]
 
 
 def test_cli_bootstrap_succeeds(

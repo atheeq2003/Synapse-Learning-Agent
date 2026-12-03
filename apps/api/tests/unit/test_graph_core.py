@@ -159,6 +159,11 @@ def test_candidates_keep_those_at_or_above_the_threshold_best_first() -> None:
     assert [n.concept_id.int for n in found] == [4, 2]
 
 
+def test_the_default_threshold_is_eight_tenths() -> None:
+    found = candidates([neighbour(1, 0.79), neighbour(2, 0.8)])
+    assert [n.concept_id.int for n in found] == [2]
+
+
 def test_candidates_empty_when_nothing_is_close() -> None:
     assert candidates([neighbour(1, 0.2)]) == []
 
