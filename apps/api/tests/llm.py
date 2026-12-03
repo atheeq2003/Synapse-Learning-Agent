@@ -4,10 +4,12 @@ import sys
 import types
 from dataclasses import dataclass, field
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from pydantic import BaseModel
 
+from synapse.platform.llm.budget import Reservation
 from synapse.platform.llm.config import LlmConfig, Price, RoleSpec
 from synapse.platform.llm.gateway import LlmGateway
 from synapse.platform.llm.langfuse import CallInfo, CallResult, Generation
@@ -121,6 +123,7 @@ def gateway(
     adapter: object,
     *,
     trace_text: bool = False,
+    budget: object | None = None,
 ) -> LlmGateway:
     return LlmGateway(
         config=config(),
@@ -128,4 +131,27 @@ def gateway(
         adapters={"fixture": adapter},  # type: ignore[dict-item]
         recorder=recorder,
         trace_text=trace_text,
+        budget=budget,  # type: ignore[arg-type]
     )
+
+
+@dataclass
+class FakeBudget:
+    """A budget port that records what the gateway asks of it."""
+
+    events: list[tuple[str, int | None]] = field(default_factory=list)
+    refuse: Exception | None = None
+    accounts: list[object] = field(default_factory=list)
+
+    async def reserve(self, account_user_id: object, estimate: object) -> Reservation:
+        if self.refuse is not None:
+            raise self.refuse
+        self.accounts.append(account_user_id)
+        self.events.append(("reserve", None))
+        return Reservation(id=uuid4(), account_user_id=account_user_id)  # type: ignore[arg-type]
+
+    async def settle(self, reservation: Reservation, cost_micro_usd: int) -> None:
+        self.events.append(("settle", cost_micro_usd))
+
+    async def release(self, reservation: Reservation) -> None:
+        self.events.append(("release", None))

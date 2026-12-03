@@ -6,9 +6,12 @@ Langfuse generation, one span and one log line holding ids and numbers only, nev
 answer text. A call refused before it starts (unknown prompt, bad variables, provider not set up)
 records nothing.
 
-Order inside a call: load the prompt, choose role and model, start the span and the generation,
-call the adapter, compute cost from the price table, then record. Checks that must happen before
-the provider call (budget, circuit breaker, key choice) belong at the start of `_begin`.
+Order inside a call: load the prompt, choose role and model, reserve budget (when the instance
+runs budgets), start the span and the generation, call the adapter, compute cost from the price
+table, record, then settle that same cost (or release the hold when the call cost nothing).
+Reserve, call and settle are separate short transactions; none is open during the provider call.
+A call refused for budget starts nothing and records nothing. Other checks that must happen
+before the provider call (circuit breaker, key choice) belong in `_begin` too.
 """
 
 import asyncio
@@ -19,6 +22,7 @@ from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Final
+from uuid import UUID
 
 import structlog
 from opentelemetry import trace
@@ -28,6 +32,7 @@ from pydantic import BaseModel, ValidationError
 from synapse.platform.llm.adapters.anthropic import AnthropicAdapter
 from synapse.platform.llm.adapters.base import Adapter, Chunk, LlmRequest, Message, Usage
 from synapse.platform.llm.adapters.fixture import FixtureAdapter
+from synapse.platform.llm.budget import INSTANCE_ACCOUNT, BudgetPort, CallEstimate, Reservation
 from synapse.platform.llm.config import LlmConfig, Provider, Role, load_llm_config
 from synapse.platform.llm.cost import cost_micro_usd
 from synapse.platform.llm.errors import (
@@ -84,8 +89,11 @@ class _Call:
         model: str,
         request: LlmRequest,
         user_ref: str | None,
+        reservation: Reservation | None = None,
     ) -> None:
         self.gateway = gateway
+        self.reservation = reservation
+        self.final_cost: int | None = None
         self.prompt = prompt
         self.role = role
         self.provider = provider
@@ -121,6 +129,22 @@ class _Call:
         self._finish("ok", None, usage, cost, text)
         return LlmResult(text, self.prompt.id, self.model, usage, cost)
 
+    async def close_budget(self) -> None:
+        """Settle the cost the generation recorded, or release the hold when there is none. A
+        failure here is logged and swallowed: the sweeper releases the hold when it expires."""
+        port = self.gateway.budget
+        reservation = self.reservation
+        if port is None or reservation is None:
+            return
+        self.reservation = None
+        try:
+            if self.final_cost is None:
+                await port.release(reservation)
+            else:
+                await port.settle(reservation, self.final_cost)
+        except Exception:
+            log.error("budget_close_failed", prompt_id=self.prompt.id)
+
     def fail(self, error: BaseException, usage: Usage | None = None) -> BaseException:
         """Record the failure; return what to raise: `error`, or a text-free stand-in for it."""
         if usage is None and isinstance(error, LlmProviderError):
@@ -148,6 +172,7 @@ class _Call:
         if self.done:
             return
         self.done = True
+        self.final_cost = cost  # the number Langfuse gets is the number the budget settles
         latency_ms = round((time.perf_counter() - self.started) * 1000)
         with_text = self.gateway.trace_text
         self.generation.finish(
@@ -197,12 +222,14 @@ class LlmGateway:
         adapters: Mapping[Provider, Adapter],
         recorder: Recorder,
         trace_text: bool,
+        budget: BudgetPort | None = None,
     ) -> None:
         self.config = config
         self.prompts = prompts
         self.adapters = adapters
         self.recorder = recorder
         self.trace_text = trace_text
+        self.budget = budget
 
     async def generate(
         self,
@@ -212,13 +239,18 @@ class LlmGateway:
         messages: Sequence[Message] | None = None,
         role: Role | None = None,
         user_ref: str | None = None,
+        user_id: UUID | None = None,
     ) -> LlmResult:
-        call, adapter = self._begin(prompt_id, variables, messages, role, user_ref)
+        call, adapter = await self._begin(prompt_id, variables, messages, role, user_ref, user_id)
         try:
             completion = await adapter.complete(call.request)
         except BaseException as error:
-            raise call.fail(error) from None
-        return call.succeed(completion.text, completion.usage)
+            failure = call.fail(error)
+            await call.close_budget()
+            raise failure from None
+        result = call.succeed(completion.text, completion.usage)
+        await call.close_budget()
+        return result
 
     async def stream(
         self,
@@ -228,8 +260,9 @@ class LlmGateway:
         messages: Sequence[Message] | None = None,
         role: Role | None = None,
         user_ref: str | None = None,
+        user_id: UUID | None = None,
     ) -> AsyncGenerator[StreamPiece]:
-        call, adapter = self._begin(prompt_id, variables, messages, role, user_ref)
+        call, adapter = await self._begin(prompt_id, variables, messages, role, user_ref, user_id)
         parts: list[str] = []
         usage: Usage | None = None
         try:
@@ -250,8 +283,12 @@ class LlmGateway:
             if usage is None:
                 raise LlmOutputInvalid("stream ended without usage")
         except BaseException as error:
-            raise call.fail(error, usage) from None
-        yield StreamPiece(done=call.succeed("".join(parts), usage))
+            failure = call.fail(error, usage)
+            await call.close_budget()
+            raise failure from None
+        result = call.succeed("".join(parts), usage)
+        await call.close_budget()
+        yield StreamPiece(done=result)
 
     async def structured[T: BaseModel](
         self,
@@ -262,9 +299,10 @@ class LlmGateway:
         messages: Sequence[Message] | None = None,
         role: Role | None = None,
         user_ref: str | None = None,
+        user_id: UUID | None = None,
     ) -> Structured[T]:
         """Call, then parse the answer into `model`. Invalid output is an error, never repaired."""
-        call, adapter = self._begin(prompt_id, variables, messages, role, user_ref)
+        call, adapter = await self._begin(prompt_id, variables, messages, role, user_ref, user_id)
         usage: Usage | None = None
         try:
             if call.prompt.output_model() is not model:
@@ -273,16 +311,21 @@ class LlmGateway:
             usage = completion.usage
             value = _parse(model, completion.text)
         except BaseException as error:
-            raise call.fail(error, usage) from None
-        return Structured(value, call.succeed(completion.text, usage))
+            failure = call.fail(error, usage)
+            await call.close_budget()
+            raise failure from None
+        result = call.succeed(completion.text, usage)
+        await call.close_budget()
+        return Structured(value, result)
 
-    def _begin(
+    async def _begin(
         self,
         prompt_id: str,
         variables: Mapping[str, str] | None,
         messages: Sequence[Message] | None,
         role: Role | None,
         user_ref: str | None,
+        user_id: UUID | None,
     ) -> tuple[_Call, Adapter]:
         prompt = self.prompts.get(prompt_id)
         chosen = role or prompt.meta.role
@@ -298,7 +341,25 @@ class LlmGateway:
             max_tokens=prompt.meta.max_tokens,
             prompt_id=prompt.id,
         )
-        return _Call(self, prompt, chosen, spec.provider, spec.model, request, user_ref), adapter
+        reservation = None
+        if self.budget is not None:
+            price = self.config.price(spec.model)
+            reservation = await self.budget.reserve(
+                user_id if user_id is not None else INSTANCE_ACCOUNT,  # no user: shared content
+                CallEstimate(
+                    input_chars=len(request.system or "")
+                    + sum(len(m.content) for m in request.messages),
+                    expected_output_tokens=(
+                        prompt.meta.expected_output_tokens or prompt.meta.max_tokens
+                    ),
+                    input_per_mtok=price.input_per_mtok,
+                    output_per_mtok=price.output_per_mtok,
+                ),
+            )
+        call = _Call(
+            self, prompt, chosen, spec.provider, spec.model, request, user_ref, reservation
+        )
+        return call, adapter
 
 
 def _parse[T: BaseModel](model: type[T], text: str) -> T:
@@ -340,7 +401,9 @@ def _input_text(request: LlmRequest) -> str:
     return json.dumps({"system": request.system, "messages": [m.content for m in request.messages]})
 
 
-def build_gateway(settings: Settings, prompts: PromptStore | None = None) -> LlmGateway:
+def build_gateway(
+    settings: Settings, prompts: PromptStore | None = None, budget: BudgetPort | None = None
+) -> LlmGateway:
     """The gateway for this process: real adapters for the keys that are set, plus `fixture`."""
     adapters: dict[Provider, Adapter] = {"fixture": FixtureAdapter()}
     if settings.anthropic_api_key is not None:
@@ -351,4 +414,5 @@ def build_gateway(settings: Settings, prompts: PromptStore | None = None) -> Llm
         adapters=adapters,
         recorder=build_recorder(settings),
         trace_text=settings.llm_text_traced(),
+        budget=budget,
     )
