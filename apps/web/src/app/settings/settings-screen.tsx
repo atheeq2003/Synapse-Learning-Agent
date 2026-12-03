@@ -1,14 +1,28 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useState } from "react";
 
 import { SignedInPage } from "@/components/signed-in-page";
+import { useInstance } from "@/hooks/use-instance";
+import { api } from "@/lib/api";
+import { usageLine } from "@/lib/usage";
 
-/** `/settings`: the list of settings pages. */
+/** `/settings`: the list of settings pages and, where the instance runs budgets, the usage line. */
 export function SettingsScreen() {
+  const instance = useInstance();
+  const line = useUsageLine(instance?.flags.budgets === true);
   return (
     <SignedInPage>
       <h1 className="font-display text-display">Settings</h1>
+      {line !== null && (
+        <section aria-labelledby="usage-heading" className="mt-6">
+          <h2 id="usage-heading" className="text-sm font-medium text-muted-foreground">
+            Usage
+          </h2>
+          <p className="mt-1">{line}</p>
+        </section>
+      )}
       <ul className="mt-6 space-y-2">
         <li>
           <Link href="/settings/sessions" className="text-primary underline-offset-4 hover:underline">
@@ -18,4 +32,23 @@ export function SettingsScreen() {
       </ul>
     </SignedInPage>
   );
+}
+
+/** The usage sentence, or null while it loads, when budgets are off, or when it cannot be read. */
+function useUsageLine(enabled: boolean): string | null {
+  const [line, setLine] = useState<string | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    let live = true;
+    void api()
+      .usage()
+      .then((result) => {
+        if (!live || !result.ok || result.data.limit_micro_usd === null) return;
+        setLine(usageLine({ ...result.data, limit_micro_usd: result.data.limit_micro_usd }));
+      });
+    return () => {
+      live = false;
+    };
+  }, [enabled]);
+  return line;
 }

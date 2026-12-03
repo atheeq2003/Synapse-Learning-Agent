@@ -13,6 +13,8 @@ vi.mock("next/navigation", () => ({
 }));
 
 const fake = vi.hoisted(() => ({
+  instance: vi.fn(),
+  usage: vi.fn(),
   me: vi.fn(),
   sessions: vi.fn(),
   revokeSession: vi.fn(),
@@ -48,6 +50,10 @@ const failure = (code: string, status = 400): Result<never> => ({
 
 beforeEach(() => {
   vi.resetAllMocks();
+  fake.instance.mockResolvedValue({
+    ok: true,
+    data: { mode: "self_host", flags: { budgets: false }, oauth_providers: [] },
+  });
   fake.me.mockResolvedValue({
     ok: true,
     data: { id: "1", email: "dana@example.test", email_confirmed: true, created_at: "x" },
@@ -145,6 +151,39 @@ describe("signed-in settings pages", () => {
       "href",
       "/settings/sessions",
     );
+  });
+});
+
+describe("usage line", () => {
+  const hosted = {
+    ok: true,
+    data: { mode: "hosted", flags: { budgets: true }, oauth_providers: [] },
+  };
+
+  test("reads the spend, the limit and the reset day", async () => {
+    fake.instance.mockResolvedValue(hosted);
+    fake.usage.mockResolvedValue({
+      ok: true,
+      data: { used_micro_usd: 310_000, limit_micro_usd: 500_000, resets_on: "2027-01-01" },
+    });
+    render(<SettingsScreen />);
+    expect(await screen.findByText("$0.31 of $0.50 used · resets 1 Jan")).toBeInTheDocument();
+  });
+
+  test("is absent when the instance runs no budgets", async () => {
+    render(<SettingsScreen />);
+    await screen.findByRole("link", { name: "Sessions" });
+    await waitFor(() => expect(fake.instance).toHaveBeenCalled());
+    expect(fake.usage).not.toHaveBeenCalled();
+    expect(screen.queryByText("Usage")).not.toBeInTheDocument();
+  });
+
+  test("is absent when usage cannot be read", async () => {
+    fake.instance.mockResolvedValue(hosted);
+    fake.usage.mockResolvedValue(failure("network_error", 0));
+    render(<SettingsScreen />);
+    await waitFor(() => expect(fake.usage).toHaveBeenCalled());
+    expect(screen.queryByText("Usage")).not.toBeInTheDocument();
   });
 });
 
