@@ -231,12 +231,10 @@ async def _update_days(
     if kind == "settle":
         await repository.add_to_day(session, today, settled=actual, reserved=0, now=now)
         metrics.add_spend(actual)
-        settled, reserved = await repository.read_day(session, today)
-        metrics.set_breaker_state(
-            rules.breaker_open(
-                settled=settled, reserved=reserved, limit=await _day_limit(uow, config)
-            )
-        )
+    settled, reserved = await repository.read_day(session, today)
+    metrics.set_breaker_state(
+        rules.breaker_open(settled=settled, reserved=reserved, limit=await _day_limit(uow, config))
+    )
 
 
 async def usage(uow: UnitOfWork, *, now: datetime, config: BudgetConfig) -> Usage:

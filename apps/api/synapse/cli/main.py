@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import json
+import math
 import os
 import sys
 from collections.abc import Sequence
@@ -164,6 +165,9 @@ def _sweep_budget() -> int:
 
 
 def _set_breaker_limit(usd: float) -> int:
+    if not math.isfinite(usd):
+        print("The limit must be a number of dollars.", file=sys.stderr)
+        return 1
     micro_usd = round(usd * 1_000_000)
     if micro_usd <= 0:
         print("The limit must be above 0 dollars.", file=sys.stderr)

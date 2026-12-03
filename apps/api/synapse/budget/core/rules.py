@@ -116,5 +116,6 @@ def next_day(day: date) -> datetime:
 
 def breaker_open(*, settled: int, reserved: int, limit: int) -> bool:
     """The breaker is open once the day's reserved plus settled total reaches the limit. The call
-    that crosses it was allowed, so overshoot is at most one call's estimate."""
+    that crosses it was allowed, and a call settles at its actual cost, so spend can pass the limit
+    by the calls already in flight."""
     return settled + reserved >= limit
