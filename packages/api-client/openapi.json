@@ -16,6 +16,31 @@
         "title": "ConfirmEmail",
         "type": "object"
       },
+      "DroppedEdge": {
+        "additionalProperties": false,
+        "properties": {
+          "dst": {
+            "title": "Dst",
+            "type": "string"
+          },
+          "reason": {
+            "const": "cycle",
+            "title": "Reason",
+            "type": "string"
+          },
+          "src": {
+            "title": "Src",
+            "type": "string"
+          }
+        },
+        "required": [
+          "src",
+          "dst",
+          "reason"
+        ],
+        "title": "DroppedEdge",
+        "type": "object"
+      },
       "EmailAddress": {
         "properties": {
           "email": {
@@ -112,6 +137,288 @@
         ],
         "title": "InstanceFlags",
         "type": "object"
+      },
+      "MapDone": {
+        "additionalProperties": false,
+        "properties": {
+          "base_map_id": {
+            "format": "uuid",
+            "title": "Base Map Id",
+            "type": "string"
+          },
+          "dropped_edges": {
+            "items": {
+              "$ref": "#/components/schemas/DroppedEdge"
+            },
+            "title": "Dropped Edges",
+            "type": "array"
+          },
+          "edges": {
+            "minimum": 0,
+            "title": "Edges",
+            "type": "integer"
+          },
+          "nodes": {
+            "minimum": 0,
+            "title": "Nodes",
+            "type": "integer"
+          },
+          "type": {
+            "const": "map.done",
+            "default": "map.done",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "base_map_id",
+          "nodes",
+          "edges",
+          "dropped_edges"
+        ],
+        "title": "MapDone",
+        "type": "object"
+      },
+      "MapEdge": {
+        "additionalProperties": false,
+        "properties": {
+          "dst": {
+            "title": "Dst",
+            "type": "string"
+          },
+          "edge_type": {
+            "const": "prerequisite_of",
+            "default": "prerequisite_of",
+            "title": "Edge Type",
+            "type": "string"
+          },
+          "src": {
+            "title": "Src",
+            "type": "string"
+          },
+          "type": {
+            "const": "map.edge",
+            "default": "map.edge",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "src",
+          "dst"
+        ],
+        "title": "MapEdge",
+        "type": "object"
+      },
+      "MapFailed": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              "generation_failed",
+              "lease_expired",
+              "lease_lost",
+              "breaker_open",
+              "budget_exceeded",
+              "not_started"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "type": {
+            "const": "map.failed",
+            "default": "map.failed",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "MapFailed",
+        "type": "object"
+      },
+      "MapNode": {
+        "additionalProperties": false,
+        "properties": {
+          "depth": {
+            "minimum": 0,
+            "title": "Depth",
+            "type": "integer"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "type": {
+            "const": "map.node",
+            "default": "map.node",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ref",
+          "name",
+          "description",
+          "depth"
+        ],
+        "title": "MapNode",
+        "type": "object"
+      },
+      "MapPath": {
+        "additionalProperties": false,
+        "description": "The learning path as node refs in study order. Nothing emits it before Story 2.10.",
+        "properties": {
+          "order": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Order",
+            "type": "array"
+          },
+          "type": {
+            "const": "map.path",
+            "default": "map.path",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "order"
+        ],
+        "title": "MapPath",
+        "type": "object"
+      },
+      "MapProgress": {
+        "additionalProperties": false,
+        "properties": {
+          "edges": {
+            "minimum": 0,
+            "title": "Edges",
+            "type": "integer"
+          },
+          "nodes": {
+            "minimum": 0,
+            "title": "Nodes",
+            "type": "integer"
+          },
+          "type": {
+            "const": "map.progress",
+            "default": "map.progress",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "nodes",
+          "edges"
+        ],
+        "title": "MapProgress",
+        "type": "object"
+      },
+      "MapReset": {
+        "additionalProperties": false,
+        "description": "Drop every node and edge shown so far: a snapshot from Postgres follows.",
+        "properties": {
+          "type": {
+            "const": "map.reset",
+            "default": "map.reset",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "title": "MapReset",
+        "type": "object"
+      },
+      "MapStreamEvent": {
+        "description": "The JSON of one `data:` line of the map stream; `type` says which.",
+        "discriminator": {
+          "mapping": {
+            "map.done": "#/components/schemas/MapDone",
+            "map.edge": "#/components/schemas/MapEdge",
+            "map.failed": "#/components/schemas/MapFailed",
+            "map.node": "#/components/schemas/MapNode",
+            "map.path": "#/components/schemas/MapPath",
+            "map.progress": "#/components/schemas/MapProgress",
+            "map.reset": "#/components/schemas/MapReset"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/MapNode"
+          },
+          {
+            "$ref": "#/components/schemas/MapEdge"
+          },
+          {
+            "$ref": "#/components/schemas/MapProgress"
+          },
+          {
+            "$ref": "#/components/schemas/MapPath"
+          },
+          {
+            "$ref": "#/components/schemas/MapReset"
+          },
+          {
+            "$ref": "#/components/schemas/MapDone"
+          },
+          {
+            "$ref": "#/components/schemas/MapFailed"
+          }
+        ],
+        "title": "MapStreamEvent"
       },
       "Me": {
         "properties": {
@@ -412,7 +719,7 @@
         "type": "object"
       },
       "TopicResolved": {
-        "description": "`resolved`: `concept_id` and `name` are set. `needs_sense`: pick one of `senses`.",
+        "description": "`resolved`: `concept_id` and `name` are set, and `map_status` says what happened to the\nmap: `cached` (it exists), `started` (a build was queued) or `attached` (one is running).\n`needs_sense`: pick one of `senses`. Read the map from `/topics/{topic_id}/map/stream`.",
         "properties": {
           "concept_id": {
             "anyOf": [
@@ -425,6 +732,22 @@
               }
             ],
             "title": "Concept Id"
+          },
+          "map_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "cached",
+                  "started",
+                  "attached"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Map Status"
           },
           "name": {
             "anyOf": [
@@ -1144,7 +1467,7 @@
     },
     "/v1/topics": {
       "post": {
-        "description": "Resolve a typed topic to a canonical concept, or list 2 to 4 meanings to choose from.\n\n422 `topic_refused` when the content policy says no (nothing is stored); 403\n`email_not_confirmed`; 503 `topic_unavailable` when the check cannot run.",
+        "description": "Resolve a typed topic to a canonical concept, or list 2 to 4 meanings to choose from.\n\nA resolved topic without a map also starts its build (`map_status`). 422 `topic_refused`\nwhen the content policy says no (nothing is stored); 403 `email_not_confirmed`; 503\n`topic_unavailable` when the check cannot run; 429 `map_allowance_exceeded` and 503\n`breaker_open` when no new map may start (the topic is not stored).",
         "operationId": "post_topic",
         "parameters": [
           {
@@ -1198,6 +1521,73 @@
         "x-synapse-effects": [
           "llm",
           "write"
+        ]
+      }
+    },
+    "/v1/topics/{topic_id}/map/stream": {
+      "get": {
+        "description": "Stream the topic's map: nodes and edges as they are accepted, then `map.done`.\n\nA cached map comes from Postgres with no model call. Reconnect with `Last-Event-ID` to get\nonly what you missed; if the build's stream has expired you get `map.reset` and a snapshot.\n404 `not_found` for a topic that is not yours; 409 `topic_not_resolved` while it waits for a\nmeaning.",
+        "operationId": "get_map_stream",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "topic_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Topic Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Entry id to resume after.",
+            "in": "header",
+            "name": "Last-Event-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Entry id to resume after.",
+              "title": "Last-Event-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/MapStreamEvent"
+                }
+              }
+            },
+            "description": "`text/event-stream`. Each event has `event: <type>`, a JSON `data:` line shaped like `MapStreamEvent`, and, when it came from a live build, an `id:` to resume from with `Last-Event-ID`. Lines starting with `:` are pings."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Map Stream",
+        "x-synapse-effects": [
+          "read"
         ]
       }
     },

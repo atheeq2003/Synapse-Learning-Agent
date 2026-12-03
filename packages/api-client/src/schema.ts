@@ -321,10 +321,37 @@ export interface paths {
          * Post Topic
          * @description Resolve a typed topic to a canonical concept, or list 2 to 4 meanings to choose from.
          *
-         *     422 `topic_refused` when the content policy says no (nothing is stored); 403
-         *     `email_not_confirmed`; 503 `topic_unavailable` when the check cannot run.
+         *     A resolved topic without a map also starts its build (`map_status`). 422 `topic_refused`
+         *     when the content policy says no (nothing is stored); 403 `email_not_confirmed`; 503
+         *     `topic_unavailable` when the check cannot run; 429 `map_allowance_exceeded` and 503
+         *     `breaker_open` when no new map may start (the topic is not stored).
          */
         post: operations["post_topic"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/topics/{topic_id}/map/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Map Stream
+         * @description Stream the topic's map: nodes and edges as they are accepted, then `map.done`.
+         *
+         *     A cached map comes from Postgres with no model call. Reconnect with `Last-Event-ID` to get
+         *     only what you missed; if the build's stream has expired you get `map.reset` and a snapshot.
+         *     404 `not_found` for a topic that is not yours; 409 `topic_not_resolved` while it waits for a
+         *     meaning.
+         */
+        get: operations["get_map_stream"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -382,6 +409,18 @@ export interface components {
             /** Token */
             token: string;
         };
+        /** DroppedEdge */
+        DroppedEdge: {
+            /** Dst */
+            dst: string;
+            /**
+             * Reason
+             * @constant
+             */
+            reason: "cycle";
+            /** Src */
+            src: string;
+        };
         /** EmailAddress */
         EmailAddress: {
             /**
@@ -423,6 +462,155 @@ export interface components {
             /** Require Email Confirmation */
             require_email_confirmation: boolean;
         };
+        /** MapDone */
+        MapDone: {
+            /**
+             * Base Map Id
+             * Format: uuid
+             */
+            base_map_id: string;
+            /** Dropped Edges */
+            dropped_edges: components["schemas"]["DroppedEdge"][];
+            /** Edges */
+            edges: number;
+            /** Nodes */
+            nodes: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "map.done";
+            /**
+             * V
+             * @default 1
+             * @constant
+             */
+            v: 1;
+        };
+        /** MapEdge */
+        MapEdge: {
+            /** Dst */
+            dst: string;
+            /**
+             * Edge Type
+             * @default prerequisite_of
+             * @constant
+             */
+            edge_type: "prerequisite_of";
+            /** Src */
+            src: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "map.edge";
+            /**
+             * V
+             * @default 1
+             * @constant
+             */
+            v: 1;
+        };
+        /** MapFailed */
+        MapFailed: {
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "generation_failed" | "lease_expired" | "lease_lost" | "breaker_open" | "budget_exceeded" | "not_started";
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "map.failed";
+            /**
+             * V
+             * @default 1
+             * @constant
+             */
+            v: 1;
+        };
+        /** MapNode */
+        MapNode: {
+            /** Depth */
+            depth: number;
+            /** Description */
+            description: string;
+            /** Name */
+            name: string;
+            /** Ref */
+            ref: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "map.node";
+            /**
+             * V
+             * @default 1
+             * @constant
+             */
+            v: 1;
+        };
+        /**
+         * MapPath
+         * @description The learning path as node refs in study order. Nothing emits it before Story 2.10.
+         */
+        MapPath: {
+            /** Order */
+            order: string[];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "map.path";
+            /**
+             * V
+             * @default 1
+             * @constant
+             */
+            v: 1;
+        };
+        /** MapProgress */
+        MapProgress: {
+            /** Edges */
+            edges: number;
+            /** Nodes */
+            nodes: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "map.progress";
+            /**
+             * V
+             * @default 1
+             * @constant
+             */
+            v: 1;
+        };
+        /**
+         * MapReset
+         * @description Drop every node and edge shown so far: a snapshot from Postgres follows.
+         */
+        MapReset: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "map.reset";
+            /**
+             * V
+             * @default 1
+             * @constant
+             */
+            v: 1;
+        };
+        /**
+         * MapStreamEvent
+         * @description The JSON of one `data:` line of the map stream; `type` says which.
+         */
+        MapStreamEvent: components["schemas"]["MapNode"] | components["schemas"]["MapEdge"] | components["schemas"]["MapProgress"] | components["schemas"]["MapPath"] | components["schemas"]["MapReset"] | components["schemas"]["MapDone"] | components["schemas"]["MapFailed"];
         /** Me */
         Me: {
             /**
@@ -565,11 +753,15 @@ export interface components {
         };
         /**
          * TopicResolved
-         * @description `resolved`: `concept_id` and `name` are set. `needs_sense`: pick one of `senses`.
+         * @description `resolved`: `concept_id` and `name` are set, and `map_status` says what happened to the
+         *     map: `cached` (it exists), `started` (a build was queued) or `attached` (one is running).
+         *     `needs_sense`: pick one of `senses`. Read the map from `/topics/{topic_id}/map/stream`.
          */
         TopicResolved: {
             /** Concept Id */
             concept_id: string | null;
+            /** Map Status */
+            map_status?: ("cached" | "started" | "attached") | null;
             /** Name */
             name: string | null;
             /** Senses */
@@ -1074,6 +1266,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TopicResolved"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_map_stream: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Entry id to resume after. */
+                "Last-Event-ID"?: string | null;
+            };
+            path: {
+                topic_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description `text/event-stream`. Each event has `event: <type>`, a JSON `data:` line shaped like `MapStreamEvent`, and, when it came from a live build, an `id:` to resume from with `Last-Event-ID`. Lines starting with `:` are pings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["MapStreamEvent"];
                 };
             };
             /** @description Problem (RFC 9457 problem+json) */

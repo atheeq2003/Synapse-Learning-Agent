@@ -193,3 +193,25 @@ uv run celery -A synapse.worker.app beat -l info                    # exactly on
   redelivered message takes over a build whose lease ran out. Beat runs `synapse.sweep` every 30 s, which fails builds
   whose lease expired.
 - **After a commit**, `MapBuilder.on_commit(hook)` lets later features react to a new base map.
+
+## Streaming the map
+
+`GET /v1/topics/{topic_id}/map/stream` is server-sent events for the signed-in owner of the
+`user_topics` row (another user's topic is a 404; a topic still waiting for a meaning is a 409
+`topic_not_resolved`). `POST /v1/topics` and `POST /v1/topics/{id}/sense` start the build when the
+resolved concept has no base map (`map_status`: `cached`, `started` or `attached`) and send the
+job message once the request's transaction has committed.
+
+- **Frames.** The first bytes are a comment, then `: ping` after every 15 s of silence. A live
+  build is read from its Redis Stream from `0-0` or after `Last-Event-ID`; the entry id is the SSE
+  `id`, so a reconnect gets nothing twice. A map already in Postgres is sent as a snapshot with no
+  `id`, with no worker and no model call.
+- **Expired or lost.** When the build's stream is gone the client gets `map.reset` and then a
+  snapshot. On every quiet tick the stream also reads the build row, so a `map.done` or
+  `map.failed` that never reached Redis still ends it (`map.failed` code `not_started` when no
+  build exists).
+- **Events** (`map.node`, `map.edge`, `map.progress`, `map.path`, `map.reset`, `map.done`,
+  `map.failed`, each with `v: 1`) are components in the OpenAPI document and the generated client;
+  `MapStreamEvent` is their union. Nothing emits `map.path` yet.
+- **Metric.** `synapse.map.first_node.duration` (seconds) runs from the API receiving the stream
+  request to the first `map.node` written, queue wait included.

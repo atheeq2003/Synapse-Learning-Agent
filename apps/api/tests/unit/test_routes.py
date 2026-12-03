@@ -175,7 +175,8 @@ def test_session_routes_document_the_cookie_and_the_csrf_header() -> None:
             if method in UNSAFE_METHODS:
                 assert [(p["name"], p["required"]) for p in headers] == [(CSRF_HEADER, True)], path
             else:
-                assert headers == [], path
+                # Only the stream's resume header may appear on a safe route.
+                assert [p["name"] for p in headers] in ([], ["Last-Event-ID"]), path
 
 
 def test_pre_auth_routes_have_no_security() -> None:

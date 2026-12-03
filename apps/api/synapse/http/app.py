@@ -16,13 +16,17 @@ from redis.asyncio import Redis
 
 from synapse.budget.config import load_budget_config
 from synapse.budget.service import Budgeter
+from synapse.graph.core.events import EVENT_MODELS
+from synapse.graph.mapstream import READ_TIMEOUT_SECONDS, MapStreamer
 from synapse.graph.service import ConceptWriter
 from synapse.http import health, v1
 from synapse.http.middleware import NoStoreMiddleware, RequestContextMiddleware
 from synapse.http.problems import PROBLEM_MEDIA_TYPE, install_problem_handlers
+from synapse.http.v1 import map_stream
 from synapse.platform.db import ContentDatabase, Database, migrations_head
 from synapse.platform.email import Mailer, ResendMailer
 from synapse.platform.embedder import FastEmbedder
+from synapse.platform.jobs import build_celery
 from synapse.platform.llm.gateway import build_gateway
 from synapse.platform.oauth import OAuthClient
 from synapse.platform.ratelimit import RateLimiter, load_limits
@@ -42,6 +46,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         settings.redis_url.get_secret_value(),
         socket_connect_timeout=health.CHECK_TIMEOUT_SECONDS,
         socket_timeout=health.CHECK_TIMEOUT_SECONDS,
+    )
+    # Map streams block on Redis for up to a ping interval, so they get a client of their own.
+    stream_redis = Redis.from_url(
+        settings.redis_url.get_secret_value(),
+        socket_connect_timeout=health.CHECK_TIMEOUT_SECONDS,
+        socket_timeout=READ_TIMEOUT_SECONDS,
     )
     mailer = _mailer(settings)
     budget_config = load_budget_config(settings.budgets_file)
@@ -73,6 +83,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         else None
     )
     app.state.redis = redis
+    app.state.map_streamer = MapStreamer(database, stream_redis)
+    app.state.celery = build_celery(settings)  # sends the map-build message (AD-14)
     app.state.mailer = mailer  # tests put a FakeMailer here
     app.state.limiter = RateLimiter(redis, limits)
     app.state.oauth = OAuthClient(settings, redis)  # tests give it a fake provider transport
@@ -82,6 +94,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if mailer is not None:
             await mailer.aclose()
         await redis.aclose()
+        await stream_redis.aclose()
+        app.state.celery.close()
         if content_db is not None:
             await content_db.dispose()
         await database.dispose()
@@ -126,10 +140,33 @@ def build_app(
     generate = app.openapi  # caches its result on the app; the rewrite below is idempotent
 
     def openapi() -> dict[str, Any]:
-        return _problems_as_problem_json(generate())
+        return _with_stream_events(_problems_as_problem_json(generate()))
 
     app.openapi = openapi  # type: ignore[method-assign]
     return app
+
+
+def _with_stream_events(schema: dict[str, Any]) -> dict[str, Any]:
+    """Put the map stream's event models in the components, so the generated client has them."""
+    components = schema.setdefault("components", {}).setdefault("schemas", {})
+    template = "#/components/schemas/{model}"
+    for model in EVENT_MODELS:
+        body = model.model_json_schema(ref_template=template)
+        components.update(body.pop("$defs", {}))
+        components[model.__name__] = body
+    components[map_stream.EVENT_SCHEMA] = {
+        "title": "MapStreamEvent",
+        "description": "The JSON of one `data:` line of the map stream; `type` says which.",
+        "oneOf": [{"$ref": template.format(model=m.__name__)} for m in EVENT_MODELS],
+        "discriminator": {
+            "propertyName": "type",
+            "mapping": {
+                m.model_fields["type"].default: template.format(model=m.__name__)
+                for m in EVENT_MODELS
+            },
+        },
+    }
+    return schema
 
 
 def _problems_as_problem_json(schema: dict[str, Any]) -> dict[str, Any]:
