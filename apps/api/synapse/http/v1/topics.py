@@ -58,6 +58,19 @@ class TopicResolved(BaseModel):
     map_status: Literal["cached", "started", "attached"] | None = None
 
 
+class CalibrationRequest(BaseModel):
+    """`answers` maps a question (`goal`, `background`, `depth`) to an option id or `other`. Send
+    2 or 3 answers, or none to skip."""
+
+    answers: dict[str, str] = Field(default_factory=dict, max_length=3)
+
+
+class CalibrationSaved(BaseModel):
+    topic_id: UUID
+    shown_depth: int = Field(ge=1, description="How many levels of the map to show.")
+    skipped: bool
+
+
 def _body(
     found: service.TopicResolution,
     map_status: Literal["cached", "started", "attached"] | None = None,
@@ -168,3 +181,21 @@ async def post_topic_sense(
         principal.uow, topic_id=topic_id, index=body.index, concepts=concepts
     )
     return await _start_map(request, principal, background, found)
+
+
+@router.put("/topics/{topic_id}/calibration", openapi_extra=effects("write") | csrf_header())
+async def put_topic_calibration(
+    topic_id: UUID,
+    body: CalibrationRequest,
+    request: Request,
+    principal: CurrentSession,
+) -> CalibrationSaved:
+    """Save the answers to the calibration questions, or skip with no answers. The server turns
+    them into the depth to show (the default depth on skip); the base map never changes. Saving
+    again replaces the earlier answers. 404 for a topic that is not yours, 409
+    `topic_not_resolved` while it waits for a meaning, 422 `invalid_calibration`."""
+    settings: Settings = request.app.state.settings
+    depth = await service.save_calibration(
+        principal.uow, topic_id=topic_id, answers=body.answers, max_depth=settings.map_max_depth
+    )
+    return CalibrationSaved(topic_id=topic_id, shown_depth=depth, skipped=not body.answers)

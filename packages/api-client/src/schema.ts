@@ -333,6 +333,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/topics/{topic_id}/calibration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Topic Calibration
+         * @description Save the answers to the calibration questions, or skip with no answers. The server turns
+         *     them into the depth to show (the default depth on skip); the base map never changes. Saving
+         *     again replaces the earlier answers. 404 for a topic that is not yours, 409
+         *     `topic_not_resolved` while it waits for a meaning, 422 `invalid_calibration`.
+         */
+        put: operations["put_topic_calibration"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/topics/{topic_id}/map/stream": {
         parameters: {
             query?: never;
@@ -404,6 +427,32 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * CalibrationRequest
+         * @description `answers` maps a question (`goal`, `background`, `depth`) to an option id or `other`. Send
+         *     2 or 3 answers, or none to skip.
+         */
+        CalibrationRequest: {
+            /** Answers */
+            answers?: {
+                [key: string]: string;
+            };
+        };
+        /** CalibrationSaved */
+        CalibrationSaved: {
+            /**
+             * Shown Depth
+             * @description How many levels of the map to show.
+             */
+            shown_depth: number;
+            /** Skipped */
+            skipped: boolean;
+            /**
+             * Topic Id
+             * Format: uuid
+             */
+            topic_id: string;
+        };
         /** ConfirmEmail */
         ConfirmEmail: {
             /** Token */
@@ -1266,6 +1315,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TopicResolved"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_topic_calibration: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The value of the `synapse_csrf` cookie. */
+                "X-Synapse-CSRF": string;
+            };
+            path: {
+                topic_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CalibrationRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalibrationSaved"];
                 };
             };
             /** @description Problem (RFC 9457 problem+json) */

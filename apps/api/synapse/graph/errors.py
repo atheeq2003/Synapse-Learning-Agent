@@ -40,3 +40,8 @@ class TopicNotResolvedError(DomainError):
 
     code = "topic_not_resolved"
     detail = "Pick a meaning for this topic first."
+
+
+class InvalidCalibrationError(DomainError):
+    code = "invalid_calibration"
+    detail = "Those are not valid calibration answers."

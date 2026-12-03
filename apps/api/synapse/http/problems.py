@@ -43,6 +43,7 @@ STATUS_BY_CODE: Final[Mapping[str, int]] = {
     "csrf_failed": 403,
     "topic_refused": 422,
     "invalid_sense": 422,
+    "invalid_calibration": 422,
     "topic_already_resolved": 409,
     "topic_not_resolved": 409,
     "topic_unavailable": 503,
