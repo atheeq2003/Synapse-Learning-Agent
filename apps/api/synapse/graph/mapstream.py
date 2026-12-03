@@ -183,36 +183,38 @@ class MapStreamer:
         key = stream_key(build_id)
         cursor = plan.cursor
         while True:
-            batch = await self._read(key, cursor, block_ms=max(1, int(self._ping * 1000)))
+            batch, cursor = await self._read(key, cursor, block_ms=max(1, int(self._ping * 1000)))
             if not batch:
                 yield comment("ping")
                 ended = await self._ended(plan.user_id, build_id)
                 if ended is None:
                     continue
-                batch = await self._read(key, cursor, block_ms=None)
+                batch, cursor = await self._read(key, cursor, block_ms=None)
                 if not batch:
                     async for chunk in self._from_row(plan, ended, writer):
                         yield chunk
                     return
             for entry_id, event in batch:
-                cursor = entry_id
                 yield writer.event(event, entry_id)
                 if isinstance(event, MapDone | MapFailed):
                     return
 
     async def _read(
         self, key: str, cursor: str, *, block_ms: int | None
-    ) -> list[tuple[str, MapEvent]]:
+    ) -> tuple[list[tuple[str, MapEvent]], str]:
+        """The parsed entries after `cursor` and the id of the last entry seen. An entry that does
+        not parse is skipped but still moves the cursor, so it is never read twice."""
         found = await self._redis.xread({key: cursor}, count=BATCH, block=block_ms)
         batch: list[tuple[str, MapEvent]] = []
         for _, entries in found or ():
             for entry_id, data in entries:
+                cursor = _text(entry_id)
                 body = data.get(b"data", data.get("data"))  # bytes unless the client decodes
                 try:
-                    batch.append((_text(entry_id), parse_event(_text(body))))
+                    batch.append((cursor, parse_event(_text(body))))
                 except (ValidationError, TypeError):
-                    log.warning("map_stream_entry_skipped", entry_id=_text(entry_id))
-        return batch
+                    log.warning("map_stream_entry_skipped", entry_id=cursor)
+        return batch, cursor
 
     async def _ended(self, user_id: UUID, build_id: UUID) -> builds.BuildState | None:
         """The build's row once it is no longer running, else None."""

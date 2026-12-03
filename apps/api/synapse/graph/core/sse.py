@@ -10,6 +10,7 @@ from typing import Final
 # A Redis Stream entry id: milliseconds and a sequence number.
 _ENTRY_ID: Final = re.compile(r"^[0-9]{1,20}-[0-9]{1,20}$")
 FIRST_ENTRY: Final = "0-0"
+_MAX_PART: Final = 2**64 - 1  # Redis refuses an id part above an unsigned 64-bit number
 
 
 def comment(text: str) -> str:
@@ -21,7 +22,7 @@ def comment(text: str) -> str:
 
 def frame(event: str, data: str, entry_id: str | None = None) -> str:
     """One event: `id` (when known), `event` and `data`. `data` is one line of JSON."""
-    if "\n" in data or "\n" in event or (entry_id is not None and "\n" in entry_id):
+    if any("\n" in field or "\r" in field for field in (data, event, entry_id or "")):
         raise ValueError("A frame field is one line.")
     head = f"id: {entry_id}\n" if entry_id is not None else ""
     return f"{head}event: {event}\ndata: {data}\n\n"
@@ -32,4 +33,6 @@ def parse_last_event_id(value: str | None) -> str | None:
     if value is None:
         return None
     value = value.strip()
-    return value if _ENTRY_ID.match(value) else None
+    if not _ENTRY_ID.match(value):
+        return None
+    return value if all(int(part) <= _MAX_PART for part in value.split("-")) else None

@@ -21,6 +21,7 @@ from synapse.identity import service as identity
 from synapse.platform.jobs import MAP_BUILD_TASK, MAP_QUEUE, send_async, trace_headers
 from synapse.platform.llm.gateway import LlmGateway
 from synapse.platform.settings import Settings
+from synapse.platform.telemetry.errors import report_exception
 
 router = APIRouter()
 log = structlog.get_logger("synapse.http")
@@ -100,8 +101,8 @@ async def _start_map(
 
 
 async def _dispatch(app: Celery, build_id: UUID, headers: dict[str, str]) -> None:
-    """Send the build's message. A failure is logged: the row stays `running` until the sweeper
-    fails it, and the learner retries."""
+    """Send the build's message. A failure is logged and reported: the row stays `running` until
+    the sweeper fails it, and only then can a new POST start another build."""
     try:
         await send_async(
             app,
@@ -113,6 +114,7 @@ async def _dispatch(app: Celery, build_id: UUID, headers: dict[str, str]) -> Non
         )
     except Exception as error:
         log.warning("map_build_dispatch_failed", build_id=str(build_id), error=type(error).__name__)
+        report_exception(error)
 
 
 def _parts(request: Request) -> tuple[ConceptWriter, LlmGateway]:
