@@ -167,3 +167,29 @@ A provider is on when both its client id and secret are set (`GITHUB_CLIENT_ID`,
   row-level security on, a policy `USING (<owner column> = app_current_user_id())`, and no other
   permissive policy for the app role that lets other rows through (in `USING` or `WITH CHECK`).
   A schema test fails and names any table that misses one.
+
+## Background jobs and the map build worker
+
+Celery 5 on the Redis broker. A job is a database row (status, unique idempotency key, the
+`traceparent` and `request_id` of the request that made it); the message carries only the row id
+and is sent after the row's transaction committed. Workers acknowledge late, retry infrastructure
+errors with exponential backoff, and do nothing for a row that is done or held by a live lease.
+
+```sh
+uv run celery -A synapse.worker.app worker -Q map -c 1 -l info      # base-map builds
+uv run celery -A synapse.worker.app worker -Q default -l info       # everything else
+uv run celery -A synapse.worker.app beat -l info                    # exactly one Beat
+```
+
+- **Roles.** Workers need `CONTENT_DATABASE_URL` (shared graph writes) and `SCHED_DATABASE_URL`
+  (sweepers, role `synapse_sched`, which reads only the id-only `pending_jobs` view).
+- **A map build** (`graph.service.request_map_build`, then the `synapse.map.build` task): one
+  `running` build per topic concept; later requesters attach to it. The worker renews its lease
+  every 10 s, sends each accepted node and edge to the Redis Stream `syn:mapbuild:{build_id}`
+  (`map.node`, `map.edge`, `map.progress`, then `map.done` or `map.failed`, each with `v: 1`), and
+  commits the base map in one transaction only while its lease is still its own. It stops at
+  `MAP_MAX_DEPTH` or `MAP_MAX_NODES`, and a build still running after `MAP_BUILD_TIMEOUT_SECONDS`
+  fails. A passing database or Redis error hands the row back so the task's retry takes it, and a
+  redelivered message takes over a build whose lease ran out. Beat runs `synapse.sweep` every 30 s, which fails builds
+  whose lease expired.
+- **After a commit**, `MapBuilder.on_commit(hook)` lets later features react to a new base map.

@@ -1,0 +1,99 @@
+"""Celery for background jobs (AD-14): the app, the queues and the one way to send a message.
+
+The database row is the truth. A message carries only the row id (plus the trace headers) and is
+sent after the row's transaction committed. Workers acknowledge late, so a worker that dies
+mid-task has its message delivered again; a task given a row that is done or held by a live
+lease does nothing.
+"""
+
+import asyncio
+from collections.abc import Mapping
+from typing import Any, Final
+from uuid import UUID
+
+import structlog
+from celery import Celery
+from opentelemetry import context, propagate
+
+from synapse.platform.settings import Settings
+
+MAP_QUEUE: Final = "map"
+DEFAULT_QUEUE: Final = "default"
+MAP_BUILD_TASK: Final = "synapse.map.build"
+SWEEP_TASK: Final = "synapse.sweep"
+SWEEP_EVERY_SECONDS: Final = 30.0
+TRACEPARENT: Final = "traceparent"
+REQUEST_ID: Final = "request_id"
+
+
+def build_celery(settings: Settings, include: list[str] | None = None) -> Celery:
+    """A Celery app on the Redis broker. Results are not stored: the row holds the outcome."""
+    app = Celery(
+        "synapse",
+        broker=settings.redis_url.get_secret_value(),
+        include=include,
+        set_as_current=False,
+    )
+    app.conf.update(
+        task_default_queue=DEFAULT_QUEUE,
+        task_routes={MAP_BUILD_TASK: {"queue": MAP_QUEUE}},
+        task_acks_late=True,
+        task_reject_on_worker_lost=True,
+        task_ignore_result=True,
+        task_serializer="json",
+        accept_content=["json"],
+        worker_prefetch_multiplier=1,
+        broker_connection_retry_on_startup=True,
+        beat_schedule={
+            "sweep-jobs": {
+                "task": SWEEP_TASK,
+                "schedule": SWEEP_EVERY_SECONDS,
+                "options": {"queue": DEFAULT_QUEUE},
+            }
+        },
+        enable_utc=True,
+        timezone="UTC",
+    )
+    return app
+
+
+def trace_headers() -> dict[str, str]:
+    """The current trace context and request id, as stored on a job row and sent with it."""
+    carrier: dict[str, str] = {}
+    propagate.inject(carrier)
+    headers = {k: v for k, v in carrier.items() if k == TRACEPARENT}
+    request_id = structlog.contextvars.get_contextvars().get(REQUEST_ID)
+    if isinstance(request_id, str):
+        headers[REQUEST_ID] = request_id
+    return headers
+
+
+def send(
+    app: Celery,
+    task: str,
+    row_id: UUID,
+    *,
+    queue: str,
+    traceparent: str | None,
+    request_id: str | None,
+) -> None:
+    """Send the message for one job row. Call it only after the row's transaction committed."""
+    headers = {
+        key: value for key, value in ((TRACEPARENT, traceparent), (REQUEST_ID, request_id)) if value
+    }
+    app.send_task(task, args=[str(row_id)], queue=queue, headers=headers)
+
+
+async def send_async(app: Celery, task: str, row_id: UUID, **kwargs: Any) -> None:
+    """`send` off the event loop (the broker client blocks)."""
+    await asyncio.to_thread(send, app, task, row_id, **kwargs)
+
+
+def attach_trace(headers: Mapping[str, Any] | None) -> object:
+    """Make the trace in a message's headers the current context; returns the token to detach."""
+    carrier = {k: str(v) for k, v in (headers or {}).items() if k == TRACEPARENT and v}
+    return context.attach(propagate.extract(carrier))
+
+
+def detach_trace(token: object) -> None:
+    context.detach(token)  # type: ignore[arg-type]

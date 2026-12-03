@@ -24,14 +24,18 @@ REDIS_SCHEMES = ("redis://", "rediss://")
 APP_ROLE = "synapse_app"
 MIGRATE_ROLE = "synapse_migrate"
 CONTENT_ROLE = "synapse_content"
+SCHED_ROLE = "synapse_sched"
 # The app must log in as the RLS-bound role, and migrations as the schema owner.
 _URL_ROLES = {
     "database_url": APP_ROLE,
     "migrate_database_url": MIGRATE_ROLE,
     "content_database_url": CONTENT_ROLE,
+    "sched_database_url": SCHED_ROLE,
 }
 
-OptionalUrl = Literal["migrate_database_url", "admin_database_url", "content_database_url"]
+OptionalUrl = Literal[
+    "migrate_database_url", "admin_database_url", "content_database_url", "sched_database_url"
+]
 InstanceMode = Literal["hosted", "self_host"]
 OAuthProviderName = Literal["github", "google"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
@@ -76,6 +80,13 @@ class Settings(BaseSettings):
     admin_database_url: SecretStr | None = None
     # Needed by workers that write the shared concept graph (role synapse_content, AD-22).
     content_database_url: SecretStr | None = None
+    # Needed by Beat sweepers, which find work through id-only views (role synapse_sched, AD-22).
+    sched_database_url: SecretStr | None = None
+    # A map build stops at the first of these limits (AD-10).
+    map_max_depth: int = Field(default=3, ge=1, le=6)
+    map_max_nodes: int = Field(default=40, ge=2, le=200)
+    # A build that has not finished by then fails (it holds the topic's one build slot).
+    map_build_timeout_seconds: int = Field(default=600, ge=10, le=3600)
     # Where the baked-in embedding model files live (set in the image); unset: fastembed default.
     embedding_cache_dir: str | None = None
     redis_url: SecretStr
@@ -140,7 +151,11 @@ class Settings(BaseSettings):
         return value
 
     @field_validator(
-        "database_url", "migrate_database_url", "admin_database_url", "content_database_url"
+        "database_url",
+        "migrate_database_url",
+        "admin_database_url",
+        "content_database_url",
+        "sched_database_url",
     )
     @classmethod
     def _is_asyncpg_url(cls, value: SecretStr | None, info: ValidationInfo) -> SecretStr | None:

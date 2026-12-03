@@ -1,0 +1,121 @@
+"""One event loop and one set of connections per worker process (AD-14).
+
+Celery runs a task as a plain function, so each task calls `runtime.run(...)`, which drives the
+process's single loop. Engines and Redis are created inside that loop on first use, so they are
+bound to it for the life of the process.
+"""
+
+import asyncio
+from collections.abc import Awaitable, Callable, Coroutine
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+
+from redis.asyncio import Redis
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import TimeoutError as RedisTimeoutError
+from sqlalchemy.exc import OperationalError
+
+from synapse.budget.config import load_budget_config
+from synapse.budget.service import Budgeter
+from synapse.graph.mapbuild import MapBuilder, sweep_expired
+from synapse.graph.service import ConceptWriter
+from synapse.platform.db import ContentDatabase, Database, SchedDatabase
+from synapse.platform.embedder import FastEmbedder
+from synapse.platform.llm.gateway import build_gateway
+from synapse.platform.settings import Settings, load_settings
+from synapse.platform.telemetry import configure_telemetry, instrument_engine
+
+# Infrastructure that may be back in a moment. Anything else is a bug and goes to Sentry.
+TRANSIENT: tuple[type[Exception], ...] = (
+    OSError,
+    OperationalError,
+    RedisConnectionError,
+    RedisTimeoutError,
+)
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+@dataclass(slots=True)
+class Resources:
+    builder: MapBuilder
+    sweep: Callable[[datetime], Awaitable[int]]
+    close: Callable[[], Coroutine[Any, Any, None]]
+
+
+class Runtime:
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self._runner = asyncio.Runner()
+        self._resources: Resources | None = None
+
+    def run[T](self, work: Coroutine[Any, Any, T]) -> T:
+        return self._runner.run(work)
+
+    async def resources(self) -> Resources:
+        if self._resources is None:
+            self._resources = self._build()
+        return self._resources
+
+    def _build(self) -> Resources:
+        settings = self.settings
+        database = Database(settings.database_url.get_secret_value())
+        content_db = ContentDatabase(settings.require("content_database_url"))
+        sched_db = SchedDatabase(settings.require("sched_database_url"))
+        for engine in (database.engine, content_db.engine, sched_db.engine):
+            instrument_engine(engine.sync_engine)
+        redis = Redis.from_url(settings.redis_url.get_secret_value())
+        budget = (
+            Budgeter(database, load_budget_config(settings.budgets_file), _now)
+            if settings.flags().budgets
+            else None
+        )
+        gateway = build_gateway(settings, budget=budget)
+        concepts = ConceptWriter(
+            content_db, FastEmbedder(settings.embedding_cache_dir), gateway, _now
+        )
+        builder = MapBuilder(
+            content_db=content_db,
+            redis=redis,
+            gateway=gateway,
+            concepts=concepts,
+            clock=_now,
+            max_depth=settings.map_max_depth,
+            max_nodes=settings.map_max_nodes,
+            deadline_seconds=settings.map_build_timeout_seconds,
+            transient=TRANSIENT,
+        )
+
+        async def sweep(now: datetime) -> int:
+            return await sweep_expired(
+                sched_db=sched_db, content_db=content_db, redis=redis, now=now
+            )
+
+        async def close() -> None:
+            await redis.aclose()
+            for db in (database, content_db, sched_db):
+                await db.dispose()
+
+        return Resources(builder, sweep, close)
+
+    def shutdown(self) -> None:
+        if self._resources is not None:
+            self._runner.run(self._resources.close())
+            self._resources = None
+        self._runner.close()
+
+
+_runtime: Runtime | None = None
+
+
+def get_runtime() -> Runtime:
+    """The process's runtime, made on first use (telemetry is set up once, here)."""
+    global _runtime  # one per worker process, like the loggers and tracer provider
+    if _runtime is None:
+        settings = load_settings()
+        configure_telemetry(settings)
+        _runtime = Runtime(settings)
+    return _runtime

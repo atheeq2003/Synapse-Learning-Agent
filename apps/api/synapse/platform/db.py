@@ -78,6 +78,32 @@ class ContentDatabase:
         await self.engine.dispose()
 
 
+@dataclass(frozen=True, slots=True)
+class SystemUnitOfWork:
+    """One read-only transaction for a sweeper. It sees id-only views and nothing user-owned."""
+
+    session: AsyncSession
+
+
+class SchedDatabase:
+    """Connects as `synapse_sched`, which can read only the id-only job views (AD-22)."""
+
+    def __init__(self, url: str, *, pool_size: int = 2, max_overflow: int = 2) -> None:
+        self.engine: AsyncEngine = create_async_engine(
+            url, pool_size=pool_size, max_overflow=max_overflow, pool_pre_ping=True
+        )
+        self._sessions = async_sessionmaker(self.engine, expire_on_commit=False)
+
+    @asynccontextmanager
+    async def system_tx(self) -> AsyncIterator[SystemUnitOfWork]:
+        """Commit when the body succeeds, roll back and re-raise when it fails."""
+        async with self._sessions() as session, session.begin():
+            yield SystemUnitOfWork(session=session)
+
+    async def dispose(self) -> None:
+        await self.engine.dispose()
+
+
 class Database:
     def __init__(self, url: str, *, pool_size: int = 5, max_overflow: int = 10) -> None:
         self.engine: AsyncEngine = create_async_engine(

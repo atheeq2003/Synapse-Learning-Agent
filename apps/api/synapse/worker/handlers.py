@@ -1,0 +1,39 @@
+"""What a job does, as plain async functions (the Celery wrappers in `tasks.py` call these).
+
+Each joins the trace carried in the message headers, so a worker's spans sit under the request
+that created the job (AD-16).
+"""
+
+from collections.abc import Awaitable, Callable, Mapping
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+import structlog
+from opentelemetry import trace
+
+from synapse.graph.mapbuild import MapBuilder, Outcome
+from synapse.platform.jobs import REQUEST_ID, attach_trace, detach_trace
+
+tracer = trace.get_tracer("synapse.worker")
+
+
+async def handle_map_build(
+    builder: MapBuilder, build_id: UUID, headers: Mapping[str, Any] | None
+) -> Outcome:
+    token = attach_trace(headers)
+    request_id = (headers or {}).get(REQUEST_ID)
+    bound = {REQUEST_ID: request_id} if isinstance(request_id, str) and request_id else {}
+    try:
+        with (
+            structlog.contextvars.bound_contextvars(**bound),
+            tracer.start_as_current_span("worker.map_build"),
+        ):
+            return await builder.run(build_id)
+    finally:
+        detach_trace(token)
+
+
+async def handle_sweep(sweep: Callable[[datetime], Awaitable[int]], now: datetime) -> int:
+    with tracer.start_as_current_span("worker.sweep"):
+        return await sweep(now)

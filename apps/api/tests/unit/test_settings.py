@@ -159,6 +159,8 @@ def test_unparsable_database_url_is_named_without_value(
         ("MIGRATE_DATABASE_URL", "synapse_migrate", "synapse_app"),
         ("CONTENT_DATABASE_URL", "synapse_content", "synapse_app"),
         ("CONTENT_DATABASE_URL", "synapse_content", "postgres"),
+        ("SCHED_DATABASE_URL", "synapse_sched", "synapse_app"),
+        ("SCHED_DATABASE_URL", "synapse_sched", "postgres"),
     ],
 )
 def test_database_url_must_use_its_role(
@@ -214,7 +216,8 @@ def test_bad_url_stops_startup_naming_it(
 
 
 @pytest.mark.parametrize(
-    "name", ["migrate_database_url", "admin_database_url", "content_database_url"]
+    "name",
+    ["migrate_database_url", "admin_database_url", "content_database_url", "sched_database_url"],
 )
 def test_require_names_the_missing_setting(env: pytest.MonkeyPatch, name: OptionalUrl) -> None:
     settings = load_settings()
@@ -566,3 +569,35 @@ def test_content_url_must_use_the_content_role_and_is_optional(env: pytest.Monke
     assert settings.require("content_database_url").startswith(
         "postgresql+asyncpg://synapse_content"
     )
+
+
+def test_sched_url_is_optional_and_map_limits_have_defaults(env: pytest.MonkeyPatch) -> None:
+    settings = load_settings()
+    assert settings.sched_database_url is None
+    assert (settings.map_max_depth, settings.map_max_nodes) == (3, 40)
+    assert settings.map_build_timeout_seconds == 600
+    env.setenv("MAP_BUILD_TIMEOUT_SECONDS", "90")
+    assert load_settings().map_build_timeout_seconds == 90
+    env.delenv("MAP_BUILD_TIMEOUT_SECONDS")
+    env.setenv("SCHED_DATABASE_URL", "postgresql+asyncpg://synapse_sched:pw@localhost/synapse")
+    env.setenv("MAP_MAX_DEPTH", "2")
+    env.setenv("MAP_MAX_NODES", "10")
+    settings = load_settings()
+    assert settings.require("sched_database_url").startswith("postgresql+asyncpg://synapse_sched")
+    assert (settings.map_max_depth, settings.map_max_nodes) == (2, 10)
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("MAP_MAX_DEPTH", "0"),
+        ("MAP_MAX_DEPTH", "7"),
+        ("MAP_MAX_NODES", "1"),
+        ("MAP_MAX_NODES", "x"),
+    ],
+)
+def test_map_limits_must_be_in_range(env: pytest.MonkeyPatch, name: str, value: str) -> None:
+    env.setenv(name, value)
+    with pytest.raises(SettingsError) as caught:
+        load_settings()
+    assert str(caught.value) == f"Cannot start: invalid settings: {name}. See .env.example."
