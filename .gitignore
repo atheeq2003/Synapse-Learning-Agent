@@ -29,3 +29,4 @@ htmlcov/
 .import_linter_cache/
 next-env.d.ts
 *.tsbuildinfo
+apps/api/.models/
