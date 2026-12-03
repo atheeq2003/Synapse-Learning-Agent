@@ -1,0 +1,17 @@
+# Monthly LLM spend per account, in whole micro-USD (1_000_000 = $1). Read at startup; a mistake
+# stops the API with one line naming it. Budgets apply only when the instance runs them
+# (hosted by default; FEATURE_BUDGETS overrides).
+plans:
+  free: { monthly_micro_usd: 500000 }
+  # Charged for shared content (maps, question banks) that belongs to no user.
+  instance: { monthly_micro_usd: 300000000 }
+
+# How a call's reservation is sized. The estimate is the prompt's input at its price plus the
+# output the prompt expects (`expected_output_tokens`, else its `max_tokens`) capped at
+# `output_cap_tokens`, so a small budget is not refused for a ceiling that is rarely reached.
+reservation:
+  output_cap_tokens: 2048
+  # A reservation not settled or released by then is released by the sweeper.
+  seconds: 900
+  # Input size guess: characters divided by this, rounded up (low means a larger estimate).
+  chars_per_token: 3
