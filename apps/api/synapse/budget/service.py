@@ -18,10 +18,13 @@ from opentelemetry import trace
 from synapse.audit.service import Actor, EventType, Result
 from synapse.audit.service import record as record_audit
 from synapse.budget import repository
-from synapse.budget.config import INSTANCE_PLAN, USER_PLAN, BudgetConfig
+from synapse.budget.config import INSTANCE_PLAN, USER_PLAN
+from synapse.budget.config import BudgetConfig as BudgetConfig  # re-exported for other modules
 from synapse.budget.core import rules
 from synapse.budget.core.rules import Balance
-from synapse.budget.errors import BreakerOpenError, BudgetExceededError, MapAllowanceExceededError
+from synapse.budget.errors import BreakerOpenError as BreakerOpenError  # re-exported
+from synapse.budget.errors import BudgetExceededError as BudgetExceededError  # re-exported
+from synapse.budget.errors import MapAllowanceExceededError
 from synapse.platform.db import Database, UnitOfWork
 from synapse.platform.ids import new_id
 from synapse.platform.llm.budget import INSTANCE_ACCOUNT, CallEstimate, Reservation
