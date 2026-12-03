@@ -1,0 +1,231 @@
+"""Serving a topic's map as server-sent events (AD-10).
+
+`open` runs inside the request's unit of work: it checks the topic is the caller's and decides
+what to send (a live build's Redis Stream, a map from Postgres, or a failure). `frames` is the
+async generator the response streams; it opens only short transactions of its own, none while it
+waits on Redis, so a slow client holds no database connection.
+
+A cached map never touches the worker or the model. A live build is read from `0-0` or after
+`Last-Event-ID`, with the entry id as the SSE `id`, so a reconnect gets no entry twice. When the
+build's stream is gone (its hour ran out) the client gets `map.reset` and a snapshot. The build
+row is the truth: on every quiet tick the stream checks it, so a terminal event that never
+reached Redis still ends the stream.
+"""
+
+import time
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass
+from typing import Any, Final, Literal
+from uuid import UUID
+
+import structlog
+from opentelemetry import trace
+from pydantic import ValidationError
+from redis.asyncio import Redis
+
+from synapse.errors import NotFoundError
+from synapse.graph import builds, topics
+from synapse.graph.core.dedup import name_key
+from synapse.graph.core.events import (
+    FailureCode,
+    MapDone,
+    MapEdge,
+    MapEvent,
+    MapFailed,
+    MapNode,
+    MapReset,
+    parse_event,
+    stream_key,
+)
+from synapse.graph.core.sse import FIRST_ENTRY, comment, frame, parse_last_event_id
+from synapse.graph.errors import TopicNotResolvedError
+from synapse.graph.service import resolve_concept
+from synapse.platform.db import Database, UnitOfWork
+from synapse.platform.telemetry.metrics import record_first_node
+
+log = structlog.get_logger("synapse.graph")
+tracer = trace.get_tracer("synapse.graph")
+
+PING_SECONDS: Final = 15.0
+# The Redis client used for blocking reads must wait longer than one block.
+READ_TIMEOUT_SECONDS: Final = PING_SECONDS + 15.0
+BATCH: Final = 100
+
+PlanKind = Literal["snapshot", "live", "failed"]
+
+
+@dataclass(frozen=True, slots=True)
+class Plan:
+    """What to send. `snapshot`: the map in Postgres (`reset` first when the client holds an
+    older view). `live`: the build's stream from `cursor`. `failed`: one `map.failed`."""
+
+    kind: PlanKind
+    user_id: UUID
+    cursor: str
+    build_id: UUID | None = None
+    base_map_id: UUID | None = None
+    reset: bool = False
+    code: FailureCode = "generation_failed"
+
+
+def _failure_code(value: str | None) -> FailureCode:
+    try:
+        return MapFailed.model_validate({"code": value}).code
+    except ValidationError:
+        return "generation_failed"
+
+
+def _text(value: Any) -> str:
+    return value.decode() if isinstance(value, bytes) else str(value)
+
+
+class _Writer:
+    """Turns events into frames and records the first-node metric once per stream."""
+
+    def __init__(self, started: float, clock: Callable[[], float]) -> None:
+        self._started = started
+        self._clock = clock
+        self._first_node_seen = False
+
+    def event(self, event: MapEvent, entry_id: str | None = None) -> str:
+        if isinstance(event, MapNode) and not self._first_node_seen:
+            self._first_node_seen = True
+            record_first_node(self._clock() - self._started)
+        return frame(event.type, event.model_dump_json(), entry_id)
+
+
+class MapStreamer:
+    def __init__(
+        self,
+        database: Database,
+        redis: Redis,
+        *,
+        ping_seconds: float = PING_SECONDS,
+        clock: Callable[[], float] = time.perf_counter,
+    ) -> None:
+        self._database = database
+        self._redis = redis
+        self._ping = ping_seconds
+        self._clock = clock
+
+    async def open(
+        self, uow: UnitOfWork, *, topic_id: UUID, last_event_id: str | None = None
+    ) -> Plan:
+        """Decide what to send. Raises `NotFoundError` for a topic that is not the caller's and
+        `TopicNotResolvedError` for one still waiting for a meaning."""
+        user_id = uow.scope.user_id
+        with tracer.start_as_current_span("graph.map_stream.open"):
+            topic = await topics.get(uow.session, topic_id, user_id)
+            if topic is None:
+                raise NotFoundError
+            if topic.concept_id is None:
+                raise TopicNotResolvedError
+            concept_id = await resolve_concept(uow.session, topic.concept_id)
+            last_id = parse_last_event_id(last_event_id)
+            latest = await builds.latest_build(uow.session, concept_id)
+            base_map_id = await builds.find_base_map(uow.session, concept_id)
+            cursor = last_id or FIRST_ENTRY
+            if latest is not None and latest.status == "running":
+                return Plan("live", user_id, cursor, build_id=latest.id)
+            if base_map_id is None:
+                code = _failure_code(latest.error_code) if latest is not None else "not_started"
+                return Plan("failed", user_id, cursor, code=code)
+            if (
+                last_id is not None
+                and latest is not None
+                and latest.base_map_id == base_map_id
+                and await self._redis.exists(stream_key(latest.id))
+            ):
+                # The client saw part of this build and its entries are still there: finish it.
+                return Plan("live", user_id, cursor, build_id=latest.id)
+            return Plan(
+                "snapshot", user_id, cursor, base_map_id=base_map_id, reset=last_id is not None
+            )
+
+    async def frames(self, plan: Plan, *, started: float) -> AsyncIterator[str]:
+        """The response body. The first thing out is a comment, before any lookup."""
+        writer = _Writer(started, self._clock)
+        yield comment("connected")
+        if plan.kind == "failed":
+            yield writer.event(MapFailed(code=plan.code))
+        elif plan.kind == "snapshot" and plan.base_map_id is not None:
+            async for chunk in self._snapshot(plan, plan.base_map_id, writer, reset=plan.reset):
+                yield chunk
+        elif plan.kind == "live" and plan.build_id is not None:
+            async for chunk in self._live(plan, plan.build_id, writer):
+                yield chunk
+
+    async def _snapshot(
+        self, plan: Plan, base_map_id: UUID, writer: _Writer, *, reset: bool
+    ) -> AsyncIterator[str]:
+        with tracer.start_as_current_span("graph.map_stream.snapshot"):
+            async with self._database.user_tx(plan.user_id) as uow:
+                nodes = await builds.snapshot_nodes(uow.session, base_map_id)
+                edges = await builds.snapshot_edges(uow.session, base_map_id)
+        if reset:
+            yield writer.event(MapReset())
+        for node in nodes:
+            yield writer.event(
+                MapNode(
+                    ref=name_key(node.name),
+                    name=node.name,
+                    description=node.description,
+                    depth=node.depth,
+                )
+            )
+        for src, dst in edges:
+            yield writer.event(MapEdge(src=name_key(src), dst=name_key(dst)))
+        yield writer.event(
+            MapDone(base_map_id=base_map_id, nodes=len(nodes), edges=len(edges), dropped_edges=[])
+        )
+
+    async def _live(self, plan: Plan, build_id: UUID, writer: _Writer) -> AsyncIterator[str]:
+        key = stream_key(build_id)
+        cursor = plan.cursor
+        while True:
+            batch = await self._read(key, cursor, block_ms=max(1, int(self._ping * 1000)))
+            if not batch:
+                yield comment("ping")
+                ended = await self._ended(plan.user_id, build_id)
+                if ended is None:
+                    continue
+                batch = await self._read(key, cursor, block_ms=None)
+                if not batch:
+                    async for chunk in self._from_row(plan, ended, writer):
+                        yield chunk
+                    return
+            for entry_id, event in batch:
+                cursor = entry_id
+                yield writer.event(event, entry_id)
+                if isinstance(event, MapDone | MapFailed):
+                    return
+
+    async def _read(
+        self, key: str, cursor: str, *, block_ms: int | None
+    ) -> list[tuple[str, MapEvent]]:
+        found = await self._redis.xread({key: cursor}, count=BATCH, block=block_ms)
+        batch: list[tuple[str, MapEvent]] = []
+        for _, entries in found or ():
+            for entry_id, data in entries:
+                body = data.get(b"data", data.get("data"))  # bytes unless the client decodes
+                try:
+                    batch.append((_text(entry_id), parse_event(_text(body))))
+                except (ValidationError, TypeError):
+                    log.warning("map_stream_entry_skipped", entry_id=_text(entry_id))
+        return batch
+
+    async def _ended(self, user_id: UUID, build_id: UUID) -> builds.BuildState | None:
+        """The build's row once it is no longer running, else None."""
+        async with self._database.user_tx(user_id) as uow:
+            state = await builds.build_state(uow.session, build_id)
+        return None if state is None or state.status == "running" else state
+
+    async def _from_row(
+        self, plan: Plan, state: builds.BuildState, writer: _Writer
+    ) -> AsyncIterator[str]:
+        log.info("map_stream_from_row", build_id=str(state.id), status=state.status)
+        if state.status == "done" and state.base_map_id is not None:
+            async for chunk in self._snapshot(plan, state.base_map_id, writer, reset=True):
+                yield chunk
+        else:
+            yield writer.event(MapFailed(code=_failure_code(state.error_code)))
