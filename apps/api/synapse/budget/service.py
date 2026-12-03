@@ -15,14 +15,17 @@ from uuid import UUID
 import structlog
 from opentelemetry import trace
 
+from synapse.audit.service import Actor, EventType, Result
+from synapse.audit.service import record as record_audit
 from synapse.budget import repository
 from synapse.budget.config import INSTANCE_PLAN, USER_PLAN, BudgetConfig
 from synapse.budget.core import rules
 from synapse.budget.core.rules import Balance
-from synapse.budget.errors import BudgetExceededError
+from synapse.budget.errors import BreakerOpenError, BudgetExceededError, MapAllowanceExceededError
 from synapse.platform.db import Database, UnitOfWork
 from synapse.platform.ids import new_id
 from synapse.platform.llm.budget import INSTANCE_ACCOUNT, CallEstimate, Reservation
+from synapse.platform.telemetry import metrics
 
 SWEEP_BATCH: Final = 100
 
@@ -35,6 +38,18 @@ class Usage:
     used_micro_usd: int
     limit_micro_usd: int
     resets_on: date
+
+
+@dataclass(frozen=True)
+class BreakerStatus:
+    is_open: bool
+    resets_at: datetime  # the next UTC midnight: when a new day starts at zero
+
+
+async def _day_limit(uow: UnitOfWork, config: BudgetConfig) -> int:
+    """Today's limit: the one an operator set, else the config value."""
+    override = await repository.read_limit(uow.session)
+    return config.breaker_daily_micro_usd if override is None else override
 
 
 def _kind(user_id: UUID) -> tuple[str, str]:
@@ -70,6 +85,15 @@ async def _reserve(
         output_per_mtok=estimate.output_per_mtok,
         knobs=config.knobs,
     )
+    # Lock order: the account row, then the day row (every writer does the same).
+    today = rules.day_start(now)
+    await repository.ensure_day(session, today, now)
+    day_settled, day_reserved = await repository.lock_day(session, today)
+    limit_today = await _day_limit(uow, config)
+    if rules.breaker_open(settled=day_settled, reserved=day_reserved, limit=limit_today):
+        metrics.set_breaker_state(True)
+        log.warning("breaker_refused", kind=kind)
+        raise BreakerOpenError(rules.next_day(today))
     balance = rules.roll(Balance(account.period, account.settled, account.reserved), period)
     if not rules.decide(balance, config.limit(account.plan), amount).allowed:
         log.info("budget_refused", kind=kind, amount_musd=amount)
@@ -93,6 +117,10 @@ async def _reserve(
         amount=amount,
         now=now,
         expires_at=rules.expires_at(now, config.knobs),
+    )
+    await repository.add_to_day(session, today, settled=0, reserved=amount, now=now)
+    metrics.set_breaker_state(
+        rules.breaker_open(settled=day_settled, reserved=day_reserved + amount, limit=limit_today)
     )
     log.info("budget_reserved", kind=kind, amount_musd=amount)
     return Reservation(id=reservation_id, account_user_id=user_id)
@@ -157,6 +185,9 @@ async def _close_hold(
     else:
         balance = rules.after_release(balance, reserved=held.amount)
         amount = held.amount
+    await _update_days(
+        uow, held, kind, actual, still_held="release" not in done, now=now, config=config
+    )
     await repository.save_account(
         session,
         id=account.id,
@@ -176,6 +207,36 @@ async def _close_hold(
         reservation_id=reservation_id,
     )
     return True
+
+
+async def _update_days(
+    uow: UnitOfWork,
+    held: repository.ReservationRow,
+    kind: str,
+    actual: int,
+    *,
+    still_held: bool,
+    now: datetime,
+    config: BudgetConfig,
+) -> None:
+    """Move the hold out of the day it was made on and add settled spend to today."""
+    session = uow.session
+    held_day = rules.day_start(held.created_at)
+    today = rules.day_start(now)
+    for day in sorted({held_day, today}):  # one order everywhere: no deadlock
+        await repository.ensure_day(session, day, now)
+        await repository.lock_day(session, day)
+    if still_held:
+        await repository.add_to_day(session, held_day, settled=0, reserved=-held.amount, now=now)
+    if kind == "settle":
+        await repository.add_to_day(session, today, settled=actual, reserved=0, now=now)
+        metrics.add_spend(actual)
+        settled, reserved = await repository.read_day(session, today)
+        metrics.set_breaker_state(
+            rules.breaker_open(
+                settled=settled, reserved=reserved, limit=await _day_limit(uow, config)
+            )
+        )
 
 
 async def usage(uow: UnitOfWork, *, now: datetime, config: BudgetConfig) -> Usage:
@@ -215,6 +276,49 @@ async def sweep(database: Database, *, now: datetime, config: BudgetConfig) -> i
                 )
         log.info("budget_swept", released=released, failed=failed)
         return released
+
+
+async def breaker_status(uow: UnitOfWork, *, now: datetime, config: BudgetConfig) -> BreakerStatus:
+    """Whether the instance's daily spend limit is reached right now (no lock, no write)."""
+    today = rules.day_start(now)
+    settled, reserved = await repository.read_day(uow.session, today)
+    limit = await _day_limit(uow, config)
+    return BreakerStatus(
+        is_open=rules.breaker_open(settled=settled, reserved=reserved, limit=limit),
+        resets_at=rules.next_day(today),
+    )
+
+
+async def claim_new_map(uow: UnitOfWork, *, now: datetime, config: BudgetConfig) -> None:
+    """Count one new uncached map against the caller's allowance for today (UTC). Raises
+    `MapAllowanceExceededError` with the reset time when the allowance is used up. Cached maps
+    never call this. The caller's transaction decides whether the claim is kept: roll it back
+    when the map is not started."""
+    today = rules.day_start(now)
+    with tracer.start_as_current_span("budget.claim_new_map"):
+        allowed = config.new_maps_per_day > 0 and await repository.claim_map(
+            uow.session,
+            user_id=uow.scope.user_id,
+            day=today,
+            per_day=config.new_maps_per_day,
+        )
+    if not allowed:
+        log.info("map_allowance_refused")
+        raise MapAllowanceExceededError(rules.next_day(today))
+    log.info("map_allowance_claimed")
+
+
+async def set_limit(uow: UnitOfWork, *, micro_usd: int, now: datetime) -> None:
+    """Set the instance's daily spend limit and record it as an operator action. Runs as the
+    migrate role (the app role cannot write `instance_settings`)."""
+    if micro_usd <= 0:
+        raise ValueError("the daily limit must be above zero")
+    with tracer.start_as_current_span("budget.set_limit"):
+        await repository.set_limit(uow.session, micro_usd, now)
+        await record_audit(
+            uow, EventType.BREAKER_LIMIT_SET, Actor.operator(), Result.SUCCESS, None, now=now
+        )
+    log.info("breaker_limit_set", limit_musd=micro_usd)
 
 
 class Budgeter:

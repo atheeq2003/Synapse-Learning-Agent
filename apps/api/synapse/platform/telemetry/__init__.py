@@ -12,6 +12,7 @@ from synapse.platform.telemetry.logs import (
     set_user_ref_secret,
     user_ref,
 )
+from synapse.platform.telemetry.metrics import configure_metrics
 from synapse.platform.telemetry.tracing import (
     configure_tracing,
     instrument_app,
@@ -42,5 +43,6 @@ def configure_telemetry(settings: Settings) -> None:
         return
     configure_logging(settings)
     configure_tracing(settings)
+    configure_metrics(settings)
     configure_sentry(settings)
     _configured = True

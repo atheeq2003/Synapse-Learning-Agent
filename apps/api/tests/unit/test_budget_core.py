@@ -1,5 +1,5 @@
 import random
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
 
@@ -120,3 +120,22 @@ def test_reserved_plus_settled_never_passes_the_limit_when_costs_match_estimates
                 balance = rules.after_release(balance, reserved=held)
         assert balance.used <= limit
         assert balance.reserved == sum(open_holds)
+
+
+def test_the_breaker_opens_at_the_limit_and_counts_holds() -> None:
+    assert not rules.breaker_open(settled=5, reserved=4, limit=10)
+    assert rules.breaker_open(settled=5, reserved=5, limit=10)  # reaching it opens it
+    assert rules.breaker_open(settled=11, reserved=0, limit=10)
+    assert rules.breaker_open(settled=0, reserved=10, limit=10)  # a hold counts
+
+
+def test_the_utc_day_boundary() -> None:
+    late = datetime(2026, 12, 3, 23, 59, 59, tzinfo=UTC)
+    assert rules.day_start(late) == date(2026, 12, 3)
+    assert rules.next_day(rules.day_start(late)) == datetime(2026, 12, 4, tzinfo=UTC)
+    assert rules.day_start(late + timedelta(seconds=1)) == date(2026, 12, 4)
+    # A time in another zone is read as its UTC day.
+    plus_five = timezone(timedelta(hours=5))
+    assert rules.day_start(datetime(2026, 12, 4, 3, 0, tzinfo=plus_five)) == date(2026, 12, 3)
+    assert rules.next_day(date(2026, 12, 31)) == datetime(2027, 1, 1, tzinfo=UTC)
+    assert rules.next_day(date(2028, 2, 28)) == datetime(2028, 2, 29, tzinfo=UTC)

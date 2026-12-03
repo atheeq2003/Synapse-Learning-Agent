@@ -15,7 +15,13 @@ from tests.integration.conftest import API, Stack, alembic_config
 pytestmark = pytest.mark.integration
 
 IDENTITY_TABLES = {"users", "email_tokens", "sessions", "oauth_accounts", "audit_events"}
-HEAD_TABLES = IDENTITY_TABLES | {"budget_accounts", "budget_ledger"}
+HEAD_TABLES = IDENTITY_TABLES | {
+    "budget_accounts",
+    "budget_ledger",
+    "budget_daily_totals",
+    "instance_settings",
+    "budget_map_allowance",
+}
 
 
 def ini() -> Config:

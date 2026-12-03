@@ -259,6 +259,7 @@ def test_rows_hold_no_email_raw_ip_or_text(api: Oauth) -> None:
         "occurred_at",
         "event_type",
         "actor_user_id",
+        "actor_kind",
         "result",
         "ip_hash",
     }
@@ -319,13 +320,13 @@ def test_a_user_sees_only_their_own_events(api: Oauth) -> None:
 def test_a_user_cannot_write_an_event_for_someone_else(api: Oauth) -> None:
     a, b = user_id_of(api, signed_up(api)), user_id_of(api, signed_up(api))
     insert = (
-        "INSERT INTO audit_events (id, occurred_at, event_type, actor_user_id, result) "
-        "VALUES (:id, now(), 'sign_in', :actor, 'success')"
+        "INSERT INTO audit_events (id, occurred_at, event_type, actor_user_id, actor_kind, result) "
+        "VALUES (:id, now(), 'sign_in', :actor, :kind, 'success')"
     )
     with pytest.raises(DBAPIError, match="row-level security"):
-        run_as_app(api, a, insert, id=uuid4(), actor=b)
-    run_as_app(api, a, insert, id=uuid4(), actor=a)  # their own
-    run_as_app(api, a, insert, id=uuid4(), actor=None)  # nobody's
+        run_as_app(api, a, insert, id=uuid4(), actor=b, kind="user")
+    run_as_app(api, a, insert, id=uuid4(), actor=a, kind="user")  # their own
+    run_as_app(api, a, insert, id=uuid4(), actor=None, kind="anonymous")  # nobody's
 
 
 @pytest.mark.parametrize(

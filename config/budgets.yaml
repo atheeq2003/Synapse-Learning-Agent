@@ -15,3 +15,11 @@ reservation:
   seconds: 900
   # Input size guess: characters divided by this, rounded up (low means a larger estimate).
   chars_per_token: 3
+
+# The whole instance's spend a UTC day (reserved plus settled). At the limit, calls on the
+# instance key get `breaker_open` until the next UTC day or `synapse breaker set-limit`.
+breaker:
+  daily_micro_usd: 10000000
+
+# New uncached maps one user may start a UTC day. Cached maps are not counted.
+new_maps_per_day: 3

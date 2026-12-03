@@ -99,3 +99,22 @@ def after_settle(balance: Balance, *, reserved: int, actual: int, still_held: bo
 
 def after_release(balance: Balance, *, reserved: int) -> Balance:
     return Balance(balance.period, balance.settled, max(balance.reserved - reserved, 0))
+
+
+# --- Daily circuit breaker and the new-map allowance -------------------------------------------
+
+
+def day_start(now: datetime) -> date:
+    """The UTC day `now` falls in."""
+    return now.astimezone(UTC).date()
+
+
+def next_day(day: date) -> datetime:
+    """Midnight UTC that ends `day`: when the breaker and the allowance reset."""
+    return datetime(day.year, day.month, day.day, tzinfo=UTC) + timedelta(days=1)
+
+
+def breaker_open(*, settled: int, reserved: int, limit: int) -> bool:
+    """The breaker is open once the day's reserved plus settled total reaches the limit. The call
+    that crosses it was allowed, so overshoot is at most one call's estimate."""
+    return settled + reserved >= limit
