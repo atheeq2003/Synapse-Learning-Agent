@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { AppShell } from "@/components/app-shell";
+import { useNewTopic } from "@/components/new-topic-provider";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
@@ -12,7 +13,7 @@ type State =
   | { kind: "loading" }
   | { kind: "error" }
   | { kind: "signed-out" }
-  | { kind: "signed-in"; email: string };
+  | { kind: "signed-in"; email: string; emailConfirmed: boolean };
 
 /** `/`: the landing page when signed out, the app shell when signed in. */
 export function HomeScreen() {
@@ -25,7 +26,12 @@ export function HomeScreen() {
       .me()
       .then((result) => {
         if (!live) return;
-        if (result.ok) setState({ kind: "signed-in", email: result.data.email });
+        if (result.ok)
+          setState({
+            kind: "signed-in",
+            email: result.data.email,
+            emailConfirmed: result.data.email_confirmed,
+          });
         else setState({ kind: result.status === 401 ? "signed-out" : "error" });
       });
     return () => {
@@ -38,13 +44,16 @@ export function HomeScreen() {
     setAttempt((count) => count + 1);
   }
 
-  if (state.kind === "loading") return <div aria-busy="true" className="min-h-dvh bg-canvas" />;
+  if (state.kind === "loading")
+    return <div aria-busy="true" className="min-h-dvh bg-canvas" />;
 
   if (state.kind === "error") {
     return (
       <main className="flex min-h-dvh items-center justify-center bg-canvas p-6">
         <div className="space-y-4">
-          <p role="alert">Can&apos;t reach Synapse. Check your connection and try again.</p>
+          <p role="alert">
+            Can&apos;t reach Synapse. Check your connection and try again.
+          </p>
           <Button onClick={retry}>Try again</Button>
         </div>
       </main>
@@ -53,8 +62,13 @@ export function HomeScreen() {
 
   if (state.kind === "signed-in") {
     return (
-      <AppShell email={state.email} onSignedOut={() => setState({ kind: "signed-out" })}>
+      <AppShell
+        email={state.email}
+        emailConfirmed={state.emailConfirmed}
+        onSignedOut={() => setState({ kind: "signed-out" })}
+      >
         <h1 className="font-display text-display">Dashboard</h1>
+        <DashboardEmptyState />
       </AppShell>
     );
   }
@@ -67,8 +81,8 @@ export function HomeScreen() {
       <div className="max-w-xl space-y-6">
         <h1 className="font-display text-display">Synapse</h1>
         <p className="text-chat-body">
-          Type a topic. Get a map of what you need to know first, a tutor for the gaps and reviews
-          scheduled by code. Open source.
+          Type a topic. Get a map of what you need to know first, a tutor for
+          the gaps and reviews scheduled by code. Open source.
         </p>
         <div className="flex gap-3">
           <Button asChild>
@@ -80,5 +94,18 @@ export function HomeScreen() {
         </div>
       </div>
     </main>
+  );
+}
+
+/** No topics yet: the dashboard offers the one thing to do. */
+function DashboardEmptyState() {
+  const { openNewTopic } = useNewTopic();
+  return (
+    <section className="mt-6 max-w-md space-y-3">
+      <p className="text-chat-body">
+        Type a topic to see what stands between you and it.
+      </p>
+      <Button onClick={openNewTopic}>New topic</Button>
+    </section>
   );
 }
