@@ -438,6 +438,8 @@ def harness_client(
         api = Api(client, mailer, app.state.settings, stack)
         fake_oauth.install(api)
         topic_fakes.install(app, topic_fakes.answers(*TWO_SENSES))
-        yield api
-        # A topic typed in a test queues a build nobody runs; leave none for the sweeper tests.
-        api.owner("DELETE FROM map_builds WHERE status = 'running'")
+        try:
+            yield api
+        finally:
+            # A topic typed in a test queues a build nobody runs; leave none for the sweeper tests.
+            api.owner("DELETE FROM map_builds WHERE status = 'running'")

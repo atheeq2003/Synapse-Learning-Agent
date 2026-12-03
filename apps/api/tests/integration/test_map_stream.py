@@ -1,6 +1,7 @@
 """`GET /v1/topics/{id}/map/stream` and the new-topic start, through the real app on real
 Postgres and Redis. A worker is not run: its Redis entries are written by the test."""
 
+import dataclasses
 import json
 import threading
 from collections.abc import Callable, Iterator
@@ -69,13 +70,25 @@ def redis(stack: Stack) -> Iterator[Redis]:
 
 @pytest.fixture
 def reader() -> Iterator[InMemoryMetricReader]:
-    saved = (metrics._provider, metrics._state, metrics._spend, metrics._topic_resolve)
-    saved_first = metrics._first_node
+    saved = (
+        metrics._provider,
+        metrics._state,
+        metrics._spend,
+        metrics._topic_resolve,
+        metrics._first_node,
+    )
     memory = InMemoryMetricReader()
     metrics.install(MeterProvider(metric_readers=[memory]))
-    yield memory
-    metrics._provider, metrics._state, metrics._spend, metrics._topic_resolve = saved
-    metrics._first_node = saved_first
+    try:
+        yield memory
+    finally:
+        (
+            metrics._provider,
+            metrics._state,
+            metrics._spend,
+            metrics._topic_resolve,
+            metrics._first_node,
+        ) = saved
 
 
 def first_node_count(reader: InMemoryMetricReader) -> int:
@@ -193,10 +206,24 @@ def end_build(api: Api, build_id: UUID, *, status: str, base_map_id: UUID | None
     )
 
 
+_TIMERS: list[threading.Timer] = []
+
+
 def later(seconds: float, call: Callable[[], None]) -> threading.Timer:
     timer = threading.Timer(seconds, call)
+    _TIMERS.append(timer)
     timer.start()
     return timer
+
+
+@pytest.fixture(autouse=True)
+def stop_timers() -> Iterator[None]:
+    """A test that fails early must not leave a timer writing after it ended."""
+    yield
+    while _TIMERS:
+        timer = _TIMERS.pop()
+        timer.cancel()
+        timer.join()
 
 
 def quick_pings(api: Api, seconds: float = 0.1) -> None:
@@ -456,6 +483,111 @@ def test_matrix_a_topic_waiting_for_a_meaning_has_no_stream(api: Api, user: User
     topic = api.client.post("/v1/topics", json={"text": "thing"}, headers=user.headers()).json()
     response = api.client.get(f"/v1/topics/{topic['topic_id']}/map/stream", headers=user.headers())
     assert (response.status_code, response.json()["code"]) == (409, "topic_not_resolved")
+
+
+def test_a_snapshot_has_only_prerequisite_edges_among_the_maps_own_nodes(
+    api: Api, user: User, celery: FakeCelery
+) -> None:
+    name = unique("Edge filter")
+    root = concept_row(api, name)
+    map_id = base_map(api, root, name, unique("Edge filter prerequisite"))
+    outside = concept_row(api, unique("Not on the map"))
+    (on_map,) = api.owner(
+        "SELECT concept_id FROM base_map_nodes WHERE base_map_id = :m AND depth = 1", m=map_id
+    )
+    for src, dst, kind in (
+        (outside, root, "prerequisite_of"),  # leaves the map: an end is not a node of it
+        (root, outside, "prerequisite_of"),
+        (root, on_map[0], "similar_to"),  # both ends on the map, but not a prerequisite
+    ):
+        api.owner(
+            "INSERT INTO edges (id, src_id, dst_id, type, created_at)"
+            " VALUES (:id, :s, :d, :t, now())",
+            id=uuid4(),
+            s=src,
+            d=dst,
+            t=kind,
+        )
+    topic = new_topic(api, user, name)
+    got = events(sse(api, user, topic["topic_id"])[0])
+    assert [e["event"] for e in got].count("map.edge") == 1
+    assert got[-1]["data"]["edges"] == 1
+
+
+def test_a_finished_build_whose_stream_expired_sends_a_reset_without_waiting(
+    api: Api, user: User, celery: FakeCelery
+) -> None:
+    quick_pings(api, 30)  # a wait on the vanished stream would last one ping, far past the test
+    topic = new_topic(api, user, unique("Expired build"))
+    build_id = build_of(api, topic["concept_id"])
+    map_id = base_map(api, UUID(topic["concept_id"]), "x", unique("Expired build prerequisite"))
+    end_build(api, build_id, status="done", base_map_id=map_id)  # and no Redis stream at all
+    body, _ = sse(api, user, topic["topic_id"], last_id="1-0")
+    got = events(body)
+    assert got[0]["event"] == "map.reset"
+    assert got[-1]["event"] == "map.done" and ": ping" not in body
+
+
+def test_an_entry_that_does_not_parse_is_skipped_and_the_stream_goes_on(
+    api: Api, user: User, celery: FakeCelery, redis: Redis
+) -> None:
+    quick_pings(api, 0.1)
+    topic = new_topic(api, user, unique("Poisoned"))
+    build_id = build_of(api, topic["concept_id"])
+    put(redis, build_id, ("1-0", node("Root")))
+    redis.xadd(stream_key(build_id), {"type": "map.node", "data": "not json"}, id="2-0")
+    timer = later(0.4, lambda: put(redis, build_id, ("3-0", done())))
+    body, _ = sse(api, user, topic["topic_id"])
+    timer.join()
+    assert [(e["id"], e["event"]) for e in events(body)] == [
+        ("1-0", "map.node"),
+        ("3-0", "map.done"),
+    ]
+    assert body.count(": ping") <= 6  # pings arrive on the interval, not in a busy loop
+    redis.delete(stream_key(build_id))
+
+
+@pytest.fixture
+def hosted(stack: Stack) -> Iterator[Api]:
+    yield from harness_client(stack, feature_budgets="true")
+
+
+def _topics_of(api: Api, user: User) -> int:
+    (row,) = api.owner("SELECT count(*) FROM user_topics WHERE user_id = :u", u=user.id)
+    return int(row[0])
+
+
+@pytest.mark.parametrize(
+    ("change", "status", "code"),
+    [
+        ({"new_maps_per_day": 0}, 429, "map_allowance_exceeded"),
+        ({"breaker_daily_micro_usd": 0}, 503, "breaker_open"),
+    ],
+)
+def test_a_new_topic_the_budget_refuses_is_not_stored(
+    hosted: Api, change: dict[str, int], status: int, code: str
+) -> None:
+    app: Any = hosted.client.app
+    app.state.budget_config = dataclasses.replace(app.state.budget_config, **change)
+    app.state.celery = celery = FakeCelery()
+    user = Harness(hosted).user(confirm=True)
+
+    name = unique("Refused")
+    install(app, answers(name))
+    response = hosted.client.post("/v1/topics", json={"text": name}, headers=user.headers())
+    assert (response.status_code, response.json()["code"]) == (status, code)
+    assert _topics_of(hosted, user) == 0 and celery.sent == []
+
+    a, b = unique("Refused (one)"), unique("Refused (two)")
+    install(app, answers(a, b))
+    waiting = hosted.client.post("/v1/topics", json={"text": "refused"}, headers=user.headers())
+    assert waiting.status_code == 200 and waiting.json()["map_status"] is None
+    picked = hosted.client.post(
+        f"/v1/topics/{waiting.json()['topic_id']}/sense", json={"index": 0}, headers=user.headers()
+    )
+    assert (picked.status_code, picked.json()["code"]) == (status, code)
+    assert celery.sent == []
+    assert hosted.owner("SELECT id FROM map_builds WHERE status = 'running'") == []
 
 
 def test_the_stream_needs_a_session(api: Api) -> None:

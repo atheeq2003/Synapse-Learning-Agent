@@ -35,7 +35,15 @@ def test_a_comment_is_one_line() -> None:
 
 
 @pytest.mark.parametrize(
-    ("event", "data", "entry_id"), [("a\nb", "{}", None), ("a", "x\ny", None), ("a", "{}", "1\n2")]
+    ("event", "data", "entry_id"),
+    [
+        ("a\nb", "{}", None),
+        ("a", "x\ny", None),
+        ("a", "{}", "1\n2"),
+        ("a\rb", "{}", None),
+        ("a", "x\ry", None),
+        ("a", "{}", "1\r2"),
+    ],
 )
 def test_a_frame_field_cannot_break_the_framing(
     event: str, data: str, entry_id: str | None
@@ -55,6 +63,10 @@ def test_a_frame_field_cannot_break_the_framing(
         ("a-b", None),
         ("1-2-3", None),
         ("1-0\nx", None),
+        ("18446744073709551615-18446744073709551615", "18446744073709551615-18446744073709551615"),
+        ("18446744073709551616-0", None),
+        ("0-18446744073709551616", None),
+        ("99999999999999999999-0", None),
     ],
 )
 def test_last_event_id_must_be_a_stream_entry_id(header: str | None, expected: str | None) -> None:
