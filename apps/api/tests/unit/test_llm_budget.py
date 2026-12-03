@@ -123,14 +123,26 @@ async def test_a_stream_closed_early_settles_the_cost_of_what_was_generated(root
     assert budget.events == [("reserve", None), ("settle", cost)]
 
 
-async def test_no_user_charges_the_instance_account(root: Path) -> None:
+async def test_shared_content_charges_the_instance_account(root: Path) -> None:
     budget = FakeBudget()
     gw = gateway(root, FakeRecorder(), FixtureAdapter({"plain@v1": "hi"}), budget=budget)
-    await gw.generate("plain@v1")
+    await gw.generate("plain@v1", shared=True)
     user = uuid4()
     await gw.generate("plain@v1", user_id=user)
     assert budget.accounts == [INSTANCE_ACCOUNT, user]
     assert isinstance(budget.accounts[1], UUID)
+
+
+async def test_a_call_must_name_its_account(root: Path) -> None:
+    budget = FakeBudget()
+    gw = gateway(root, FakeRecorder(), FixtureAdapter({"plain@v1": "hi"}), budget=budget)
+    with pytest.raises(ValueError, match="user_id"):
+        await gw.generate("plain@v1")
+    with pytest.raises(ValueError, match="user_id"):
+        await gw.generate("plain@v1", user_id=uuid4(), shared=True)
+    with pytest.raises(ValueError, match="user_id"):
+        _ = [piece async for piece in gw.stream("plain@v1")]
+    assert budget.events == []
 
 
 async def test_a_budget_that_fails_to_settle_does_not_fail_the_call(root: Path) -> None:

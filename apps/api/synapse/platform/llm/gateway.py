@@ -7,8 +7,9 @@ answer text. A call refused before it starts (unknown prompt, bad variables, pro
 records nothing.
 
 Order inside a call: load the prompt, choose role and model, reserve budget (when the instance
-runs budgets), start the span and the generation, call the adapter, compute cost from the price
-table, record, then settle that same cost (or release the hold when the call cost nothing).
+runs budgets; a call names `user_id`, or `shared=True` for shared content), start the
+span and the generation, call the adapter, compute cost from the price table, record,
+then settle that same cost (or release the hold when the call cost nothing).
 Reserve, call and settle are separate short transactions; none is open during the provider call.
 A call refused for budget starts nothing and records nothing. Other checks that must happen
 before the provider call (circuit breaker, key choice) belong in `_begin` too.
@@ -142,8 +143,13 @@ class _Call:
                 await port.release(reservation)
             else:
                 await port.settle(reservation, self.final_cost)
-        except Exception:
-            log.error("budget_close_failed", prompt_id=self.prompt.id)
+        except Exception as error:
+            log.error(
+                "budget_close_failed",
+                prompt_id=self.prompt.id,
+                reservation_id=str(reservation.id),
+                error_type=type(error).__name__,
+            )
 
     def fail(self, error: BaseException, usage: Usage | None = None) -> BaseException:
         """Record the failure; return what to raise: `error`, or a text-free stand-in for it."""
@@ -240,8 +246,11 @@ class LlmGateway:
         role: Role | None = None,
         user_ref: str | None = None,
         user_id: UUID | None = None,
+        shared: bool = False,
     ) -> LlmResult:
-        call, adapter = await self._begin(prompt_id, variables, messages, role, user_ref, user_id)
+        call, adapter = await self._begin(
+            prompt_id, variables, messages, role, user_ref, user_id, shared
+        )
         try:
             completion = await adapter.complete(call.request)
         except BaseException as error:
@@ -261,8 +270,11 @@ class LlmGateway:
         role: Role | None = None,
         user_ref: str | None = None,
         user_id: UUID | None = None,
+        shared: bool = False,
     ) -> AsyncGenerator[StreamPiece]:
-        call, adapter = await self._begin(prompt_id, variables, messages, role, user_ref, user_id)
+        call, adapter = await self._begin(
+            prompt_id, variables, messages, role, user_ref, user_id, shared
+        )
         parts: list[str] = []
         usage: Usage | None = None
         try:
@@ -300,9 +312,12 @@ class LlmGateway:
         role: Role | None = None,
         user_ref: str | None = None,
         user_id: UUID | None = None,
+        shared: bool = False,
     ) -> Structured[T]:
         """Call, then parse the answer into `model`. Invalid output is an error, never repaired."""
-        call, adapter = await self._begin(prompt_id, variables, messages, role, user_ref, user_id)
+        call, adapter = await self._begin(
+            prompt_id, variables, messages, role, user_ref, user_id, shared
+        )
         usage: Usage | None = None
         try:
             if call.prompt.output_model() is not model:
@@ -326,7 +341,11 @@ class LlmGateway:
         role: Role | None,
         user_ref: str | None,
         user_id: UUID | None,
+        shared: bool,
     ) -> tuple[_Call, Adapter]:
+        if self.budget is not None and (user_id is None) == (not shared):
+            # A forgotten user id must not quietly spend the shared instance budget.
+            raise ValueError("pass user_id for a user's call, or shared=True for shared content")
         prompt = self.prompts.get(prompt_id)
         chosen = role or prompt.meta.role
         spec = self.config.spec(chosen)
@@ -345,7 +364,7 @@ class LlmGateway:
         if self.budget is not None:
             price = self.config.price(spec.model)
             reservation = await self.budget.reserve(
-                user_id if user_id is not None else INSTANCE_ACCOUNT,  # no user: shared content
+                INSTANCE_ACCOUNT if user_id is None else user_id,
                 CallEstimate(
                     input_chars=len(request.system or "")
                     + sum(len(m.content) for m in request.messages),
