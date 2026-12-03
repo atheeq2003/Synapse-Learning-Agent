@@ -23,10 +23,15 @@ POSTGRES_SCHEME = "postgresql+asyncpg://"
 REDIS_SCHEMES = ("redis://", "rediss://")
 APP_ROLE = "synapse_app"
 MIGRATE_ROLE = "synapse_migrate"
+CONTENT_ROLE = "synapse_content"
 # The app must log in as the RLS-bound role, and migrations as the schema owner.
-_URL_ROLES = {"database_url": APP_ROLE, "migrate_database_url": MIGRATE_ROLE}
+_URL_ROLES = {
+    "database_url": APP_ROLE,
+    "migrate_database_url": MIGRATE_ROLE,
+    "content_database_url": CONTENT_ROLE,
+}
 
-OptionalUrl = Literal["migrate_database_url", "admin_database_url"]
+OptionalUrl = Literal["migrate_database_url", "admin_database_url", "content_database_url"]
 InstanceMode = Literal["hosted", "self_host"]
 OAuthProviderName = Literal["github", "google"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
@@ -69,6 +74,10 @@ class Settings(BaseSettings):
     # Needed only by `alembic` (migrate role) and `synapse roles bootstrap` (admin role).
     migrate_database_url: SecretStr | None = None
     admin_database_url: SecretStr | None = None
+    # Needed by workers that write the shared concept graph (role synapse_content, AD-22).
+    content_database_url: SecretStr | None = None
+    # Where the baked-in embedding model files live (set in the image); unset: fastembed default.
+    embedding_cache_dir: str | None = None
     redis_url: SecretStr
     # Telemetry. Log lines carry `user_ref` (an HMAC of the user id with this secret), never the id.
     user_ref_secret: SecretStr
@@ -130,7 +139,9 @@ class Settings(BaseSettings):
             raise PydanticCustomError("missing", "Field required")
         return value
 
-    @field_validator("database_url", "migrate_database_url", "admin_database_url")
+    @field_validator(
+        "database_url", "migrate_database_url", "admin_database_url", "content_database_url"
+    )
     @classmethod
     def _is_asyncpg_url(cls, value: SecretStr | None, info: ValidationInfo) -> SecretStr | None:
         if value is None:

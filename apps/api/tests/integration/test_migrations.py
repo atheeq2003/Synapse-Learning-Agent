@@ -15,12 +15,18 @@ from tests.integration.conftest import API, Stack, alembic_config
 pytestmark = pytest.mark.integration
 
 IDENTITY_TABLES = {"users", "email_tokens", "sessions", "oauth_accounts", "audit_events"}
+GRAPH_TABLES = {"concepts", "concept_aliases", "edges", "base_maps", "base_map_nodes"}
 HEAD_TABLES = IDENTITY_TABLES | {
     "budget_accounts",
     "budget_ledger",
     "budget_daily_totals",
     "instance_settings",
     "budget_map_allowance",
+    "concepts",
+    "concept_aliases",
+    "edges",
+    "base_maps",
+    "base_map_nodes",
 }
 
 
@@ -63,6 +69,7 @@ def test_identity_migration_downgrades_and_upgrades_on_a_fresh_database(stack: S
         app_url=with_database(stack.app_url, name),
         migrate_url=with_database(stack.migrate_url, name),
         redis_url=stack.redis_url,
+        content_url=with_database(stack.content_url, name),
     )
     try:
         asyncio.run(bootstrap_roles(fresh.settings()))
@@ -76,6 +83,9 @@ def test_identity_migration_downgrades_and_upgrades_on_a_fresh_database(stack: S
         assert asyncio.run(tables(fresh.migrate_url)) == {"users", "email_tokens"}
         command.upgrade(config, "head")
         assert asyncio.run(tables(fresh.migrate_url)) == HEAD_TABLES
+        command.downgrade(config, "0008")
+        assert asyncio.run(tables(fresh.migrate_url)) == HEAD_TABLES - GRAPH_TABLES
+        command.upgrade(config, "head")
         command.downgrade(config, "0001")
         assert asyncio.run(tables(fresh.migrate_url)) == set()
         command.upgrade(config, "head")

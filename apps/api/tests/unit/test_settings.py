@@ -157,6 +157,8 @@ def test_unparsable_database_url_is_named_without_value(
         ("DATABASE_URL", "synapse_app", ""),
         ("MIGRATE_DATABASE_URL", "synapse_migrate", "postgres"),
         ("MIGRATE_DATABASE_URL", "synapse_migrate", "synapse_app"),
+        ("CONTENT_DATABASE_URL", "synapse_content", "synapse_app"),
+        ("CONTENT_DATABASE_URL", "synapse_content", "postgres"),
     ],
 )
 def test_database_url_must_use_its_role(
@@ -211,7 +213,9 @@ def test_bad_url_stops_startup_naming_it(
     assert "canary" not in err
 
 
-@pytest.mark.parametrize("name", ["migrate_database_url", "admin_database_url"])
+@pytest.mark.parametrize(
+    "name", ["migrate_database_url", "admin_database_url", "content_database_url"]
+)
 def test_require_names_the_missing_setting(env: pytest.MonkeyPatch, name: OptionalUrl) -> None:
     settings = load_settings()
     with pytest.raises(SettingsError) as caught:
@@ -553,3 +557,12 @@ def test_llm_settings_are_optional_and_the_key_stays_secret(env: pytest.MonkeyPa
     assert settings.langfuse_public_key is None
     env.setenv("ANTHROPIC_API_KEY", "sk-ant-canary")
     assert "canary" not in repr(load_settings())
+
+
+def test_content_url_must_use_the_content_role_and_is_optional(env: pytest.MonkeyPatch) -> None:
+    assert load_settings().content_database_url is None
+    env.setenv("CONTENT_DATABASE_URL", "postgresql+asyncpg://synapse_content:pw@localhost/synapse")
+    settings = load_settings()
+    assert settings.require("content_database_url").startswith(
+        "postgresql+asyncpg://synapse_content"
+    )

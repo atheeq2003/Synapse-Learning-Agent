@@ -6,7 +6,7 @@ from tests.integration.conftest import Stack
 
 pytestmark = pytest.mark.integration
 
-ALL_OK = {"postgres": "ok", "redis": "ok", "schema": "ok"}
+ALL_OK = {"postgres": "ok", "redis": "ok", "schema": "ok", "embedding": "ok"}
 CLOSED_POSTGRES = "postgresql+asyncpg://synapse_app:pw@127.0.0.1:1/synapse"
 CLOSED_REDIS = "redis://127.0.0.1:1/0"
 
@@ -26,13 +26,13 @@ def test_livez_is_ok(stack: Stack) -> None:
 
 
 def test_postgres_down_is_not_ready(stack: Stack) -> None:
-    checks = {"postgres": "fail", "redis": "ok", "schema": "fail"}
+    checks = {"postgres": "fail", "redis": "ok", "schema": "fail", "embedding": "fail"}
     status = get(stack, "/readyz", database_url=CLOSED_POSTGRES)
     assert status == (503, {"status": "fail", "release": "dev", "checks": checks})
 
 
 def test_redis_down_is_not_ready_but_alive(stack: Stack) -> None:
-    checks = {"postgres": "ok", "redis": "fail", "schema": "ok"}
+    checks = {"postgres": "ok", "redis": "fail", "schema": "ok", "embedding": "ok"}
     assert get(stack, "/readyz", redis_url=CLOSED_REDIS) == (
         503,
         {"status": "fail", "release": "dev", "checks": checks},
@@ -46,7 +46,12 @@ def test_schema_behind_head_is_not_ready(stack: Stack) -> None:
         app.state.schema_head = "9999"  # as if a newer migration shipped but was not applied
         response = client.get("/readyz")
     assert response.status_code == 503
-    assert response.json()["checks"] == {"postgres": "ok", "redis": "ok", "schema": "fail"}
+    assert response.json()["checks"] == {
+        "postgres": "ok",
+        "redis": "ok",
+        "schema": "fail",
+        "embedding": "ok",
+    }
 
 
 def test_readyz_is_at_the_root_not_under_v1(stack: Stack) -> None:

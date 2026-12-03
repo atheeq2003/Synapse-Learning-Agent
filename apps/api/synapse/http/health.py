@@ -14,6 +14,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from synapse.http.effects import effects
+from synapse.platform.embedder import EMBEDDING_DIM, EMBEDDING_MODEL
 
 CHECK_TIMEOUT_SECONDS = 2.0
 
@@ -26,6 +27,7 @@ log = structlog.get_logger("synapse.health")
 class _Database(Protocol):
     async def ping(self) -> bool: ...
     async def schema_revision(self) -> str | None: ...
+    async def embedding_config(self) -> tuple[str, int] | None: ...
 
 
 class _Redis(Protocol):
@@ -33,7 +35,10 @@ class _Redis(Protocol):
 
 
 async def readiness(
-    database: _Database, redis: _Redis, schema_head: str | None
+    database: _Database,
+    redis: _Redis,
+    schema_head: str | None,
+    embedding: tuple[str, int] = (EMBEDDING_MODEL, EMBEDDING_DIM),
 ) -> dict[str, Status]:
     async def redis_ok() -> bool:
         return bool(await redis.ping())  # type: ignore[misc]
@@ -41,7 +46,16 @@ async def readiness(
     async def schema_ok() -> bool:
         return schema_head is not None and await database.schema_revision() == schema_head
 
-    probes = {"postgres": database.ping, "redis": redis_ok, "schema": schema_ok}
+    async def embedding_ok() -> bool:
+        # Vectors from two models must never share a column (AD-9).
+        return await database.embedding_config() == embedding
+
+    probes = {
+        "postgres": database.ping,
+        "redis": redis_ok,
+        "schema": schema_ok,
+        "embedding": embedding_ok,
+    }
     results = await asyncio.gather(*(_check(name, probe) for name, probe in probes.items()))
     return dict(zip(probes, results, strict=True))
 

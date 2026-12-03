@@ -104,7 +104,7 @@ def test_bootstrap_success_prints_one_line(
     assert main(["roles", "bootstrap"]) == 0
     assert len(seen) == 1
     assert capsys.readouterr().out.splitlines() == [
-        "Roles synapse_app and synapse_migrate are ready."
+        "Roles synapse_app, synapse_migrate and synapse_content are ready."
     ]
 
 
