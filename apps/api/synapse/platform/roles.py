@@ -23,6 +23,7 @@ from synapse.platform.settings import (
     APP_ROLE,
     CONTENT_ROLE,
     MIGRATE_ROLE,
+    SCHED_ROLE,
     Settings,
     SettingsError,
 )
@@ -31,6 +32,7 @@ __all__ = [
     "APP_ROLE",
     "CONTENT_ROLE",
     "MIGRATE_ROLE",
+    "SCHED_ROLE",
     "bootstrap_roles",
     "role_login",
     "scram_verifier",
@@ -51,6 +53,7 @@ _SCHEMA_STATEMENTS = (
     text("SELECT 'REVOKE ALL ON SCHEMA public FROM PUBLIC'"),
     text("SELECT format('GRANT USAGE ON SCHEMA public TO %I', CAST(:app AS text))"),
     text("SELECT format('GRANT USAGE ON SCHEMA public TO %I', CAST(:content AS text))"),
+    text("SELECT format('GRANT USAGE ON SCHEMA public TO %I', CAST(:sched AS text))"),
 )
 
 
@@ -93,13 +96,24 @@ async def bootstrap_roles(settings: Settings) -> None:
             "CONTENT_DATABASE_URL",
             CONTENT_ROLE,
         )
+    if settings.sched_database_url is None:
+        sched = RoleLogin(name=SCHED_ROLE, password=secrets.token_urlsafe(32))
+    else:
+        sched = role_login(
+            settings.sched_database_url.get_secret_value(), "SCHED_DATABASE_URL", SCHED_ROLE
+        )
     engine = create_async_engine(admin_url, poolclass=NullPool)
     try:
         async with engine.begin() as connection:
             await connection.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS vector")
-            for login in (migrate, app, content):
+            for login in (migrate, app, content, sched):
                 await _upsert_role(connection, login)
-            names = {"app": app.name, "migrate": migrate.name, "content": content.name}
+            names = {
+                "app": app.name,
+                "migrate": migrate.name,
+                "content": content.name,
+                "sched": sched.name,
+            }
             for build in _SCHEMA_STATEMENTS:
                 await _run_built(connection, build, names)
     finally:

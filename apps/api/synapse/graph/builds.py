@@ -1,0 +1,235 @@
+"""SQL for `map_builds` and the base-map tables a build writes (AD-10, AD-14).
+
+Reads work in any unit of work. The app role may only insert a row; everything else is the
+content role, and `expired_ids` reads the id-only `pending_jobs` view as the scheduler role.
+"""
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Final
+from uuid import UUID
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+_BASE_MAP: Final = text(
+    "SELECT id FROM base_maps WHERE root_concept_id = :concept ORDER BY created_at DESC LIMIT 1"
+)
+_ACTIVE: Final = text(
+    "SELECT id FROM map_builds WHERE topic_concept_id = :concept AND status = 'running'"
+)
+# The key's number counts earlier builds of the concept, so a retry after a failure is a new job.
+# A clash on the key or on the one-running index writes nothing.
+_INSERT: Final = text(
+    """
+    INSERT INTO map_builds
+        (id, topic_concept_id, status, idempotency_key, lease_until, traceparent, request_id,
+         created_at)
+    SELECT :id, CAST(:concept AS uuid), 'running',
+           'map:' || CAST(:concept AS text) || ':'
+               || (SELECT count(*) FROM map_builds WHERE topic_concept_id = CAST(:concept AS uuid)),
+           :lease_until, :traceparent, :request_id, :now
+    ON CONFLICT DO NOTHING RETURNING id
+    """
+)
+_CLAIM: Final = text(
+    """
+    UPDATE map_builds SET lease_token = :token, lease_until = :lease_until
+    WHERE id = :id AND status = 'running' AND (lease_token IS NULL OR lease_until < :now)
+    RETURNING topic_concept_id
+    """
+)
+# A worker that hit a passing infrastructure error hands the row back so the retry can take it.
+_RELEASE: Final = text(
+    """
+    UPDATE map_builds SET lease_token = NULL, lease_until = :lease_until
+    WHERE id = :id AND status = 'running' AND lease_token = :token RETURNING id
+    """
+)
+_RENEW: Final = text(
+    """
+    UPDATE map_builds SET lease_until = :lease_until
+    WHERE id = :id AND status = 'running' AND lease_token = :token AND lease_until > :now
+    RETURNING id
+    """
+)
+_FENCE: Final = text(
+    """
+    SELECT id FROM map_builds
+    WHERE id = :id AND status = 'running' AND lease_token = :token AND lease_until > :now
+    FOR UPDATE
+    """
+)
+_DONE: Final = text(
+    "UPDATE map_builds SET status = 'done', base_map_id = :base_map_id, ended_at = :now"
+    " WHERE id = :id"
+)
+_FAIL: Final = text(
+    """
+    UPDATE map_builds SET status = 'failed', error_code = :code, ended_at = :now
+    WHERE id = :id AND status = 'running' AND lease_token = :token RETURNING id
+    """
+)
+_FAIL_EXPIRED: Final = text(
+    """
+    UPDATE map_builds SET status = 'failed', error_code = 'lease_expired', ended_at = :now
+    WHERE id = :id AND status = 'running' AND lease_until < :now RETURNING id
+    """
+)
+_EXPIRED: Final = text(
+    "SELECT id FROM pending_jobs WHERE kind = 'map_build' AND lease_until < :now"
+    " ORDER BY lease_until LIMIT :limit"
+)
+_CONCEPT: Final = text("SELECT name FROM concepts WHERE id = :id")
+_INSERT_MAP: Final = text(
+    """
+    INSERT INTO base_maps (id, root_concept_id, prompt_id, model, policy_version, created_at)
+    VALUES (:id, :root, :prompt_id, :model, :policy_version, :now)
+    """
+)
+_INSERT_NODE: Final = text(
+    "INSERT INTO base_map_nodes (base_map_id, concept_id, depth, position)"
+    " VALUES (:base_map_id, :concept_id, :depth, :position)"
+)
+_NODE_COUNT: Final = text("SELECT count(*) FROM base_map_nodes WHERE base_map_id = :id")
+
+
+@dataclass(frozen=True, slots=True)
+class Claimed:
+    concept_id: UUID
+    name: str
+
+
+async def find_base_map(session: AsyncSession, concept_id: UUID) -> UUID | None:
+    return await session.scalar(_BASE_MAP, {"concept": concept_id})  # type: ignore[no-any-return]
+
+
+async def active_build(session: AsyncSession, concept_id: UUID) -> UUID | None:
+    return await session.scalar(_ACTIVE, {"concept": concept_id})  # type: ignore[no-any-return]
+
+
+async def insert_build(
+    session: AsyncSession,
+    *,
+    build_id: UUID,
+    concept_id: UUID,
+    lease_until: datetime,
+    traceparent: str | None,
+    request_id: str | None,
+    now: datetime,
+) -> bool:
+    """True when the row was written; false when a build of this concept is already running."""
+    row = await session.scalar(
+        _INSERT,
+        {
+            "id": build_id,
+            "concept": concept_id,
+            "lease_until": lease_until,
+            "traceparent": traceparent,
+            "request_id": request_id,
+            "now": now,
+        },
+    )
+    return row is not None
+
+
+async def claim(
+    session: AsyncSession, build_id: UUID, token: UUID, lease_until: datetime, now: datetime
+) -> Claimed | None:
+    """Take a running build that is untaken or whose holder's lease ran out (a worker that died).
+
+    None when it is done, failed or held by a live lease.
+    """
+    concept_id = await session.scalar(
+        _CLAIM, {"id": build_id, "token": token, "lease_until": lease_until, "now": now}
+    )
+    if concept_id is None:
+        return None
+    return Claimed(concept_id, str(await session.scalar(_CONCEPT, {"id": concept_id})))
+
+
+async def release(
+    session: AsyncSession, build_id: UUID, token: UUID, lease_until: datetime
+) -> bool:
+    row = await session.scalar(
+        _RELEASE, {"id": build_id, "token": token, "lease_until": lease_until}
+    )
+    return row is not None
+
+
+async def renew(
+    session: AsyncSession, build_id: UUID, token: UUID, lease_until: datetime, now: datetime
+) -> bool:
+    row = await session.scalar(
+        _RENEW, {"id": build_id, "token": token, "lease_until": lease_until, "now": now}
+    )
+    return row is not None
+
+
+async def hold(session: AsyncSession, build_id: UUID, token: UUID, now: datetime) -> bool:
+    """Lock the row if this worker still owns an unexpired lease (the commit's fence)."""
+    row = await session.scalar(_FENCE, {"id": build_id, "token": token, "now": now})
+    return row is not None
+
+
+async def mark_done(
+    session: AsyncSession, build_id: UUID, base_map_id: UUID, now: datetime
+) -> None:
+    await session.execute(_DONE, {"id": build_id, "base_map_id": base_map_id, "now": now})
+
+
+async def mark_failed(
+    session: AsyncSession, build_id: UUID, token: UUID, code: str, now: datetime
+) -> bool:
+    row = await session.scalar(_FAIL, {"id": build_id, "token": token, "code": code, "now": now})
+    return row is not None
+
+
+async def fail_expired(session: AsyncSession, build_id: UUID, now: datetime) -> bool:
+    return await session.scalar(_FAIL_EXPIRED, {"id": build_id, "now": now}) is not None
+
+
+async def expired_ids(session: AsyncSession, now: datetime, limit: int) -> list[UUID]:
+    result = await session.execute(_EXPIRED, {"now": now, "limit": limit})
+    return [row.id for row in result]
+
+
+async def insert_base_map(
+    session: AsyncSession,
+    *,
+    base_map_id: UUID,
+    root: UUID,
+    prompt_id: str,
+    model: str,
+    policy_version: str,
+    now: datetime,
+) -> None:
+    await session.execute(
+        _INSERT_MAP,
+        {
+            "id": base_map_id,
+            "root": root,
+            "prompt_id": prompt_id,
+            "model": model,
+            "policy_version": policy_version,
+            "now": now,
+        },
+    )
+
+
+async def insert_node(
+    session: AsyncSession, *, base_map_id: UUID, concept_id: UUID, depth: int, position: int
+) -> None:
+    await session.execute(
+        _INSERT_NODE,
+        {
+            "base_map_id": base_map_id,
+            "concept_id": concept_id,
+            "depth": depth,
+            "position": position,
+        },
+    )
+
+
+async def node_count(session: AsyncSession, base_map_id: UUID) -> int:
+    return int(await session.scalar(_NODE_COUNT, {"id": base_map_id}) or 0)
