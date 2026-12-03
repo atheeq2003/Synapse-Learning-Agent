@@ -110,6 +110,22 @@ def _topic_of_a(api: Api, a: User) -> dict[str, Any]:
     return {"topic_id": response.json()["topic_id"]}
 
 
+def _mapped_topic_of_a(api: Api, a: User) -> dict[str, Any]:
+    """A resolved topic whose build already failed, so A's own stream ends with `map.failed`."""
+    name = topic_fakes.unique("Streamed")
+    topic_fakes.install(api.client.app, topic_fakes.answers(name))  # type: ignore[arg-type]
+    response = api.client.post("/v1/topics", json={"text": name}, headers=a.headers())
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "resolved"
+    api.owner(
+        "UPDATE map_builds SET status = 'failed', error_code = 'lease_expired', ended_at = now()"
+        " WHERE topic_concept_id = :c AND status = 'running'",
+        c=UUID(response.json()["concept_id"]),
+    )
+    topic_fakes.install(api.client.app, topic_fakes.answers(*TWO_SENSES))  # type: ignore[arg-type]
+    return {"topic_id": response.json()["topic_id"]}
+
+
 def _post(api: Api, b: User, path: str, body: dict[str, Any]) -> Any:
     return api.client.post(f"/v1/auth/{path}", json=body, headers=b.headers())
 
@@ -159,6 +175,7 @@ REGISTRY: Final[dict[Key, Kind]] = {
     ("DELETE", "/v1/sessions/{session_id}"): Owned(_second_session_of_a),
     ("POST", "/v1/topics"): OwnOnly(200, {"text": "transformers"}),
     ("POST", "/v1/topics/{topic_id}/sense"): Owned(_topic_of_a, {"index": 0}),
+    ("GET", "/v1/topics/{topic_id}/map/stream"): Owned(_mapped_topic_of_a),
     ("POST", "/v1/auth/sign-up"): PreAuth(
         lambda api, a, b: _post(api, b, "sign-up", {"email": b.email, "password": PASSWORD}),
         202,
@@ -422,3 +439,5 @@ def harness_client(
         fake_oauth.install(api)
         topic_fakes.install(app, topic_fakes.answers(*TWO_SENSES))
         yield api
+        # A topic typed in a test queues a build nobody runs; leave none for the sweeper tests.
+        api.owner("DELETE FROM map_builds WHERE status = 'running'")
