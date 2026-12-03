@@ -40,7 +40,7 @@ from synapse.http.session import CSRF_COOKIE, CSRF_HEADER, SESSION_COOKIE
 from synapse.identity.tokens import csrf_value
 from synapse.platform.email import FakeMailer
 from synapse.platform.settings import APP_ROLE
-from tests.integration import fake_oauth
+from tests.integration import fake_oauth, topic_fakes
 from tests.integration.conftest import Stack
 from tests.integration.test_identity import EMAIL_SETTINGS, PASSWORD, Api, unique_email
 
@@ -49,6 +49,9 @@ BASE_URL: Final = "https://testserver"
 WRONG_PASSWORD: Final = "not the right password"
 
 Key = tuple[str, str]  # (METHOD, path template)
+
+# What the fixture LLM says for any typed topic in the isolation runs: two meanings to pick from.
+TWO_SENSES: Final = ("Transformer (neural network)", "Transformer (electrical device)")
 
 
 @dataclass(frozen=True)
@@ -100,6 +103,13 @@ class NoUserData:
 Kind = Owned | OwnOnly | PreAuth | NoUserData
 
 
+def _topic_of_a(api: Api, a: User) -> dict[str, Any]:
+    response = api.client.post("/v1/topics", json={"text": "transformers"}, headers=a.headers())
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "needs_sense"
+    return {"topic_id": response.json()["topic_id"]}
+
+
 def _post(api: Api, b: User, path: str, body: dict[str, Any]) -> Any:
     return api.client.post(f"/v1/auth/{path}", json=body, headers=b.headers())
 
@@ -147,6 +157,8 @@ REGISTRY: Final[dict[Key, Kind]] = {
     ("GET", "/v1/sessions"): OwnOnly(200),
     ("GET", "/v1/usage"): OwnOnly(200),
     ("DELETE", "/v1/sessions/{session_id}"): Owned(_second_session_of_a),
+    ("POST", "/v1/topics"): OwnOnly(200, {"text": "transformers"}),
+    ("POST", "/v1/topics/{topic_id}/sense"): Owned(_topic_of_a, {"index": 0}),
     ("POST", "/v1/auth/sign-up"): PreAuth(
         lambda api, a, b: _post(api, b, "sign-up", {"email": b.email, "password": PASSWORD}),
         202,
@@ -396,9 +408,11 @@ class Harness:
         return None
 
 
-def harness_client(stack: Stack, extend: Callable[[FastAPI], None] | None = None) -> Iterator[Api]:
+def harness_client(
+    stack: Stack, extend: Callable[[FastAPI], None] | None = None, **overrides: str
+) -> Iterator[Api]:
     """The real app (plus any test routes from `extend`), with email on and a fake mailer."""
-    app = create_app(stack.settings(**EMAIL_SETTINGS, **fake_oauth.OAUTH_SETTINGS))
+    app = create_app(stack.settings(**EMAIL_SETTINGS, **fake_oauth.OAUTH_SETTINGS, **overrides))
     if extend is not None:
         extend(app)
     with TestClient(app, base_url=BASE_URL) as client:
@@ -406,4 +420,5 @@ def harness_client(stack: Stack, extend: Callable[[FastAPI], None] | None = None
         app.state.mailer = mailer
         api = Api(client, mailer, app.state.settings, stack)
         fake_oauth.install(api)
+        topic_fakes.install(app, topic_fakes.answers(*TWO_SENSES))
         yield api

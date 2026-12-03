@@ -27,6 +27,7 @@ HEAD_TABLES = IDENTITY_TABLES | {
     "edges",
     "base_maps",
     "base_map_nodes",
+    "user_topics",
 }
 
 
@@ -83,8 +84,12 @@ def test_identity_migration_downgrades_and_upgrades_on_a_fresh_database(stack: S
         assert asyncio.run(tables(fresh.migrate_url)) == {"users", "email_tokens"}
         command.upgrade(config, "head")
         assert asyncio.run(tables(fresh.migrate_url)) == HEAD_TABLES
+        command.downgrade(config, "0009")
+        assert asyncio.run(tables(fresh.migrate_url)) == HEAD_TABLES - {"user_topics"}
         command.downgrade(config, "0008")
-        assert asyncio.run(tables(fresh.migrate_url)) == HEAD_TABLES - GRAPH_TABLES
+        assert asyncio.run(tables(fresh.migrate_url)) == (
+            HEAD_TABLES - GRAPH_TABLES - {"user_topics"}
+        )
         command.upgrade(config, "head")
         command.downgrade(config, "0001")
         assert asyncio.run(tables(fresh.migrate_url)) == set()
