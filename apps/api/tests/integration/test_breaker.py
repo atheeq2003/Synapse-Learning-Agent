@@ -366,6 +366,7 @@ async def test_spend_and_breaker_state_are_exported(
         "synapse.llm.spend_musd",
         "synapse.topic.resolve.duration",
         "synapse.map.first_node.duration",
+        "synapse.tutor.first_token.duration",
     }
 
 
