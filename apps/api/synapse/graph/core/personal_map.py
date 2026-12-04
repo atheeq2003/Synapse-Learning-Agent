@@ -56,6 +56,7 @@ class NodeView:
     id: UUID
     state: State
     visible: bool
+    revealable: bool = False  # hidden only because it is Known, within the shown depth
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +90,7 @@ def personal_map(
             n.id,
             state_of(n.id),
             n.id in within and (n.id == base_map.root_id or state_of(n.id) != KNOWN),
+            n.id in within and n.id != base_map.root_id and state_of(n.id) == KNOWN,
         )
         for n in nodes
     )

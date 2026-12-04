@@ -146,3 +146,11 @@ def test_the_path_holds_exactly_the_visible_concepts_but_the_root(
 def test_a_cycle_does_not_hang_the_order() -> None:
     nodes = [BaseNode(cid(1), 1, 0), BaseNode(cid(2), 1, 1)]
     assert set(topological_order(nodes, [(cid(1), cid(2)), (cid(2), cid(1))])) == {cid(1), cid(2)}
+
+
+def test_only_known_concepts_within_the_shown_depth_can_be_revealed() -> None:
+    states: dict[UUID, State] = {cid(1): KNOWN, cid(5): KNOWN}  # 5 is deeper than depth 2
+    result = personal_map(MAP, PrivateExtensions(), states, Calibration(2), NOW)
+    revealable = {v.id.int - 1: v.revealable for v in result.nodes}
+    assert revealable == {0: False, 1: True, 2: False, 3: False, 4: False, 5: False}
+    assert result.known_hidden == 1

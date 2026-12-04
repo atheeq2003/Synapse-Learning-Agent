@@ -80,7 +80,10 @@ def test_every_event_round_trips_through_its_stored_form() -> None:
         MapNode(ref="a", name="A", description="d", depth=1),
         MapEdge(src="a", dst="b"),
         MapProgress(nodes=2, edges=1),
-        MapStates(nodes=[NodeState(ref="a", state="known", visible=False)], known_hidden=1),
+        MapStates(
+            nodes=[NodeState(ref="a", state="known", visible=False, revealable=True)],
+            known_hidden=1,
+        ),
         MapPath(order=["a", "b"]),
         MapReset(),
         MapDone(base_map_id=uuid4(), nodes=2, edges=1, dropped_edges=[]),

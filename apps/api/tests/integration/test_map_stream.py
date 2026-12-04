@@ -429,6 +429,28 @@ def test_a_finished_build_whose_stream_still_exists_resumes_from_it(
     redis.delete(stream_key(build_id))
 
 
+def test_a_live_build_sends_the_personal_view_just_before_map_done(
+    api: Api, user: User, celery: FakeCelery, redis: Redis
+) -> None:
+    topic = new_topic(api, user, unique("Personal live"))
+    build_id = build_of(api, topic["concept_id"])
+    map_id = base_map(api, UUID(topic["concept_id"]), "x", unique("Personal live prerequisite"))
+    end_build(api, build_id, status="done", base_map_id=map_id)
+    finished = MapDone(base_map_id=map_id, nodes=2, edges=1, dropped_edges=[])
+    put(redis, build_id, ("1-0", node("Root")), ("2-0", node("Prereq", 1)), ("3-0", finished))
+    body, _ = sse(api, user, topic["topic_id"], last_id="1-0")
+    got = events(body)
+    assert [(e["id"], e["event"]) for e in got] == [
+        ("2-0", "map.node"),
+        (None, "map.states"),
+        (None, "map.path"),
+        ("3-0", "map.done"),
+    ]
+    assert len(got[1]["data"]["nodes"]) == 2
+    assert len(got[2]["data"]["order"]) == 1  # the one prerequisite, root excluded
+    redis.delete(stream_key(build_id))
+
+
 def test_matrix_a_lost_end_event_is_replaced_from_the_build_row(
     api: Api, user: User, celery: FakeCelery, redis: Redis
 ) -> None:

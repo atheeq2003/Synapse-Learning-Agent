@@ -94,6 +94,7 @@ class NodeState(BaseModel):
     ref: str
     state: Literal["unknown", "known"]
     visible: bool  # false: hidden because it is known, or deeper than the shown depth
+    revealable: bool = False  # hidden because it is Known (within the shown depth): Reveal shows it
 
 
 class MapStates(_Event):

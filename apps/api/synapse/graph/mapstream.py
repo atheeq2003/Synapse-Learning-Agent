@@ -217,6 +217,23 @@ class MapStreamer:
         nodes: list[builds.SnapshotNode],
         edges: list[tuple[str, str]],
     ) -> tuple[MapStates, MapPath] | None:
+        """The personal view, or None when it cannot be made: the map still streams and ends with
+        `map.done`. A savepoint keeps a failed query from poisoning the caller's transaction."""
+        try:
+            async with uow.session.begin_nested():
+                return await self._personal_view(uow, plan, base_map_id, nodes, edges)
+        except Exception:
+            log.exception("map_stream_personal_failed", base_map_id=str(base_map_id))
+            return None
+
+    async def _personal_view(
+        self,
+        uow: UnitOfWork,
+        plan: Plan,
+        base_map_id: UUID,
+        nodes: list[builds.SnapshotNode],
+        edges: list[tuple[str, str]],
+    ) -> tuple[MapStates, MapPath] | None:
         """The learner's view of a stored map: states, what is hidden, and the learning path.
         The rules are `graph.core.personal_map`; this only gathers its inputs. No model call."""
         with tracer.start_as_current_span("graph.map_stream.personal_map"):
@@ -247,7 +264,10 @@ class MapStreamer:
         return (
             MapStates(
                 nodes=[
-                    NodeState(ref=ref[v.id], state=v.state, visible=v.visible) for v in view.nodes
+                    NodeState(
+                        ref=ref[v.id], state=v.state, visible=v.visible, revealable=v.revealable
+                    )
+                    for v in view.nodes
                 ],
                 known_hidden=view.known_hidden,
             ),
