@@ -1,0 +1,67 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, test, vi } from "vitest";
+
+import { conceptLabel } from "@/components/map/concept-node";
+import { MapToolbar, toolbarText } from "@/components/map/map-toolbar";
+import { INITIAL_STATE, type MapState } from "@/lib/map/reducer";
+
+const nodes = (n: number) =>
+  Array.from({ length: n }, (_, i) => ({ ref: `n${i}`, name: `N${i}`, description: "", depth: 1 }));
+const state = (over: Partial<MapState>): MapState => ({ ...INITIAL_STATE, ...over });
+
+describe("conceptLabel", () => {
+  test("uses the Concept State Language", () => {
+    const base = { name: "Derivatives", knowledge: "unknown" as const, incomplete: false, onPath: false, next: false };
+    expect(conceptLabel(base)).toBe("Derivatives, Unknown");
+    expect(conceptLabel({ ...base, knowledge: "known" })).toBe("Derivatives, Known");
+    expect(conceptLabel({ ...base, incomplete: true })).toBe("Derivatives, Unknown, incomplete");
+    expect(conceptLabel({ ...base, onPath: true, next: true })).toBe(
+      "Derivatives, Unknown, on the learning path, next",
+    );
+  });
+});
+
+describe("toolbarText", () => {
+  test("counts concepts while building", () => {
+    expect(toolbarText(state({ nodes: nodes(14), source: "live" }))).toBe(
+      "Building map · 14 concepts so far",
+    );
+    expect(toolbarText(state({ nodes: nodes(1), source: "live" }))).toBe("Building map · 1 concept so far");
+  });
+
+  test("a stored map has no Building label", () => {
+    expect(toolbarText(state({ nodes: nodes(9), source: "snapshot" }))).toBe("9 concepts");
+    expect(toolbarText(state({ nodes: nodes(9), status: "done", source: "live" }))).toBe("9 concepts");
+  });
+
+  test("a failed map says it stopped", () => {
+    expect(toolbarText(state({ status: "failed", failure: "lease_lost" }))).toBe("The map stopped building.");
+  });
+});
+
+describe("MapToolbar", () => {
+  const render_ = (s: MapState, extra: Partial<Parameters<typeof MapToolbar>[0]> = {}) =>
+    render(<MapToolbar state={s} connection="open" retrying={false} retryError={null} onRetry={() => undefined} {...extra} />);
+
+  test("shows Reconnecting… only while building", () => {
+    render_(state({ nodes: nodes(2), source: "live" }), { connection: "reconnecting" });
+    expect(screen.getByRole("status")).toHaveTextContent("Reconnecting…");
+  });
+
+  test("offers Retry after a failure and calls it", async () => {
+    const onRetry = vi.fn();
+    render_(state({ status: "failed", failure: "generation_failed" }), { onRetry });
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetry).toHaveBeenCalledOnce();
+  });
+
+  test("hides Retry while the map builds, disables it while retrying and shows a retry error", () => {
+    const { unmount } = render_(state({ nodes: nodes(1), source: "live" }));
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    unmount();
+    render_(state({ status: "failed", failure: "lease_lost" }), { retrying: true, retryError: "No." });
+    expect(screen.getByRole("button", { name: "Retry" })).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("No.");
+  });
+});

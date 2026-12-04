@@ -1633,6 +1633,65 @@
         ]
       }
     },
+    "/v1/topics/{topic_id}/map/retry": {
+      "post": {
+        "description": "Ask again for the map of a resolved topic after `map.failed`. `map_status` says what\nhappened: `started` (a new build is queued), `attached` (one is already running) or `cached`.\n404 for a topic that is not yours, 409 `topic_not_resolved`, 429 `map_allowance_exceeded` and\n503 `breaker_open` as for a new topic.",
+        "operationId": "post_topic_map_retry",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "topic_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Topic Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopicResolved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Post Topic Map Retry",
+        "x-synapse-effects": [
+          "llm",
+          "write"
+        ]
+      }
+    },
     "/v1/topics/{topic_id}/map/stream": {
       "get": {
         "description": "Stream the topic's map: nodes and edges as they are accepted, then `map.done`.\n\nA cached map comes from Postgres with no model call. Reconnect with `Last-Event-ID` to get\nonly what you missed; if the build's stream has expired you get `map.reset` and a snapshot.\n404 `not_found` for a topic that is not yours; 409 `topic_not_resolved` while it waits for a\nmeaning.",

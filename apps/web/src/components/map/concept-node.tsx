@@ -1,0 +1,74 @@
+import { Handle, type Node, type NodeProps, Position } from "@xyflow/react";
+import { Check, RotateCw } from "lucide-react";
+import { memo } from "react";
+
+import { cn } from "@/lib/utils";
+
+/** Before v0.3 a concept is Unknown or Known; the API says which (nothing sets Known yet). */
+export type ConceptKnowledge = "unknown" | "known";
+
+export type ConceptData = {
+  name: string;
+  description: string;
+  knowledge: ConceptKnowledge;
+  /** The build stopped before the map was stored (dotted border, retry icon). */
+  incomplete: boolean;
+  onPath: boolean;
+  next: boolean;
+  /** Milliseconds to wait before the entrance animation (the staggered wave of a cached map). */
+  delay: number;
+  [key: string]: unknown;
+};
+
+export type ConceptFlowNode = Node<ConceptData, "concept">;
+
+/** The screen-reader label from the Concept State Language table. */
+export function conceptLabel(data: Pick<ConceptData, "name" | "knowledge" | "incomplete" | "onPath" | "next">): string {
+  const state = data.knowledge === "known" ? "Known" : "Unknown";
+  const parts = [data.name, state];
+  if (data.incomplete) parts.push("incomplete");
+  if (data.onPath) parts.push("on the learning path");
+  if (data.next) parts.push("next");
+  return parts.join(", ");
+}
+
+function ConceptNodeView({ data }: NodeProps<ConceptFlowNode>) {
+  const known = data.knowledge === "known";
+  return (
+    <div
+      role="group"
+      aria-label={conceptLabel(data)}
+      data-testid="concept-node"
+      data-knowledge={data.knowledge}
+      data-incomplete={data.incomplete || undefined}
+      style={{ animationDelay: `${data.delay}ms` }}
+      className={cn(
+        "map-node-in flex h-[52px] w-[208px] items-center gap-2 rounded-lg border-[1.5px] bg-canvas px-3 text-node-label shadow-[var(--node-shadow)]",
+        known ? "border-solid border-state-learned" : "border-dashed border-state-unknown",
+        data.incomplete && "border-dotted",
+        data.onPath && "ring-4 ring-path-glow",
+        data.next && "border-primary bg-primary text-primary-foreground",
+      )}
+    >
+      <Handle type="target" position={Position.Left} className="map-handle" isConnectable={false} />
+      <span
+        aria-hidden
+        className={cn(
+          "flex size-5 shrink-0 items-center justify-center rounded-full",
+          known
+            ? "bg-state-learned text-canvas"
+            : "border-[1.5px] border-dashed border-state-unknown",
+        )}
+      >
+        {known && <Check className="size-3" />}
+      </span>
+      <span className="map-node-label truncate" title={data.description}>
+        {data.name}
+      </span>
+      {data.incomplete && <RotateCw aria-hidden className="ml-auto size-3.5 shrink-0 text-muted-foreground" />}
+      <Handle type="source" position={Position.Right} className="map-handle" isConnectable={false} />
+    </div>
+  );
+}
+
+export const ConceptNode = memo(ConceptNodeView);

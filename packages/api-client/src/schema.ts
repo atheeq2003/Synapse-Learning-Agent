@@ -356,6 +356,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/topics/{topic_id}/map/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Topic Map Retry
+         * @description Ask again for the map of a resolved topic after `map.failed`. `map_status` says what
+         *     happened: `started` (a new build is queued), `attached` (one is already running) or `cached`.
+         *     404 for a topic that is not yours, 409 `topic_not_resolved`, 429 `map_allowance_exceeded` and
+         *     503 `breaker_open` as for a new topic.
+         */
+        post: operations["post_topic_map_retry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/topics/{topic_id}/map/stream": {
         parameters: {
             query?: never;
@@ -1353,6 +1376,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CalibrationSaved"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_topic_map_retry: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The value of the `synapse_csrf` cookie. */
+                "X-Synapse-CSRF": string;
+            };
+            path: {
+                topic_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopicResolved"];
                 };
             };
             /** @description Problem (RFC 9457 problem+json) */

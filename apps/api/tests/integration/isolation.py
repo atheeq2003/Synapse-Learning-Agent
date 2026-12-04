@@ -176,6 +176,7 @@ REGISTRY: Final[dict[Key, Kind]] = {
     ("POST", "/v1/topics"): OwnOnly(200, {"text": "transformers"}),
     ("POST", "/v1/topics/{topic_id}/sense"): Owned(_topic_of_a, {"index": 0}),
     ("GET", "/v1/topics/{topic_id}/map/stream"): Owned(_mapped_topic_of_a),
+    ("POST", "/v1/topics/{topic_id}/map/retry"): Owned(_mapped_topic_of_a),
     ("PUT", "/v1/topics/{topic_id}/calibration"): Owned(
         _mapped_topic_of_a, {"answers": {"goal": "work", "background": "new"}}
     ),

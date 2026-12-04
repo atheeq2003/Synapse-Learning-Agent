@@ -180,6 +180,16 @@ export function createWebApi(options: WebApiOptions = {}) {
           },
         }),
       ),
+    /** Ask again for a topic's map after `map.failed`; the stream then carries the new build. */
+    retryMap: (topicId: string) =>
+      toResult<TopicResolved>(
+        client.POST("/v1/topics/{topic_id}/map/retry", {
+          params: {
+            path: { topic_id: topicId },
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
+        }),
+      ),
     status: () => toResult<Status>(client.GET("/v1/status")),
     usage: () => toResult<Usage>(client.GET("/v1/usage")),
     confirmEmail: (token: string) =>
