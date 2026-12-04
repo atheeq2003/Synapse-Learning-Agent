@@ -50,9 +50,21 @@ class ProbeAnswer:
     kind: Literal["probe_answer"] = "probe_answer"
 
 
-# The other kinds of AD-3 (self_report, inferred_pass, explain_back, ...) join this union with
-# the stories that make them.
-EvidenceInput = CheckAnswer | ProbeAnswer
+@dataclass(frozen=True, slots=True)
+class SelfReport:
+    """ "I know this" (`passed=True`, a weak prior: no state change) or "I don't know this"
+    (`passed=False`: the concept is Unknown again)."""
+
+    concept_id: UUID
+    passed: bool
+    idempotency_key: str
+    occurred_at: datetime
+    kind: Literal["self_report"] = "self_report"
+
+
+# The other kinds of evidence (inferred_pass, explain_back, ...) join this union with the stories
+# that make them.
+EvidenceInput = CheckAnswer | ProbeAnswer | SelfReport
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +72,7 @@ class Recorded:
     seq: int
     duplicate: bool  # the key was used before: nothing was written
     newly_known: frozenset[UUID]
+    newly_unknown: frozenset[UUID] = frozenset()
 
 
 async def record_evidence(uow: UnitOfWork, evidence: EvidenceInput, *, now: datetime) -> Recorded:
@@ -92,6 +105,17 @@ async def record_evidence(uow: UnitOfWork, evidence: EvidenceInput, *, now: date
             return Recorded(first, True, frozenset())
         prerequisites = await graph.prerequisites_of(session, concept_id)
         event = knowledge.Evidence(seq, concept_id, evidence.kind, evidence.passed)
+        if knowledge.clears(event):
+            cleared = await repository.mark_unknown(
+                session,
+                user_id,
+                [concept_id],
+                config_version=knowledge.CONFIG_VERSION,
+                seq=seq,
+                now=now,
+            )
+            log.info("evidence_recorded", kind=evidence.kind, newly_unknown=len(cleared))
+            return Recorded(seq, False, frozenset(), frozenset(cleared))
         known = knowledge.step(frozenset(), event, prerequisites)
         changed = await repository.mark_known(
             session,

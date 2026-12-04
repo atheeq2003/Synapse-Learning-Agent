@@ -227,6 +227,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/concepts/{concept_id}/dont-know": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Dont Know
+         * @description "I don't know this": the concept is Unknown again at once and goes back on the path; any
+         *     verification of it ends. 403 `email_not_confirmed`, 404 for a concept that does not exist.
+         */
+        post: operations["post_dont_know"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/concepts/{concept_id}/know": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Know
+         * @description "I know this": record the self-report and start a verification. The state does not change
+         *     until the answers are graded. 403 `email_not_confirmed`, 404 for a concept that does not
+         *     exist.
+         */
+        post: operations["post_know"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/instance": {
         parameters: {
             query?: never;
@@ -487,6 +530,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/verifications/{verification_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Verification
+         * @description The verification now. Polling a `preparing` one looks for questions again; an idle one is
+         *     dropped; one whose questions are all answered becomes `done`. 404 for an id that is not
+         *     yours.
+         */
+        get: operations["get_verification"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Verification
+         * @description "Skip check": drop the verification. No state changes. Safe to repeat. 404 for an id that
+         *     is not yours.
+         */
+        delete: operations["delete_verification"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -556,6 +626,19 @@ export interface components {
         ConfirmEmail: {
             /** Token */
             token: string;
+        };
+        /** DontKnowOut */
+        DontKnowOut: {
+            /**
+             * Concept Id
+             * Format: uuid
+             */
+            concept_id: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "unknown" | "known";
         };
         /** DroppedEdge */
         DroppedEdge: {
@@ -800,6 +883,11 @@ export interface components {
         };
         /** NodeState */
         NodeState: {
+            /**
+             * Concept Id
+             * Format: uuid
+             */
+            concept_id: string;
             /** Ref */
             ref: string;
             /**
@@ -844,6 +932,14 @@ export interface components {
             title: string;
             /** Type */
             type: string;
+        };
+        /**
+         * SelfReportRequest
+         * @description The `idempotency_key` makes a retry safe: the same key returns the first result.
+         */
+        SelfReportRequest: {
+            /** Idempotency Key */
+            idempotency_key: string;
         };
         /** SenseChoice */
         SenseChoice: {
@@ -989,6 +1085,60 @@ export interface components {
             loc: (string | number)[];
             /** Type */
             type: string;
+        };
+        /**
+         * VerificationOut
+         * @description `status`: `preparing` (questions are being made; poll `GET`), `verifying`, `done` or
+         *     `dropped`. `chip` is the words for the concept's chip ("Preparing questions", "Verifying"),
+         *     or null. `questions` holds the two asked questions once there are any.
+         */
+        VerificationOut: {
+            /** Chip */
+            chip: string | null;
+            /**
+             * Concept Id
+             * Format: uuid
+             */
+            concept_id: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Questions */
+            questions: components["schemas"]["VerificationQuestion"][];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "preparing" | "verifying" | "done" | "dropped";
+        };
+        /**
+         * VerificationQuestion
+         * @description A question as the learner sees it: never the key or the rubric.
+         */
+        VerificationQuestion: {
+            /** Answered */
+            answered: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "mcq" | "free_text";
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "recall" | "apply" | "transfer";
+            /** Options */
+            options: string[];
+            /** Stem */
+            stem: string;
         };
     };
     responses: never;
@@ -1298,6 +1448,82 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_dont_know: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The value of the `synapse_csrf` cookie. */
+                "X-Synapse-CSRF": string;
+            };
+            path: {
+                concept_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SelfReportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DontKnowOut"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_know: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The value of the `synapse_csrf` cookie. */
+                "X-Synapse-CSRF": string;
+            };
+            path: {
+                concept_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SelfReportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerificationOut"];
+                };
             };
             /** @description Problem (RFC 9457 problem+json) */
             default: {
@@ -1695,6 +1921,71 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Usage"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_verification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                verification_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerificationOut"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_verification: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The value of the `synapse_csrf` cookie. */
+                "X-Synapse-CSRF": string;
+            };
+            path: {
+                verification_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerificationOut"];
                 };
             };
             /** @description Problem (RFC 9457 problem+json) */

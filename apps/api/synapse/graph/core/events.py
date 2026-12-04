@@ -92,6 +92,7 @@ class NodeState(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     ref: str
+    concept_id: UUID  # what the learner's actions on this node send ("I know this", checks)
     state: Literal["unknown", "known"]
     visible: bool  # false: hidden because it is known, or deeper than the shown depth
     revealable: bool = False  # hidden because it is Known (within the shown depth): Reveal shows it

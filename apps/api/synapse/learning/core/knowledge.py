@@ -2,8 +2,9 @@
 
 `config_version: 0` is the pre-v0.3 "Known" rule: a concept is Known when it, or a concept that
 depends on it, has a passed verification (`check_answer`) or probe answer (`probe_answer`).
-Everything else is Unknown. Passing a concept proves its prerequisites too, so the rule is
-monotone: evidence only ever adds Known concepts.
+Everything else is Unknown. Passing a concept proves its prerequisites too. Evidence only adds
+Known concepts, with one exception: a negative `self_report` ("I don't know this") makes its own
+concept Unknown again until a later pass. A positive `self_report` changes nothing.
 
 `prerequisites` maps a concept to its direct prerequisites (the sources of its
 `prerequisite_of` edges). The same function runs when an event is recorded and when a user's
@@ -55,8 +56,17 @@ def prerequisite_closure(concept_id: UUID, prerequisites: Prerequisites) -> froz
     return frozenset(seen)
 
 
+def clears(event: Evidence) -> bool:
+    """True for "I don't know this": a negative self-report puts its own concept back to
+    Unknown. A later pass of the concept or of a dependent restores it."""
+    return event.kind == "self_report" and not event.passed
+
+
 def step(known: frozenset[UUID], event: Evidence, prerequisites: Prerequisites) -> frozenset[UUID]:
-    """The Known set after one more event. Only a pass changes it."""
+    """The Known set after one more event. Only a pass adds to it; only "I don't know this"
+    removes from it, and only its own concept."""
+    if clears(event):
+        return known - {event.concept_id}
     if not counts_as_pass(event):
         return known
     return known | {event.concept_id} | prerequisite_closure(event.concept_id, prerequisites)

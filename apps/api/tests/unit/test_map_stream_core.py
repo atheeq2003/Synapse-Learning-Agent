@@ -1,7 +1,7 @@
 """The pure parts of the map stream: SSE text, the event models and their OpenAPI entries."""
 
 import json
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from pydantic import ValidationError
@@ -81,7 +81,11 @@ def test_every_event_round_trips_through_its_stored_form() -> None:
         MapEdge(src="a", dst="b"),
         MapProgress(nodes=2, edges=1),
         MapStates(
-            nodes=[NodeState(ref="a", state="known", visible=False, revealable=True)],
+            nodes=[
+                NodeState(
+                    ref="a", concept_id=UUID(int=1), state="known", visible=False, revealable=True
+                )
+            ],
             known_hidden=1,
         ),
         MapPath(order=["a", "b"]),

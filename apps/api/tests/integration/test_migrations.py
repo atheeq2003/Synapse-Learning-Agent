@@ -22,6 +22,7 @@ LEARNING_TABLES = {
     "question_fills",
     "check_answers",
     "pending_grades",
+    "verifications",
 }
 GRAPH_TABLES = {"concepts", "concept_aliases", "edges", "base_maps", "base_map_nodes"}
 HEAD_TABLES = IDENTITY_TABLES | {
@@ -43,6 +44,7 @@ HEAD_TABLES = IDENTITY_TABLES | {
     "question_fills",
     "check_answers",
     "pending_grades",
+    "verifications",
 }
 
 

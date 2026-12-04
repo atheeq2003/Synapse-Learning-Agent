@@ -15,6 +15,8 @@ export type ConceptData = {
   incomplete: boolean;
   onPath: boolean;
   next: boolean;
+  /** "Preparing questions" or "Verifying" while a check of this concept is open. */
+  chip?: string;
   /** Known and shown again by "Reveal": drawn at 40% opacity. */
   pruned: boolean;
   /** Milliseconds before this node's path highlight lights up (80 ms per step). */
@@ -27,12 +29,13 @@ export type ConceptData = {
 export type ConceptFlowNode = Node<ConceptData, "concept">;
 
 /** The screen-reader label from the Concept State Language table. */
-export function conceptLabel(data: Pick<ConceptData, "name" | "knowledge" | "incomplete" | "onPath" | "next">): string {
+export function conceptLabel(data: Pick<ConceptData, "name" | "knowledge" | "incomplete" | "onPath" | "next"> & { chip?: string }): string {
   const state = data.knowledge === "known" ? "Known" : "Unknown";
   const parts = [data.name, state];
   if (data.incomplete) parts.push("incomplete");
   if (data.onPath) parts.push("on the learning path");
   if (data.next) parts.push("next");
+  if (data.chip) parts.push(data.chip.toLowerCase());
   return parts.join(", ");
 }
 
@@ -79,6 +82,14 @@ function ConceptNodeView({ data }: NodeProps<ConceptFlowNode>) {
       <span className="map-node-label truncate" title={data.description}>
         {data.name}
       </span>
+      {data.chip && (
+        <span
+          data-testid="node-chip"
+          className="absolute -bottom-5 left-0 rounded-full border border-border bg-canvas px-2 text-xs text-muted-foreground"
+        >
+          {data.chip}
+        </span>
+      )}
       {data.incomplete && <RotateCw aria-hidden className="ml-auto size-3.5 shrink-0 text-muted-foreground" />}
       <Handle type="source" position={Position.Right} className="map-handle" isConnectable={false} />
     </div>

@@ -48,6 +48,14 @@ _MARK_KNOWN: Final = text(
     RETURNING concept_id
     """
 ).bindparams(bindparam("ids", type_=ARRAY(PG_UUID(as_uuid=True))))
+_MARK_UNKNOWN: Final = text(
+    """
+    UPDATE knowledge_states
+    SET state = 'unknown', config_version = :config_version, updated_seq = :seq, updated_at = :now
+    WHERE user_id = :user_id AND concept_id = ANY(:ids) AND state = 'known'
+    RETURNING concept_id
+    """
+).bindparams(bindparam("ids", type_=ARRAY(PG_UUID(as_uuid=True))))
 _STATES: Final = text(
     "SELECT concept_id, state FROM knowledge_states"
     " WHERE user_id = :user_id AND concept_id = ANY(:ids)"
@@ -126,6 +134,29 @@ async def mark_known(
         return set()
     result = await session.execute(
         _MARK_KNOWN,
+        {
+            "user_id": user_id,
+            "ids": list(concept_ids),
+            "config_version": config_version,
+            "seq": seq,
+            "now": now,
+        },
+    )
+    return {r.concept_id for r in result}
+
+
+async def mark_unknown(
+    session: AsyncSession,
+    user_id: UUID,
+    concept_ids: Collection[UUID],
+    *,
+    config_version: int,
+    seq: int,
+    now: datetime,
+) -> set[UUID]:
+    """Set the concepts Unknown; the ones that were Known."""
+    result = await session.execute(
+        _MARK_UNKNOWN,
         {
             "user_id": user_id,
             "ids": list(concept_ids),

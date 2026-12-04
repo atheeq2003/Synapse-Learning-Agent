@@ -1,0 +1,255 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import { CheckCard, type CheckOutcome } from "@/components/check/check-card";
+import { Button } from "@/components/ui/button";
+import { type VerificationOut, api } from "@/lib/api";
+import { failureText } from "@/lib/messages";
+
+export type PanelConcept = { ref: string; name: string; conceptId: string; state: "unknown" | "known" };
+
+type Phase =
+  | { kind: "idle" }
+  | { kind: "starting" }
+  | { kind: "verification"; verification: VerificationOut }
+  | { kind: "done" }
+  | { kind: "dropped" };
+
+/** How often a "Preparing questions" verification asks the API again (ms). */
+export const PREPARE_POLL_MS = 2000;
+
+/**
+ * Actions on one concept: "I know this" (K) starts a 2-question verification, "I don't know this"
+ * (U) puts it back on the path. It shows what the API sends and asks the page to reload the map
+ * when the API may have changed a state; it never decides one.
+ */
+export function ConceptPanel({
+  concept,
+  onChip,
+  onChanged,
+  onClose,
+}: {
+  concept: PanelConcept;
+  /** The words for the concept's chip ("Preparing questions", "Verifying"), or null. */
+  onChip: (ref: string, chip: string | null) => void;
+  /** The API may have changed a state: load the map again. */
+  onChanged: () => void;
+  onClose: () => void;
+}) {
+  const [phase, setPhase] = useState<Phase>({ kind: "idle" });
+  const [error, setError] = useState<string | null>(null);
+  // Questions the learner moved past while their grade is still pending.
+  const [moved, setMoved] = useState<ReadonlySet<string>>(new Set());
+  const phaseRef = useRef(phase);
+  useEffect(() => {
+    phaseRef.current = phase;
+  });
+  // "Skip check" while the start request is still running: drop the check when it answers.
+  const cancelStart = useRef(false);
+  const { ref } = concept;
+  // The panel goes away when another node is picked or the page is left: end an open check and
+  // clear its chip, as Close does.
+  const leaving = useRef({ onChip, ref });
+  useEffect(() => {
+    leaving.current = { onChip, ref };
+  });
+  useEffect(
+    () => () => {
+      const open = phaseRef.current;
+      if (open.kind !== "verification") return;
+      leaving.current.onChip(leaving.current.ref, null);
+      void api().dropVerification(open.verification.id);
+    },
+    [],
+  );
+
+  const show = useCallback(
+    (verification: VerificationOut) => {
+      onChip(ref, verification.chip);
+      if (verification.status === "done") {
+        setPhase({ kind: "done" });
+        onChanged();
+      } else if (verification.status === "dropped") {
+        setPhase({ kind: "dropped" });
+      } else {
+        setPhase({ kind: "verification", verification });
+      }
+    },
+    [onChip, onChanged, ref],
+  );
+
+  const know = useCallback(async () => {
+    if (phaseRef.current.kind === "starting" || phaseRef.current.kind === "verification") return;
+    setError(null);
+    setMoved(new Set());
+    cancelStart.current = false;
+    setPhase({ kind: "starting" });
+    const result = await api().knowThis(concept.conceptId);
+    if (result.ok && cancelStart.current) {
+      void api().dropVerification(result.data.id);
+      return;
+    }
+    if (result.ok) show(result.data);
+    else {
+      setPhase({ kind: "idle" });
+      setError(failureText(result));
+    }
+  }, [concept.conceptId, show]);
+
+  const dontKnow = useCallback(async () => {
+    setError(null);
+    const open = phaseRef.current;
+    const result = await api().dontKnowThis(concept.conceptId);
+    if (!result.ok) {
+      setError(failureText(result));
+      return;
+    }
+    if (open.kind === "verification") onChip(ref, null);
+    setPhase({ kind: "idle" });
+    onChanged();
+  }, [concept.conceptId, onChanged, onChip, ref]);
+
+  const skip = useCallback(async () => {
+    const open = phaseRef.current;
+    if (open.kind === "starting") {
+      cancelStart.current = true;
+      setPhase({ kind: "dropped" });
+      return;
+    }
+    if (open.kind !== "verification") return;
+    const result = await api().dropVerification(open.verification.id);
+    if (!result.ok) {
+      setError(failureText(result));
+      return;
+    }
+    onChip(ref, null);
+    setPhase({ kind: "dropped" });
+  }, [onChip, ref]);
+
+  // K and U act on the selected concept, unless the learner is typing.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (target && /^(input|textarea|select)$/i.test(target.tagName)) return;
+      if (phaseRef.current.kind === "verification") return; // the check card owns the keys
+      const key = event.key.toLowerCase();
+      if (key === "k") void know();
+      if (key === "u") void dontKnow();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [know, dontKnow]);
+
+  // "Preparing questions": ask again until the API has two checked questions.
+  const preparing = phase.kind === "verification" && phase.verification.status === "preparing";
+  const verificationId = phase.kind === "verification" ? phase.verification.id : null;
+  useEffect(() => {
+    if (!preparing || verificationId === null) return;
+    const timer = setInterval(() => {
+      void api()
+        .verification(verificationId)
+        .then((result) => {
+          if (result.ok) show(result.data);
+        });
+    }, PREPARE_POLL_MS);
+    return () => clearInterval(timer);
+  }, [preparing, verificationId, show]);
+
+  // Confidence stays in the card for now: the answers route has no field for it yet (Epic 3 uses
+  // it for misconception flags).
+  async function submit(
+    question: VerificationOut["questions"][number],
+    answer: { index: number | null; text: string },
+  ): Promise<CheckOutcome> {
+    const result = await api().answerQuestion(question.id, answer);
+    if (!result.ok) return { status: "error", message: failureText(result) };
+    const { status, passed } = result.data;
+    if (status === "graded") return { status, passed: passed === true };
+    return { status };
+  }
+
+  async function next(verification: VerificationOut, passedId: string) {
+    setMoved((seen) => new Set(seen).add(passedId));
+    const result = await api().verification(verification.id);
+    if (result.ok) show(result.data);
+    else setError(failureText(result));
+  }
+
+  async function close() {
+    if (phase.kind === "verification") await skip();
+    onClose();
+  }
+
+  const verification = phase.kind === "verification" ? phase.verification : null;
+  const open = verification?.questions.filter((q) => !q.answered) ?? [];
+  const current = open.find((q) => !moved.has(q.id));
+  const total = verification?.questions.length ?? 2;
+  return (
+    <section
+      aria-label={`Actions for ${concept.name}`}
+      data-testid="concept-panel"
+      className="space-y-3 rounded-xl border border-border bg-canvas p-4"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="font-display text-lg">{concept.name}</h2>
+        <Button type="button" variant="ghost" size="sm" onClick={() => void close()}>
+          Close
+        </Button>
+      </div>
+      {(phase.kind === "idle" || phase.kind === "dropped" || phase.kind === "done") && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={() => void know()}>
+            I know this <kbd className="text-xs">K</kbd>
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={() => void dontKnow()}>
+            I don&apos;t know this <kbd className="text-xs">U</kbd>
+          </Button>
+        </div>
+      )}
+      {phase.kind === "starting" && (
+        <div className="flex items-center gap-2">
+          <p role="status">Starting…</p>
+          <Button type="button" variant="ghost" size="sm" onClick={() => void skip()}>
+            Skip check
+          </Button>
+        </div>
+      )}
+      {phase.kind === "done" && <p role="status">Check finished. Your map is up to date.</p>}
+      {phase.kind === "dropped" && <p role="status">Check skipped. Nothing changed.</p>}
+      {error !== null && <p role="alert">{error}</p>}
+      {verification !== null && (
+        <div className="space-y-3">
+          <h3 className="text-sm font-medium">Quick proof: 2 questions</h3>
+          <p data-testid="concept-chip" className="text-sm text-muted-foreground">
+            {verification.chip}
+          </p>
+          {verification.status === "preparing" && (
+            <Button type="button" variant="ghost" size="sm" onClick={() => void skip()}>
+              Skip check
+            </Button>
+          )}
+          {verification.status === "verifying" && current === undefined && (
+            <>
+              <p role="status">Your answers are waiting to be graded. Nothing has changed yet.</p>
+              <Button type="button" variant="ghost" size="sm" onClick={() => void skip()}>
+                Skip check
+              </Button>
+            </>
+          )}
+          {current !== undefined && (
+            <CheckCard
+              key={current.id}
+              question={current}
+              position={{ index: verification.questions.findIndex((q) => q.id === current.id) + 1, total }}
+              onSubmit={(answer) => submit(current, answer)}
+              onNext={() => void next(verification, current.id)}
+              onSkip={() => void skip()}
+            />
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

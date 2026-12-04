@@ -146,6 +146,29 @@
         "title": "ConfirmEmail",
         "type": "object"
       },
+      "DontKnowOut": {
+        "properties": {
+          "concept_id": {
+            "format": "uuid",
+            "title": "Concept Id",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "unknown",
+              "known"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "concept_id",
+          "state"
+        ],
+        "title": "DontKnowOut",
+        "type": "object"
+      },
       "DroppedEdge": {
         "additionalProperties": false,
         "properties": {
@@ -623,6 +646,11 @@
       "NodeState": {
         "additionalProperties": false,
         "properties": {
+          "concept_id": {
+            "format": "uuid",
+            "title": "Concept Id",
+            "type": "string"
+          },
           "ref": {
             "title": "Ref",
             "type": "string"
@@ -647,6 +675,7 @@
         },
         "required": [
           "ref",
+          "concept_id",
           "state",
           "visible"
         ],
@@ -721,6 +750,22 @@
           "code"
         ],
         "title": "Problem",
+        "type": "object"
+      },
+      "SelfReportRequest": {
+        "description": "The `idempotency_key` makes a retry safe: the same key returns the first result.",
+        "properties": {
+          "idempotency_key": {
+            "maxLength": 100,
+            "minLength": 8,
+            "title": "Idempotency Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "idempotency_key"
+        ],
+        "title": "SelfReportRequest",
         "type": "object"
       },
       "SenseChoice": {
@@ -1053,6 +1098,110 @@
           "type"
         ],
         "title": "ValidationIssue",
+        "type": "object"
+      },
+      "VerificationOut": {
+        "description": "`status`: `preparing` (questions are being made; poll `GET`), `verifying`, `done` or\n`dropped`. `chip` is the words for the concept's chip (\"Preparing questions\", \"Verifying\"),\nor null. `questions` holds the two asked questions once there are any.",
+        "properties": {
+          "chip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chip"
+          },
+          "concept_id": {
+            "format": "uuid",
+            "title": "Concept Id",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/VerificationQuestion"
+            },
+            "title": "Questions",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "preparing",
+              "verifying",
+              "done",
+              "dropped"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "concept_id",
+          "status",
+          "chip",
+          "questions"
+        ],
+        "title": "VerificationOut",
+        "type": "object"
+      },
+      "VerificationQuestion": {
+        "description": "A question as the learner sees it: never the key or the rubric.",
+        "properties": {
+          "answered": {
+            "title": "Answered",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "mcq",
+              "free_text"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "level": {
+            "enum": [
+              "recall",
+              "apply",
+              "transfer"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "stem": {
+            "title": "Stem",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "level",
+          "kind",
+          "stem",
+          "options",
+          "answered"
+        ],
+        "title": "VerificationQuestion",
         "type": "object"
       }
     },
@@ -1493,6 +1642,142 @@
           }
         },
         "summary": "Sign Up",
+        "x-synapse-effects": [
+          "write"
+        ]
+      }
+    },
+    "/v1/concepts/{concept_id}/dont-know": {
+      "post": {
+        "description": "\"I don't know this\": the concept is Unknown again at once and goes back on the path; any\nverification of it ends. 403 `email_not_confirmed`, 404 for a concept that does not exist.",
+        "operationId": "post_dont_know",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "concept_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Concept Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SelfReportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DontKnowOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Post Dont Know",
+        "x-synapse-effects": [
+          "write"
+        ]
+      }
+    },
+    "/v1/concepts/{concept_id}/know": {
+      "post": {
+        "description": "\"I know this\": record the self-report and start a verification. The state does not change\nuntil the answers are graded. 403 `email_not_confirmed`, 404 for a concept that does not\nexist.",
+        "operationId": "post_know",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "concept_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Concept Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SelfReportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerificationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Post Know",
         "x-synapse-effects": [
           "write"
         ]
@@ -2142,6 +2427,112 @@
         "summary": "Get Usage",
         "x-synapse-effects": [
           "read"
+        ]
+      }
+    },
+    "/v1/verifications/{verification_id}": {
+      "delete": {
+        "description": "\"Skip check\": drop the verification. No state changes. Safe to repeat. 404 for an id that\nis not yours.",
+        "operationId": "delete_verification",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "verification_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Verification Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerificationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Delete Verification",
+        "x-synapse-effects": [
+          "write"
+        ]
+      },
+      "get": {
+        "description": "The verification now. Polling a `preparing` one looks for questions again; an idle one is\ndropped; one whose questions are all answered becomes `done`. 404 for an id that is not\nyours.",
+        "operationId": "get_verification",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "verification_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Verification Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerificationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Verification",
+        "x-synapse-effects": [
+          "read",
+          "write"
         ]
       }
     }
