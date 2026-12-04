@@ -265,7 +265,11 @@ class MapStreamer:
             MapStates(
                 nodes=[
                     NodeState(
-                        ref=ref[v.id], state=v.state, visible=v.visible, revealable=v.revealable
+                        ref=ref[v.id],
+                        concept_id=v.id,
+                        state=v.state,
+                        visible=v.visible,
+                        revealable=v.revealable,
                     )
                     for v in view.nodes
                 ],
