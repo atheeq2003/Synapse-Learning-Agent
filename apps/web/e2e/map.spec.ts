@@ -212,6 +212,45 @@ test.describe("motion", () => {
   });
 });
 
+test.describe("re-centering", () => {
+  async function openAndPan(page: Page) {
+    await page.route(STREAM, (route) =>
+      sse(route, body([{ id: "1-0", event: node("root", 0) }, { id: "2-0", event: node("a") }, { id: "3-0", event: edge("a") }, { id: "4-0", event: done(2) }])),
+    );
+    await page.goto(`/topics/${TOPIC}`);
+    await expect(nodes(page)).toHaveCount(1);
+    await expect(page.getByRole("button", { name: "Re-center" })).toHaveCount(0);
+
+    const box = (await page.getByTestId("map-canvas").boundingBox())!;
+    await page.mouse.move(box.x + 40, box.y + 40);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 140, box.y + 100, { steps: 8 });
+    await page.mouse.up();
+  }
+
+  test("Re-center appears after a pan and goes away when clicked", async ({ page }) => {
+    await openAndPan(page);
+    const button = page.getByRole("button", { name: "Re-center" });
+    await expect(button).toBeVisible();
+    await button.click();
+    await expect(button).toHaveCount(0);
+  });
+
+  test("pressing F re-fits the map like Re-center", async ({ page }) => {
+    await openAndPan(page);
+    await expect(page.getByRole("button", { name: "Re-center" })).toBeVisible();
+    await page.keyboard.press("f");
+    await expect(page.getByRole("button", { name: "Re-center" })).toHaveCount(0);
+  });
+});
+
+test("a concept's description is available on hover as its tooltip", async ({ page }) => {
+  await page.route(STREAM, (route) => sse(route, body([{ id: "1-0", event: node("root", 0) }, { id: "2-0", event: node("a") }, { id: "3-0", event: done(2) }])));
+  await page.goto(`/topics/${TOPIC}`);
+  await expect(nodes(page)).toHaveCount(1);
+  await expect(nodes(page).locator(".map-node-label")).toHaveAttribute("title", "About a");
+});
+
 function bigMap(count: number): Frame[] {
   const frames: Frame[] = [{ id: "1-0", event: node("root", 0) }];
   for (let i = 1; i < count; i++) {
