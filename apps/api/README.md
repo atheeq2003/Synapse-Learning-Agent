@@ -193,6 +193,13 @@ uv run celery -A synapse.worker.app beat -l info                    # exactly on
   redelivered message takes over a build whose lease ran out. Beat runs `synapse.sweep` every 30 s, which fails builds
   whose lease expired.
 - **After a commit**, `MapBuilder.on_commit(hook)` lets later features react to a new base map.
+  The worker registers one: a `question_fills` row for each concept of the map that has none, then
+  a `synapse.questions.fill` message on the `default` queue.
+- **A question fill** (`learning.questionfill`): generates questions with the `large` role as
+  `draft` shared rows, checks each multiple-choice key with a separate `small`-role prompt, and
+  sets `checked` or `rejected`. Only `checked` questions are served. Serving a question
+  (`learning.service.serve_questions`) asks for another fill when fewer than 3 checked questions
+  remain; a running fill, or one that began in the last hour, means no new row.
 
 ## Streaming the map
 

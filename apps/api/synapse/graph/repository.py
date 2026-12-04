@@ -47,6 +47,7 @@ _ALIAS_CHAIN: Final = text(
     """
 )
 _CONCEPT_EXISTS: Final = text("SELECT 1 FROM concepts WHERE id = :id")
+_CONCEPT_TEXT: Final = text("SELECT name, description FROM concepts WHERE id = :id")
 _INSERT_EDGE: Final = text(
     """
     INSERT INTO edges (id, src_id, dst_id, type, created_at)
@@ -124,6 +125,12 @@ async def alias_chain(session: AsyncSession, concept_id: UUID) -> dict[UUID, UUI
 
 async def concept_exists(session: AsyncSession, concept_id: UUID) -> bool:
     return await session.scalar(_CONCEPT_EXISTS, {"id": concept_id}) is not None
+
+
+async def concept_text(session: AsyncSession, concept_id: UUID) -> tuple[str, str] | None:
+    """A concept's name and description, or None when there is no such concept."""
+    row = (await session.execute(_CONCEPT_TEXT, {"id": concept_id})).first()
+    return None if row is None else (row.name, row.description)
 
 
 async def insert_edge(

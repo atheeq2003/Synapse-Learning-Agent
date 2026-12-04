@@ -77,6 +77,18 @@ async def resolve_concept(session: AsyncSession, concept_id: UUID) -> UUID:
     return resolve(await repository.alias_chain(session, concept_id), concept_id)
 
 
+async def concept_words(session: AsyncSession, concept_id: UUID) -> tuple[str, str] | None:
+    """The name and description of the concept an id resolves to (None when it is gone)."""
+    return await repository.concept_text(session, await resolve_concept(session, concept_id))
+
+
+async def map_concept_ids(session: AsyncSession, base_map_id: UUID) -> list[UUID]:
+    """The concepts on a stored base map, in map order, resolved through aliases."""
+    nodes = await builds.snapshot_nodes(session, base_map_id)
+    resolved = [await resolve_concept(session, node.id) for node in nodes]
+    return list(dict.fromkeys(resolved))
+
+
 async def prerequisites_of(session: AsyncSession, concept_id: UUID) -> dict[UUID, set[UUID]]:
     """The prerequisite edges behind a concept, as `concept -> its direct prerequisites`."""
     return await repository.prerequisites_of(session, await resolve_concept(session, concept_id))

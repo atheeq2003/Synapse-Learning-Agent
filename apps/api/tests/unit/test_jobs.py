@@ -4,10 +4,12 @@ import importlib
 
 import pytest
 
+from synapse.learning.questionfill import CheckFailedError
 from synapse.platform.jobs import (
     DEFAULT_QUEUE,
     MAP_BUILD_TASK,
     MAP_QUEUE,
+    QUESTION_FILL_TASK,
     SWEEP_TASK,
     attach_trace,
     build_celery,
@@ -42,7 +44,8 @@ def test_the_celery_app_gets_both_tasks_when_it_is_built(env: pytest.MonkeyPatch
 
     get_app.cache_clear()
     app = get_app()
-    assert {MAP_BUILD_TASK, SWEEP_TASK} <= set(app.tasks)
+    assert {MAP_BUILD_TASK, QUESTION_FILL_TASK, SWEEP_TASK} <= set(app.tasks)
+    assert CheckFailedError in app.tasks[QUESTION_FILL_TASK].autoretry_for
     assert load_settings().redis_url.get_secret_value() in str(app.conf.broker_url)
     get_app.cache_clear()
 
