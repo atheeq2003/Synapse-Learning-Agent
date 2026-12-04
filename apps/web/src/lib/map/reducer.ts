@@ -1,6 +1,6 @@
 // Folds map stream events into what the canvas draws. Pure: no clock, no DOM, no randomness.
-// It holds only what the stream sent. State, mastery, the path and pruning are decided by the API
-// and arrive as events (Story 2.10); nothing here computes them.
+// It holds only what the stream sent. State, the path and pruning are decided by the API and
+// arrive as `map.states` and `map.path`; nothing here computes them.
 import type { FailureReason, MapEvent } from "@/lib/map/events";
 
 export type MapNodeView = {
@@ -12,6 +12,9 @@ export type MapNodeView = {
 
 export type MapEdgeView = { id: string; src: string; dst: string };
 
+/** What the API says about one node for this learner: its state, and whether it is shown. */
+export type NodeKnowledge = { state: "unknown" | "known"; visible: boolean };
+
 export type MapStatus = "building" | "done" | "failed";
 
 /** `live`: nodes came from a running build; `snapshot`: from the stored map (a cached map). */
@@ -20,6 +23,12 @@ export type MapSource = "live" | "snapshot";
 export type MapState = {
   nodes: readonly MapNodeView[];
   edges: readonly MapEdgeView[];
+  /** By node ref. Empty until the API sends `map.states` (after the map is stored). */
+  knowledge: Readonly<Record<string, NodeKnowledge>>;
+  /** Refs in study order, prerequisites first, as the API sent them. Null until `map.path`. */
+  path: readonly string[] | null;
+  /** How many Known concepts the learner can reveal. */
+  knownHidden: number;
   status: MapStatus;
   source: MapSource | null;
   failure: FailureReason | null;
@@ -28,6 +37,9 @@ export type MapState = {
 export const INITIAL_STATE: MapState = {
   nodes: [],
   edges: [],
+  knowledge: {},
+  path: null,
+  knownHidden: 0,
   status: "building",
   source: null,
   failure: null,
@@ -93,9 +105,18 @@ function apply(state: MapState, event: MapEvent, delivery?: Delivery): MapState 
       return { ...state, status: "done" };
     case "map.failed":
       return { ...state, status: "failed", failure: event.code };
-    case "map.progress":
+    case "map.states":
+      return {
+        ...state,
+        knowledge: Object.fromEntries(
+          event.nodes.map((node) => [node.ref, { state: node.state, visible: node.visible }]),
+        ),
+        knownHidden: event.known_hidden,
+      };
     case "map.path":
-      // Counts are derived from the nodes shown; the path is drawn from Story 2.10 on.
+      return { ...state, path: event.order };
+    case "map.progress":
+      // Counts are derived from the nodes shown.
       return state;
   }
 }

@@ -203,3 +203,42 @@
     transition: none;
   }
 }
+
+/* Learning path (Story 2.10): the highlight lights up step by step, 80 ms apart, and the next
+   node pulses once. Without motion everything is simply there. */
+@keyframes map-path-light {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes map-path-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.06);
+  }
+}
+.map-path-ring {
+  animation: map-path-light 240ms ease-out both;
+}
+.map-path-ring[data-next] {
+  animation:
+    map-path-light 240ms ease-out both,
+    map-path-pulse 700ms ease-in-out 1 both;
+  animation-delay: var(--path-delay, 0ms), calc(var(--path-delay, 0ms) + 240ms);
+}
+.map-path-step {
+  animation: map-path-light 240ms ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .map-path-ring,
+  .map-path-ring[data-next],
+  .map-path-step {
+    animation: none;
+  }
+}

@@ -1,6 +1,7 @@
 import { RotateCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { knownCountText } from "@/lib/map/personal";
 import type { Connection } from "@/lib/map/stream";
 import type { MapState } from "@/lib/map/reducer";
 
@@ -21,12 +22,17 @@ export function MapToolbar({
   retrying,
   retryError,
   onRetry,
+  reveal,
+  onToggleReveal,
 }: {
   state: MapState;
   connection: Connection;
   retrying: boolean;
   retryError: string | null;
   onRetry: () => void;
+  /** Known concepts are shown again (remembered per topic). */
+  reveal: boolean;
+  onToggleReveal: () => void;
 }) {
   const failed = state.status === "failed";
   return (
@@ -36,6 +42,11 @@ export function MapToolbar({
         <Button size="sm" variant="outline" onClick={onRetry} disabled={retrying}>
           <RotateCw aria-hidden />
           Retry
+        </Button>
+      )}
+      {state.status === "done" && (state.knownHidden > 0 || reveal) && (
+        <Button size="sm" variant="ghost" onClick={onToggleReveal} aria-pressed={reveal}>
+          {knownCountText(state.knownHidden, reveal)} · {reveal ? "Hide" : "Reveal"}
         </Button>
       )}
       {connection === "reconnecting" && state.status === "building" && (

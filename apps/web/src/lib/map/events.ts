@@ -6,6 +6,7 @@ type Schemas = components["schemas"];
 export type MapNodeEvent = Schemas["MapNode"];
 export type MapEdgeEvent = Schemas["MapEdge"];
 export type MapProgressEvent = Schemas["MapProgress"];
+export type MapStatesEvent = Schemas["MapStates"];
 export type MapPathEvent = Schemas["MapPath"];
 export type MapResetEvent = Schemas["MapReset"];
 export type MapDoneEvent = Schemas["MapDone"];
@@ -15,6 +16,7 @@ export type MapEvent =
   | MapNodeEvent
   | MapEdgeEvent
   | MapProgressEvent
+  | MapStatesEvent
   | MapPathEvent
   | MapResetEvent
   | MapDoneEvent
@@ -26,6 +28,7 @@ export const EVENT_TYPES = [
   "map.node",
   "map.edge",
   "map.progress",
+  "map.states",
   "map.path",
   "map.reset",
   "map.done",
