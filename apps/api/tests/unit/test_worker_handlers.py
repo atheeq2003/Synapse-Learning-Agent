@@ -49,3 +49,20 @@ class DownRedis:
 async def test_the_last_stream_write_never_raises_when_redis_is_down() -> None:
     stream = BuildStream(DownRedis(), uuid4())  # type: ignore[arg-type]
     await stream.end(MapFailed(code="lease_expired"))
+
+
+class SpyFiller:
+    def __init__(self) -> None:
+        self.seen: dict[str, Any] = {}
+
+    async def run(self, fill_id: Any) -> str:
+        self.seen = dict(structlog.contextvars.get_contextvars())
+        return "done"
+
+
+async def test_the_request_id_is_bound_while_the_fill_runs_and_cleared_after() -> None:
+    spy = SpyFiller()
+    outcome = await handlers.handle_question_fill(spy, uuid4(), {REQUEST_ID: "req-7"})  # type: ignore[arg-type]
+    assert outcome == "done"
+    assert spy.seen[REQUEST_ID] == "req-7"
+    assert REQUEST_ID not in structlog.contextvars.get_contextvars()

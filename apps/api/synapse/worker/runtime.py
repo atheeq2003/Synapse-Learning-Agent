@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
+from uuid import UUID
 
 from redis.asyncio import Redis
 from redis.exceptions import ConnectionError as RedisConnectionError
@@ -20,8 +21,10 @@ from synapse.budget.config import load_budget_config
 from synapse.budget.service import Budgeter
 from synapse.graph.mapbuild import MapBuilder, sweep_expired
 from synapse.graph.service import ConceptWriter
+from synapse.learning.questionfill import QuestionFiller, after_map_commit, sweep_expired_fills
 from synapse.platform.db import ContentDatabase, Database, SchedDatabase
 from synapse.platform.embedder import FastEmbedder
+from synapse.platform.jobs import DEFAULT_QUEUE, QUESTION_FILL_TASK, build_celery, send_async
 from synapse.platform.llm.gateway import build_gateway
 from synapse.platform.settings import Settings, load_settings
 from synapse.platform.telemetry import configure_telemetry, instrument_engine
@@ -42,6 +45,7 @@ def _now() -> datetime:
 @dataclass(slots=True)
 class Resources:
     builder: MapBuilder
+    filler: QuestionFiller
     sweep: Callable[[datetime], Awaitable[int]]
     close: Callable[[], Coroutine[Any, Any, None]]
 
@@ -89,17 +93,37 @@ class Runtime:
             transient=TRANSIENT,
         )
 
+        filler = QuestionFiller(
+            content_db=content_db, gateway=gateway, clock=_now, transient=TRANSIENT
+        )
+        publisher = build_celery(settings)
+
+        async def dispatch(fill_id: UUID, traceparent: str | None, request_id: str | None) -> None:
+            await send_async(
+                publisher,
+                QUESTION_FILL_TASK,
+                fill_id,
+                queue=DEFAULT_QUEUE,
+                traceparent=traceparent,
+                request_id=request_id,
+            )
+
+        builder.on_commit(after_map_commit(content_db, _now, dispatch))
+
         async def sweep(now: datetime) -> int:
-            return await sweep_expired(
+            maps = await sweep_expired(
                 sched_db=sched_db, content_db=content_db, redis=redis, now=now
             )
+            fills = await sweep_expired_fills(sched_db=sched_db, content_db=content_db, now=now)
+            return maps + fills
 
         async def close() -> None:
             await redis.aclose()
+            publisher.close()
             for db in (database, content_db, sched_db):
                 await db.dispose()
 
-        return Resources(builder, sweep, close)
+        return Resources(builder, filler, sweep, close)
 
     def shutdown(self) -> None:
         if self._resources is not None:

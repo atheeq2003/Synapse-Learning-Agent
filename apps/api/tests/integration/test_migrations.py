@@ -15,7 +15,7 @@ from tests.integration.conftest import API, Stack, alembic_config
 pytestmark = pytest.mark.integration
 
 IDENTITY_TABLES = {"users", "email_tokens", "sessions", "oauth_accounts", "audit_events"}
-LEARNING_TABLES = {"evidence_events", "knowledge_states"}
+LEARNING_TABLES = {"evidence_events", "knowledge_states", "questions", "question_fills"}
 GRAPH_TABLES = {"concepts", "concept_aliases", "edges", "base_maps", "base_map_nodes"}
 HEAD_TABLES = IDENTITY_TABLES | {
     "budget_accounts",
@@ -32,6 +32,8 @@ HEAD_TABLES = IDENTITY_TABLES | {
     "map_builds",
     "evidence_events",
     "knowledge_states",
+    "questions",
+    "question_fills",
 }
 
 

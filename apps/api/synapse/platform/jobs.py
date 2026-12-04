@@ -20,6 +20,7 @@ from synapse.platform.settings import Settings
 MAP_QUEUE: Final = "map"
 DEFAULT_QUEUE: Final = "default"
 MAP_BUILD_TASK: Final = "synapse.map.build"
+QUESTION_FILL_TASK: Final = "synapse.questions.fill"
 SWEEP_TASK: Final = "synapse.sweep"
 SWEEP_EVERY_SECONDS: Final = 30.0
 TRACEPARENT: Final = "traceparent"
