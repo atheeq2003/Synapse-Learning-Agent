@@ -75,6 +75,7 @@ async function stubs(page: Page) {
     }),
   );
   await page.route("**/v1/status", (route) => route.fulfill({ json: { breaker_open: false, resets_at: null } }));
+  await page.route("**/v1/topics/*/probe", (route) => route.fulfill({ json: { status: "preparing", ready_concepts: 0, probe: null } }));
   await page.route(STREAM, sse);
 }
 
