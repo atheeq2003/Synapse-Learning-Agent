@@ -13,7 +13,7 @@ export function PathRail({
 }: {
   state: MapState;
   path: readonly string[];
-  onFocus: (ref: string) => void;
+  onFocus: (ref: string, chip: HTMLElement) => void;
 }) {
   const names = new Map(state.nodes.map((node) => [node.ref, node.name]));
   return (
@@ -32,7 +32,7 @@ export function PathRail({
               )}
               <button
                 type="button"
-                onClick={() => onFocus(ref)}
+                onClick={(event) => onFocus(ref, event.currentTarget)}
                 data-testid="path-chip"
                 data-current={index === 0 || undefined}
                 aria-label={`${names.get(ref) ?? ref}, step ${index + 1} of ${path.length}${index === 0 ? ", start here" : ""}`}

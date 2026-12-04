@@ -28,7 +28,7 @@ describe("PathRail", () => {
     const onFocus = vi.fn();
     render(<PathRail state={state} path={["lin", "der"]} onFocus={onFocus} />);
     await userEvent.click(screen.getByRole("button", { name: /Derivatives/ }));
-    expect(onFocus).toHaveBeenCalledWith("der");
+    expect(onFocus).toHaveBeenCalledWith("der", expect.any(HTMLElement));
   });
 });
 
