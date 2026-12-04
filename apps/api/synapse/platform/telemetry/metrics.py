@@ -4,8 +4,9 @@
 `synapse.llm.spend_musd` counts settled LLM spend in micro-USD; `synapse.topic.resolve.duration`
 is a histogram of seconds to resolve a typed topic; `synapse.map.first_node.duration` is a
 histogram of seconds from the API receiving a map stream request to its first `map.node` being
-written (queue wait included). They are exported over OTLP when
-`OTEL_EXPORTER_OTLP_ENDPOINT` is set. Attributes are never added: no user, no text.
+written (queue wait included); `synapse.tutor.first_token.duration` is a histogram of seconds
+from the API receiving a tutor message to its first `msg.delta` being sent. They are exported
+over OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Attributes are never added: no user, no text.
 """
 
 from typing import Final
@@ -23,13 +24,21 @@ BREAKER_STATE: Final = "synapse.breaker.state"
 LLM_SPEND: Final = "synapse.llm.spend_musd"
 TOPIC_RESOLVE_DURATION: Final = "synapse.topic.resolve.duration"
 MAP_FIRST_NODE_DURATION: Final = "synapse.map.first_node.duration"
-METRIC_NAMES: Final = (BREAKER_STATE, LLM_SPEND, TOPIC_RESOLVE_DURATION, MAP_FIRST_NODE_DURATION)
+TUTOR_FIRST_TOKEN_DURATION: Final = "synapse.tutor.first_token.duration"  # noqa: S105 - a metric name
+METRIC_NAMES: Final = (
+    BREAKER_STATE,
+    LLM_SPEND,
+    TOPIC_RESOLVE_DURATION,
+    MAP_FIRST_NODE_DURATION,
+    TUTOR_FIRST_TOKEN_DURATION,
+)
 
 _provider: MeterProvider | None = None
 _state: _Gauge | None = None
 _spend: Counter | None = None
 _topic_resolve: Histogram | None = None
 _first_node: Histogram | None = None
+_first_token: Histogram | None = None
 
 
 def configure_metrics(settings: Settings) -> MeterProvider:
@@ -46,7 +55,7 @@ def configure_metrics(settings: Settings) -> MeterProvider:
 
 def install(provider: MeterProvider) -> MeterProvider:
     """Create the fixed instruments on `provider` (tests pass one with an in-memory reader)."""
-    global _provider, _state, _spend, _topic_resolve, _first_node
+    global _provider, _state, _spend, _topic_resolve, _first_node, _first_token
     _provider = provider
     meter = provider.get_meter("synapse")
     _state = meter.create_gauge(BREAKER_STATE, description="1 while the breaker is open")
@@ -56,6 +65,9 @@ def install(provider: MeterProvider) -> MeterProvider:
     )
     _first_node = meter.create_histogram(
         MAP_FIRST_NODE_DURATION, unit="s", description="Seconds from stream request to first node"
+    )
+    _first_token = meter.create_histogram(
+        TUTOR_FIRST_TOKEN_DURATION, unit="s", description="Seconds from message to first delta"
     )
     return provider
 
@@ -78,3 +90,8 @@ def record_topic_resolve(seconds: float) -> None:
 def record_first_node(seconds: float) -> None:
     if _first_node is not None:
         _first_node.record(max(seconds, 0.0))
+
+
+def record_first_token(seconds: float) -> None:
+    if _first_token is not None:
+        _first_token.record(max(seconds, 0.0))

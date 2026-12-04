@@ -1,0 +1,178 @@
+"""The tutor: `POST /v1/concepts/{id}/thread`, `GET /v1/threads/{id}` and the streamed
+`POST /v1/threads/{id}/messages`.
+
+Opening a concept's thread resumes the learner's thread or creates it. Sending a message stores it
+and an assistant message in one short transaction, then streams the reply as server-sent events
+with no transaction open; the text is stored when the stream ends. The model writes the words of a
+reply only: what the learner knows is decided elsewhere, from evidence.
+"""
+
+import time
+from datetime import UTC, datetime
+from typing import Annotated, Any, Final, Literal, Self
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, StringConstraints, model_validator
+from starlette.types import Receive, Scope, Send
+
+from synapse.http.client import Limit, rate_limited
+from synapse.http.effects import effects
+from synapse.http.problems import problem_handler
+from synapse.http.session import CurrentSession, csrf_header
+from synapse.identity import service as identity
+from synapse.platform.db import Database
+from synapse.platform.llm.gateway import LlmGateway
+from synapse.platform.settings import Settings
+from synapse.tutor import service
+from synapse.tutor.core.history import MAX_LEARNER_CHARS
+from synapse.tutor.stream import REFUSALS, ReplyStream
+
+router = APIRouter()
+
+# The schema every `data:` line of a reply stream follows; `build_app` adds it and the models.
+EVENT_SCHEMA: Final = "TutorStreamEvent"
+
+STREAM_RESPONSES: Final[dict[int | str, dict[str, Any]]] = {
+    200: {
+        "description": (
+            "`text/event-stream`: `msg.start`, then `msg.delta` events, then `msg.done` or"
+            " `msg.error`. Each has `event: <type>` and a JSON `data:` line shaped like"
+            " `TutorStreamEvent`. Wait for `msg.done` or `msg.error` before sending again."
+        ),
+        "content": {
+            "text/event-stream": {"schema": {"$ref": f"#/components/schemas/{EVENT_SCHEMA}"}}
+        },
+    }
+}
+
+
+class SendMessageRequest(BaseModel):
+    """Either `content` (a new message) or `retry_message_id` (the failed reply to continue)."""
+
+    content: (
+        Annotated[
+            str,
+            StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_LEARNER_CHARS),
+        ]
+        | None
+    ) = None
+    retry_message_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def _one_of(self) -> Self:
+        if (self.content is None) == (self.retry_message_id is None):
+            raise ValueError("send either content or retry_message_id")
+        return self
+
+
+class MessageOut(BaseModel):
+    """`failed` replies keep the text that arrived; `error_code` says why they stopped."""
+
+    id: UUID
+    role: Literal["user", "assistant"]
+    content: str
+    status: Literal["complete", "streaming", "failed"]
+    error_code: str | None
+    created_at: datetime
+
+
+class ThreadOut(BaseModel):
+    id: UUID
+    concept_id: UUID
+    messages: list[MessageOut]
+
+
+def _out(view: service.ThreadView) -> ThreadOut:
+    return ThreadOut(
+        id=view.id,
+        concept_id=view.concept_id,
+        messages=[
+            MessageOut(
+                id=m.id,
+                role=m.role,
+                content=m.content,
+                status=m.status,
+                error_code=m.error_code,
+                created_at=m.created_at,
+            )
+            for m in view.messages
+        ],
+    )
+
+
+def received() -> float:
+    """When the API got the request (a dependency, so it runs before authentication)."""
+    return time.perf_counter()
+
+
+class ReplyResponse(StreamingResponse):
+    """Starts the model call before the first byte, so a budget or breaker refusal is a normal
+    problem response (and the learner's message is kept, with the reply marked failed)."""
+
+    def __init__(self, stream: ReplyStream) -> None:
+        super().__init__(
+            stream.frames(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
+        )
+        self._stream = stream
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await self._stream.prime()
+        except REFUSALS as refusal:
+            request = Request(scope, receive)
+            await (await problem_handler(request, refusal))(scope, receive, send)
+            return
+        await super().__call__(scope, receive, send)
+
+
+@router.post("/concepts/{concept_id}/thread", openapi_extra=effects("write") | csrf_header())
+async def open_thread(concept_id: UUID, principal: CurrentSession) -> ThreadOut:
+    """The learner's thread on this concept: the same one every time, created on first use, with
+    its messages. 404 for a concept that does not exist."""
+    return _out(await service.open_thread(principal.uow, concept_id, now=datetime.now(UTC)))
+
+
+@router.get("/threads/{thread_id}", openapi_extra=effects("read"))
+async def get_thread(thread_id: UUID, principal: CurrentSession) -> ThreadOut:
+    """The thread and its messages. 404 for an id that is not yours."""
+    return _out(await service.read_thread(principal.uow, thread_id))
+
+
+@router.post(
+    "/threads/{thread_id}/messages",
+    openapi_extra=effects("write", "llm") | csrf_header(),
+    response_class=StreamingResponse,
+    responses=STREAM_RESPONSES,
+)
+async def post_message(
+    thread_id: UUID,
+    body: SendMessageRequest,
+    request: Request,
+    started: Annotated[float, Depends(received)],
+    principal: CurrentSession,
+    _limit: Annotated[Limit, Depends(rate_limited("tutor"))],
+) -> StreamingResponse:
+    """Send a message and stream the tutor's reply.
+
+    To retry a reply that ended in `msg.error` (or was failed by the sweeper), send
+    `retry_message_id`: the same assistant message id is used again and its text starts over.
+    403 `email_not_confirmed`; 404 for a thread that is not yours; 409 `stream_in_progress` while
+    the last reply is still streaming, or `retry_not_possible`; 402 `budget_exceeded` or 503
+    `breaker_open` before any model call (the message is kept, the reply is marked failed).
+    """
+    settings: Settings = request.app.state.settings
+    await identity.require_confirmed_email(principal.uow, flags=settings.flags())
+    reply = await service.begin_reply(
+        principal.uow,
+        thread_id,
+        content=body.content,
+        retry_message_id=body.retry_message_id,
+        now=datetime.now(UTC),
+    )
+    database: Database = request.app.state.database
+    gateway: LlmGateway = request.app.state.gateway
+    return ReplyResponse(ReplyStream(database, gateway, principal.user_id, reply, started=started))

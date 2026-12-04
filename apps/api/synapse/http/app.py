@@ -22,7 +22,7 @@ from synapse.graph.service import ConceptWriter
 from synapse.http import health, v1
 from synapse.http.middleware import NoStoreMiddleware, RequestContextMiddleware
 from synapse.http.problems import PROBLEM_MEDIA_TYPE, install_problem_handlers
-from synapse.http.v1 import map_stream
+from synapse.http.v1 import map_stream, threads
 from synapse.platform.db import ContentDatabase, Database, migrations_head
 from synapse.platform.email import Mailer, ResendMailer
 from synapse.platform.embedder import FastEmbedder
@@ -32,6 +32,7 @@ from synapse.platform.oauth import OAuthClient
 from synapse.platform.ratelimit import RateLimiter, load_limits
 from synapse.platform.settings import Settings, load_settings
 from synapse.platform.telemetry import configure_telemetry, instrument_app, instrument_engine
+from synapse.tutor.core.events import EVENT_MODELS as TUTOR_EVENT_MODELS
 
 
 @asynccontextmanager
@@ -165,6 +166,22 @@ def _with_stream_events(schema: dict[str, Any]) -> dict[str, Any]:
             "mapping": {
                 m.model_fields["type"].default: template.format(model=m.__name__)
                 for m in EVENT_MODELS
+            },
+        },
+    }
+    for tutor_model in TUTOR_EVENT_MODELS:
+        body = tutor_model.model_json_schema(ref_template=template)
+        components.update(body.pop("$defs", {}))
+        components[tutor_model.__name__] = body
+    components[threads.EVENT_SCHEMA] = {
+        "title": "TutorStreamEvent",
+        "description": "The JSON of one `data:` line of a tutor reply stream; `type` says which.",
+        "oneOf": [{"$ref": template.format(model=m.__name__)} for m in TUTOR_EVENT_MODELS],
+        "discriminator": {
+            "propertyName": "type",
+            "mapping": {
+                m.model_fields["type"].default: template.format(model=m.__name__)
+                for m in TUTOR_EVENT_MODELS
             },
         },
     }
