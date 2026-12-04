@@ -25,6 +25,8 @@ LEARNING_TABLES = {
     "verifications",
     "probes",
     "probe_items",
+    "tutor_threads",
+    "messages",
 }
 GRAPH_TABLES = {"concepts", "concept_aliases", "edges", "base_maps", "base_map_nodes"}
 HEAD_TABLES = IDENTITY_TABLES | {
@@ -49,6 +51,8 @@ HEAD_TABLES = IDENTITY_TABLES | {
     "verifications",
     "probes",
     "probe_items",
+    "tutor_threads",
+    "messages",
 }
 
 

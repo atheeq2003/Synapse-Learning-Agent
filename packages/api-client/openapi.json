@@ -656,6 +656,201 @@
         "title": "Me",
         "type": "object"
       },
+      "MessageOut": {
+        "description": "`failed` replies keep the text that arrived; `error_code` says why they stopped.",
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "complete",
+              "streaming",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "content",
+          "status",
+          "error_code",
+          "created_at"
+        ],
+        "title": "MessageOut",
+        "type": "object"
+      },
+      "MsgDelta": {
+        "additionalProperties": false,
+        "properties": {
+          "message_id": {
+            "format": "uuid",
+            "title": "Message Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "type": {
+            "const": "msg.delta",
+            "default": "msg.delta",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "message_id",
+          "text"
+        ],
+        "title": "MsgDelta",
+        "type": "object"
+      },
+      "MsgDone": {
+        "additionalProperties": false,
+        "description": "The text is stored; the learner may send the next message.",
+        "properties": {
+          "message_id": {
+            "format": "uuid",
+            "title": "Message Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "msg.done",
+            "default": "msg.done",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "message_id"
+        ],
+        "title": "MsgDone",
+        "type": "object"
+      },
+      "MsgError": {
+        "additionalProperties": false,
+        "description": "The reply stopped. What arrived is stored with status `failed`; send a retry for it.",
+        "properties": {
+          "code": {
+            "enum": [
+              "provider_error",
+              "tutor_failed",
+              "cancelled",
+              "store_failed"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "message_id": {
+            "format": "uuid",
+            "title": "Message Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "msg.error",
+            "default": "msg.error",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "message_id",
+          "code"
+        ],
+        "title": "MsgError",
+        "type": "object"
+      },
+      "MsgStart": {
+        "additionalProperties": false,
+        "properties": {
+          "learner_message_id": {
+            "format": "uuid",
+            "title": "Learner Message Id",
+            "type": "string"
+          },
+          "message_id": {
+            "format": "uuid",
+            "title": "Message Id",
+            "type": "string"
+          },
+          "thread_id": {
+            "format": "uuid",
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "msg.start",
+            "default": "msg.start",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "message_id",
+          "thread_id",
+          "learner_message_id"
+        ],
+        "title": "MsgStart",
+        "type": "object"
+      },
       "NodeState": {
         "additionalProperties": false,
         "properties": {
@@ -973,6 +1168,38 @@
         "title": "SelfReportRequest",
         "type": "object"
       },
+      "SendMessageRequest": {
+        "description": "Either `content` (a new message) or `retry_message_id` (the failed reply to continue).",
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "retry_message_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry Message Id"
+          }
+        },
+        "title": "SendMessageRequest",
+        "type": "object"
+      },
       "SenseChoice": {
         "properties": {
           "index": {
@@ -1156,6 +1383,34 @@
         "title": "Status",
         "type": "object"
       },
+      "ThreadOut": {
+        "properties": {
+          "concept_id": {
+            "format": "uuid",
+            "title": "Concept Id",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/MessageOut"
+            },
+            "title": "Messages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "concept_id",
+          "messages"
+        ],
+        "title": "ThreadOut",
+        "type": "object"
+      },
       "TopicRequest": {
         "properties": {
           "text": {
@@ -1243,6 +1498,33 @@
         ],
         "title": "TopicResolved",
         "type": "object"
+      },
+      "TutorStreamEvent": {
+        "description": "The JSON of one `data:` line of a tutor reply stream; `type` says which.",
+        "discriminator": {
+          "mapping": {
+            "msg.delta": "#/components/schemas/MsgDelta",
+            "msg.done": "#/components/schemas/MsgDone",
+            "msg.error": "#/components/schemas/MsgError",
+            "msg.start": "#/components/schemas/MsgStart"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/MsgStart"
+          },
+          {
+            "$ref": "#/components/schemas/MsgDelta"
+          },
+          {
+            "$ref": "#/components/schemas/MsgDone"
+          },
+          {
+            "$ref": "#/components/schemas/MsgError"
+          }
+        ],
+        "title": "TutorStreamEvent"
       },
       "Usage": {
         "description": "Whole micro-USD (1_000_000 = $1). `limit_micro_usd` is null when this instance runs no\nbudgets (self-host), and then `used_micro_usd` is 0.",
@@ -1988,6 +2270,64 @@
         ]
       }
     },
+    "/v1/concepts/{concept_id}/thread": {
+      "post": {
+        "description": "The learner's thread on this concept: the same one every time, created on first use, with\nits messages. 404 for a concept that does not exist.",
+        "operationId": "open_thread",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "concept_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Concept Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Open Thread",
+        "x-synapse-effects": [
+          "write"
+        ]
+      }
+    },
     "/v1/instance": {
       "get": {
         "operationId": "get_instance",
@@ -2378,6 +2718,124 @@
         "summary": "Get Status",
         "x-synapse-effects": [
           "read"
+        ]
+      }
+    },
+    "/v1/threads/{thread_id}": {
+      "get": {
+        "description": "The thread and its messages. 404 for an id that is not yours.",
+        "operationId": "get_thread",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Thread Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Thread",
+        "x-synapse-effects": [
+          "read"
+        ]
+      }
+    },
+    "/v1/threads/{thread_id}/messages": {
+      "post": {
+        "description": "Send a message and stream the tutor's reply.\n\nTo retry a reply that ended in `msg.error` (or was failed by the sweeper), send\n`retry_message_id`: the same assistant message id is used again and its text starts over.\n403 `email_not_confirmed`; 404 for a thread that is not yours; 409 `stream_in_progress` while\nthe last reply is still streaming, or `retry_not_possible`; 402 `budget_exceeded` or 503\n`breaker_open` before any model call (the message is kept, the reply is marked failed).",
+        "operationId": "post_message",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendMessageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorStreamEvent"
+                }
+              }
+            },
+            "description": "`text/event-stream`: `msg.start`, then `msg.delta` events, then `msg.done` or `msg.error`. Each has `event: <type>` and a JSON `data:` line shaped like `TutorStreamEvent`. Wait for `msg.done` or `msg.error` before sending again."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Post Message",
+        "x-synapse-effects": [
+          "llm",
+          "write"
         ]
       }
     },

@@ -25,3 +25,5 @@ topics:
   ip: { limit: 100000, window_seconds: 60 }
 answers:
   ip: { limit: 100000, window_seconds: 60 }
+tutor:
+  ip: { limit: 100000, window_seconds: 60 }

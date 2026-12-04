@@ -270,6 +270,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/concepts/{concept_id}/thread": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open Thread
+         * @description The learner's thread on this concept: the same one every time, created on first use, with
+         *     its messages. 404 for a concept that does not exist.
+         */
+        post: operations["open_thread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/instance": {
         parameters: {
             query?: never;
@@ -412,6 +433,52 @@ export interface paths {
         get: operations["get_status"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/threads/{thread_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Thread
+         * @description The thread and its messages. 404 for an id that is not yours.
+         */
+        get: operations["get_thread"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/threads/{thread_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Message
+         * @description Send a message and stream the tutor's reply.
+         *
+         *     To retry a reply that ended in `msg.error` (or was failed by the sweeper), send
+         *     `retry_message_id`: the same assistant message id is used again and its text starts over.
+         *     403 `email_not_confirmed`; 404 for a thread that is not yours; 409 `stream_in_progress` while
+         *     the last reply is still streaming, or `retry_not_possible`; 402 `budget_exceeded` or 503
+         *     `breaker_open` before any model call (the message is kept, the reply is marked failed).
+         */
+        post: operations["post_message"];
         delete?: never;
         options?: never;
         head?: never;
@@ -937,6 +1004,135 @@ export interface components {
              */
             id: string;
         };
+        /**
+         * MessageOut
+         * @description `failed` replies keep the text that arrived; `error_code` says why they stopped.
+         */
+        MessageOut: {
+            /** Content */
+            content: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error Code */
+            error_code: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "user" | "assistant";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "complete" | "streaming" | "failed";
+        };
+        /** MsgDelta */
+        MsgDelta: {
+            /**
+             * Message Id
+             * Format: uuid
+             */
+            message_id: string;
+            /** Text */
+            text: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "msg.delta";
+            /**
+             * V
+             * @default 1
+             * @constant
+             */
+            v: 1;
+        };
+        /**
+         * MsgDone
+         * @description The text is stored; the learner may send the next message.
+         */
+        MsgDone: {
+            /**
+             * Message Id
+             * Format: uuid
+             */
+            message_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "msg.done";
+            /**
+             * V
+             * @default 1
+             * @constant
+             */
+            v: 1;
+        };
+        /**
+         * MsgError
+         * @description The reply stopped. What arrived is stored with status `failed`; send a retry for it.
+         */
+        MsgError: {
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "provider_error" | "tutor_failed" | "cancelled" | "store_failed";
+            /**
+             * Message Id
+             * Format: uuid
+             */
+            message_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "msg.error";
+            /**
+             * V
+             * @default 1
+             * @constant
+             */
+            v: 1;
+        };
+        /** MsgStart */
+        MsgStart: {
+            /**
+             * Learner Message Id
+             * Format: uuid
+             */
+            learner_message_id: string;
+            /**
+             * Message Id
+             * Format: uuid
+             */
+            message_id: string;
+            /**
+             * Thread Id
+             * Format: uuid
+             */
+            thread_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "msg.start";
+            /**
+             * V
+             * @default 1
+             * @constant
+             */
+            v: 1;
+        };
         /** NodeState */
         NodeState: {
             /**
@@ -1088,6 +1284,16 @@ export interface components {
             /** Idempotency Key */
             idempotency_key: string;
         };
+        /**
+         * SendMessageRequest
+         * @description Either `content` (a new message) or `retry_message_id` (the failed reply to continue).
+         */
+        SendMessageRequest: {
+            /** Content */
+            content?: string | null;
+            /** Retry Message Id */
+            retry_message_id?: string | null;
+        };
         /** SenseChoice */
         SenseChoice: {
             /**
@@ -1176,6 +1382,21 @@ export interface components {
              */
             resets_at: string;
         };
+        /** ThreadOut */
+        ThreadOut: {
+            /**
+             * Concept Id
+             * Format: uuid
+             */
+            concept_id: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Messages */
+            messages: components["schemas"]["MessageOut"][];
+        };
         /** TopicRequest */
         TopicRequest: {
             /** Text */
@@ -1207,6 +1428,11 @@ export interface components {
              */
             topic_id: string;
         };
+        /**
+         * TutorStreamEvent
+         * @description The JSON of one `data:` line of a tutor reply stream; `type` says which.
+         */
+        TutorStreamEvent: components["schemas"]["MsgStart"] | components["schemas"]["MsgDelta"] | components["schemas"]["MsgDone"] | components["schemas"]["MsgError"];
         /**
          * Usage
          * @description Whole micro-USD (1_000_000 = $1). `limit_micro_usd` is null when this instance runs no
@@ -1683,6 +1909,40 @@ export interface operations {
             };
         };
     };
+    open_thread: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The value of the `synapse_csrf` cookie. */
+                "X-Synapse-CSRF": string;
+            };
+            path: {
+                concept_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadOut"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_instance: {
         parameters: {
             query?: never;
@@ -1924,6 +2184,75 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Status"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_thread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadOut"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_message: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The value of the `synapse_csrf` cookie. */
+                "X-Synapse-CSRF": string;
+            };
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description `text/event-stream`: `msg.start`, then `msg.delta` events, then `msg.done` or `msg.error`. Each has `event: <type>` and a JSON `data:` line shaped like `TutorStreamEvent`. Wait for `msg.done` or `msg.error` before sending again. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["TutorStreamEvent"];
                 };
             };
             /** @description Problem (RFC 9457 problem+json) */

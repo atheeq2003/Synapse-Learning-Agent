@@ -29,6 +29,7 @@ from synapse.platform.jobs import DEFAULT_QUEUE, QUESTION_FILL_TASK, build_celer
 from synapse.platform.llm.gateway import build_gateway
 from synapse.platform.settings import Settings, load_settings
 from synapse.platform.telemetry import configure_telemetry, instrument_engine
+from synapse.tutor.service import sweep_stale
 
 # Infrastructure that may be back in a moment. Anything else is a bug and goes to Sentry.
 TRANSIENT: tuple[type[Exception], ...] = (
@@ -119,7 +120,8 @@ class Runtime:
             grades = await sweep_pending(
                 sched_db=sched_db, database=database, gateway=gateway, now=now
             )
-            return maps + fills + grades
+            replies = await sweep_stale(sched_db=sched_db, database=database, now=now)
+            return maps + fills + grades + replies
 
         async def close() -> None:
             await redis.aclose()

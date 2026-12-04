@@ -174,6 +174,7 @@ def purge_concepts(api: Api, ids: list[UUID]) -> None:
     if not ids:
         return
     for table in (
+        "tutor_threads",  # its messages go with it
         "probe_items",
         "verifications",
         "check_answers",
@@ -274,6 +275,36 @@ def _probe_of_a(api: Api, a: User) -> dict[str, Any]:
     return {"probe_id": str(probe_id), "topic_id": topic["topic_id"]}
 
 
+def _thread_of_a(api: Api, a: User) -> dict[str, Any]:
+    """A's tutor thread with one exchange (written by the owner role: only ownership counts)."""
+    concept = _concept_with_questions(api)
+    thread_id = uuid4()
+    api.owner(
+        "INSERT INTO tutor_threads (id, user_id, concept_id, created_at, updated_at)"
+        " VALUES (:id, :u, :c, now(), now())",
+        id=thread_id,
+        u=a.id,
+        c=concept,
+    )
+    for role, content in (("user", "What is it?"), ("assistant", "A thing.")):
+        api.owner(
+            "INSERT INTO messages (id, thread_id, user_id, role, content, status, created_at,"
+            " updated_at) VALUES (:id, :t, :u, :r, :c, 'complete', now(), now())",
+            id=uuid4(),
+            t=thread_id,
+            u=a.id,
+            r=role,
+            c=content,
+        )
+    return {"thread_id": str(thread_id)}
+
+
+def _open_thread_as_b(api: Api, a: User, b: User) -> Any:
+    return api.client.post(
+        f"/v1/concepts/{_concept_with_questions(api)}/thread", headers=b.headers()
+    )
+
+
 def _self_report_as_b(api: Api, a: User, b: User) -> Any:
     assert _post(api, b, "confirm-email", {"token": b.confirm_token}).status_code == 204
     return api.client.post(
@@ -342,6 +373,13 @@ REGISTRY: Final[dict[Key, Kind]] = {
         200,
         "concepts are shared; the self-report is the caller's own event",
     ),
+    ("POST", "/v1/concepts/{concept_id}/thread"): PreAuth(
+        _open_thread_as_b,
+        200,
+        "concepts are shared; the thread and its messages are the caller's own rows",
+    ),
+    ("GET", "/v1/threads/{thread_id}"): Owned(_thread_of_a),
+    ("POST", "/v1/threads/{thread_id}/messages"): Owned(_thread_of_a, {"content": "Hello"}),
     ("POST", "/v1/auth/sign-up"): PreAuth(
         lambda api, a, b: _post(api, b, "sign-up", {"email": b.email, "password": PASSWORD}),
         202,

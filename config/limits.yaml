@@ -32,3 +32,6 @@ topics:
 # A free-text answer costs one small-model call; an MCQ costs none.
 answers:
   ip: { limit: 600, window_seconds: 3600 }
+# A tutor message costs one large-model call; the monthly budget is the real limit.
+tutor:
+  ip: { limit: 600, window_seconds: 3600 }
