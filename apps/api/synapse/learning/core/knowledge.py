@@ -1,10 +1,12 @@
 """What a learner knows, from their evidence (AD-3). Pure: no clock, no database.
 
 `config_version: 0` is the pre-v0.3 "Known" rule: a concept is Known when it, or a concept that
-depends on it, has a passed verification (`check_answer`) or probe answer (`probe_answer`).
-Everything else is Unknown. Passing a concept proves its prerequisites too. Evidence only adds
-Known concepts, with one exception: a negative `self_report` ("I don't know this") makes its own
-concept Unknown again until a later pass. A positive `self_report` changes nothing.
+depends on it, has a passed verification (`check_answer`), probe answer (`probe_answer`) or
+inferred pass (`inferred_pass`: the probe's explicit row for each prerequisite of a concept the
+learner passed). Everything else is Unknown. Passing a concept proves its prerequisites too.
+Evidence only adds Known concepts, with one exception: a negative `self_report`
+("I don't know this") makes its own concept Unknown again until a later pass. A positive
+`self_report` changes nothing.
 
 `prerequisites` maps a concept to its direct prerequisites (the sources of its
 `prerequisite_of` edges). The same function runs when an event is recorded and when a user's
@@ -24,7 +26,7 @@ UNKNOWN: Final[State] = "unknown"
 KNOWN: Final[State] = "known"
 
 # Evidence kinds that count as a pass under config 0.
-PASSING_KINDS: Final = frozenset({"check_answer", "probe_answer"})
+PASSING_KINDS: Final = frozenset({"check_answer", "probe_answer", "inferred_pass"})
 
 Prerequisites = Mapping[UUID, Iterable[UUID]]
 
