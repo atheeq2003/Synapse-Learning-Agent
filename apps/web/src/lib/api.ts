@@ -18,6 +18,9 @@ export type Usage = components["schemas"]["Usage"];
 export type Status = components["schemas"]["Status"];
 export type TopicResolved = components["schemas"]["TopicResolved"];
 export type CalibrationSaved = components["schemas"]["CalibrationSaved"];
+export type VerificationOut = components["schemas"]["VerificationOut"];
+export type DontKnowOut = components["schemas"]["DontKnowOut"];
+export type AnswerResult = components["schemas"]["AnswerResult"];
 export type OAuthProvider = Instance["oauth_providers"][number];
 
 export const CSRF_COOKIE = "synapse_csrf";
@@ -186,6 +189,60 @@ export function createWebApi(options: WebApiOptions = {}) {
         client.POST("/v1/topics/{topic_id}/map/retry", {
           params: {
             path: { topic_id: topicId },
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
+        }),
+      ),
+    /** "I know this": records the self-report and starts a verification. State is unchanged. */
+    knowThis: (conceptId: string) =>
+      toResult<VerificationOut>(
+        client.POST("/v1/concepts/{concept_id}/know", {
+          body: { idempotency_key: crypto.randomUUID() },
+          params: {
+            path: { concept_id: conceptId },
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
+        }),
+      ),
+    /** "I don't know this": the API puts the concept back on the learning path at once. */
+    dontKnowThis: (conceptId: string) =>
+      toResult<DontKnowOut>(
+        client.POST("/v1/concepts/{concept_id}/dont-know", {
+          body: { idempotency_key: crypto.randomUUID() },
+          params: {
+            path: { concept_id: conceptId },
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
+        }),
+      ),
+    verification: (id: string) =>
+      toResult<VerificationOut>(
+        client.GET("/v1/verifications/{verification_id}", {
+          params: { path: { verification_id: id } },
+        }),
+      ),
+    /** "Skip check": ends the verification; no state changes. */
+    dropVerification: (id: string) =>
+      toResult<VerificationOut>(
+        client.DELETE("/v1/verifications/{verification_id}", {
+          params: {
+            path: { verification_id: id },
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
+        }),
+      ),
+    answerQuestion: (
+      questionId: string,
+      answer: { index: number | null; text: string },
+    ) =>
+      toResult<AnswerResult>(
+        client.POST("/v1/questions/{question_id}/answers", {
+          body:
+            answer.index !== null
+              ? { idempotency_key: crypto.randomUUID(), selected_index: answer.index }
+              : { idempotency_key: crypto.randomUUID(), text: answer.text },
+          params: {
+            path: { question_id: questionId },
             header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
           },
         }),

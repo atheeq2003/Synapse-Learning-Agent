@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { ConceptPanel } from "@/components/check/concept-panel";
 import { type Focus, MapCanvas } from "@/components/map/map-canvas";
 import { MapToolbar } from "@/components/map/map-toolbar";
 import { EverythingKnown, PathRail } from "@/components/map/path-rail";
@@ -41,6 +42,18 @@ function TopicMap({ topicId }: { topicId: string }) {
   const [focus, setFocus] = useState<Focus | null>(null);
   const shown = useMemo(() => shownState(state, reveal), [state, reveal]);
   const path = pathRefs(state);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [chips, setChips] = useState<Readonly<Record<string, string>>>({});
+  const setChip = useCallback((ref: string, chip: string | null) => {
+    setChips((current) => {
+      const next = { ...current };
+      if (chip === null) delete next[ref];
+      else next[ref] = chip;
+      return next;
+    });
+  }, []);
+  const chosen = selected === null ? undefined : state.nodes.find((node) => node.ref === selected);
+  const chosenKnowledge = selected === null ? undefined : state.knowledge[selected];
   const panTo = (ref: string) => setFocus((current) => ({ ref, seq: (current?.seq ?? 0) + 1 }));
 
   async function retry() {
@@ -96,8 +109,21 @@ function TopicMap({ topicId }: { topicId: string }) {
           reveal={reveal}
           focus={focus}
           onOpenRoot={openRoot}
+          onSelect={setSelected}
+          selected={selected}
+          chips={chips}
         />
       </div>
+      {state.status === "done" && chosen !== undefined && chosenKnowledge !== undefined && selected !== rootRef(state) && (
+        // Actions stay off until the map is stored (the API sends each node's concept then).
+        <ConceptPanel
+          key={chosen.ref}
+          concept={{ ref: chosen.ref, name: chosen.name, conceptId: chosenKnowledge.conceptId, state: chosenKnowledge.state }}
+          onChip={setChip}
+          onChanged={restart}
+          onClose={() => setSelected(null)}
+        />
+      )}
       <TopicSummary
         open={summaryOpen}
         onOpenChange={setSummaryOpen}

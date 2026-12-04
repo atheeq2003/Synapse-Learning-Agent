@@ -43,6 +43,12 @@ type CanvasProps = {
   reveal?: boolean;
   focus?: Focus | null;
   onOpenRoot?: () => void;
+  /** The one concept node selected (click, or Enter on a focused node), or null. */
+  onSelect?: (ref: string | null) => void;
+  /** Chip words by node ref ("Preparing questions", "Verifying"). */
+  chips?: Readonly<Record<string, string>>;
+  /** The ref of the selected concept node, if any. */
+  selected?: string | null;
 };
 
 export function MapCanvas(props: CanvasProps) {
@@ -53,7 +59,7 @@ export function MapCanvas(props: CanvasProps) {
   );
 }
 
-function Canvas({ state, reducedMotion, createWorker, reveal = false, focus = null, onOpenRoot }: CanvasProps) {
+function Canvas({ state, reducedMotion, createWorker, reveal = false, focus = null, onOpenRoot, onSelect, selected = null, chips }: CanvasProps) {
   const positions = useLayout(state, createWorker);
   const { fitView } = useReactFlow();
   const [moved, setMoved] = useState(false);
@@ -90,6 +96,7 @@ function Canvas({ state, reducedMotion, createWorker, reveal = false, focus = nu
         type: "concept",
         position,
         draggable: false,
+        selected: node.ref === selected,
         data: {
           name: node.name,
           description: node.description,
@@ -100,11 +107,12 @@ function Canvas({ state, reducedMotion, createWorker, reveal = false, focus = nu
           pruned: reveal && known !== undefined && known.revealable,
           pathDelay: (step ?? 0) * PATH_STEP_MS,
           delay,
+          chip: chips?.[node.ref],
         },
       });
     });
     return out;
-  }, [state.nodes, state.knowledge, state.status, path, positions, root, incomplete, snapshot, reveal, onOpenRoot]);
+  }, [state.nodes, state.knowledge, state.status, path, positions, root, incomplete, snapshot, reveal, onOpenRoot, chips, selected]);
 
   const edges = useMemo<PrerequisiteEdgeType[]>(
     () =>
@@ -163,6 +171,20 @@ function Canvas({ state, reducedMotion, createWorker, reveal = false, focus = nu
         nodesDraggable={false}
         nodesConnectable={false}
         elementsSelectable
+        onNodesChange={(changes) => {
+          // The nodes are controlled: a click or Enter on a node arrives here as a "select" change.
+          // A click lists the old node's deselect and the new node's select in node order, so the
+          // batch is read as a whole: a select wins over a deselect, whatever the order.
+          let next: string | null | undefined;
+          for (const change of changes) {
+            if (change.type !== "select") continue;
+            if (change.selected) {
+              const picked = nodes.find((n) => n.id === change.id);
+              if (picked?.type === "concept") next = change.id;
+            } else if (change.id === selected && next === undefined) next = null;
+          }
+          if (next !== undefined) onSelect?.(next);
+        }}
         minZoom={0.1}
         maxZoom={2}
         onlyRenderVisibleElements={large}
