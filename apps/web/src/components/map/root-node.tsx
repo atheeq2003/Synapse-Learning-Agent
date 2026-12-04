@@ -1,0 +1,25 @@
+import { Handle, type Node, type NodeProps, Position } from "@xyflow/react";
+import { memo } from "react";
+
+export type RootData = { name: string; incomplete: boolean; delay: number; [key: string]: unknown };
+export type RootFlowNode = Node<RootData, "root">;
+
+function RootNodeView({ data }: NodeProps<RootFlowNode>) {
+  return (
+    <div
+      role="group"
+      aria-label={`${data.name}, topic${data.incomplete ? ", incomplete" : ""}`}
+      data-testid="root-node"
+      data-incomplete={data.incomplete || undefined}
+      style={{ animationDelay: `${data.delay}ms` }}
+      className={`map-node-in flex h-[60px] w-[188px] items-center justify-center rounded-xl bg-foreground px-4 font-display text-node-label-root text-background ${
+        data.incomplete ? "border-[1.5px] border-dotted border-background" : ""
+      }`}
+    >
+      <Handle type="target" position={Position.Left} className="map-handle" isConnectable={false} />
+      <span className="truncate">{data.name}</span>
+    </div>
+  );
+}
+
+export const RootNode = memo(RootNodeView);

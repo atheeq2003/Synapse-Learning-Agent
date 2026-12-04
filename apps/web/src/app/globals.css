@@ -150,3 +150,56 @@
     outline-offset: 2px;
   }
 }
+
+/* Map canvas (Story 2.9). Motion follows EXPERIENCE.md: node accept 220 ms, edge draw 300 ms. */
+@keyframes map-node-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes map-edge-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.map-node-in {
+  animation: map-node-in 220ms ease-out both;
+}
+.map-edge-draw {
+  stroke-dasharray: 1;
+  animation: map-edge-draw 300ms ease-out both;
+}
+/* Nodes glide to their new place when the layout changes. */
+.map-canvas .react-flow__node {
+  transition: transform 400ms ease;
+}
+.map-handle {
+  opacity: 0;
+  pointer-events: none;
+}
+.map-canvas[data-low-zoom="true"] .map-node-label {
+  visibility: hidden;
+}
+.map-canvas .react-flow__attribution {
+  background: transparent;
+}
+@media (prefers-reduced-motion: reduce) {
+  .map-node-in,
+  .map-edge-draw {
+    animation: none;
+  }
+  .map-edge-draw {
+    stroke-dasharray: none;
+  }
+  .map-canvas .react-flow__node {
+    transition: none;
+  }
+}
