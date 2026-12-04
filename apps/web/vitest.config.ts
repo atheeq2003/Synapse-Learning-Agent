@@ -6,6 +6,8 @@ export default defineConfig({
   plugins: [react()],
   resolve: { alias: { "@": path.resolve(import.meta.dirname, "src") } },
   test: {
+    // jest-dom must share this run's `expect`, or its matchers are not registered.
+    server: { deps: { inline: [/@testing-library\/jest-dom/] } },
     environment: "jsdom",
     include: ["src/**/*.test.{ts,tsx}"],
     setupFiles: ["./vitest.setup.ts"],
@@ -19,6 +21,10 @@ export default defineConfig({
         // Thin wrappers over Radix, and server-only page shells with no logic of their own.
         "src/components/ui/**",
         "src/app/**/page.tsx",
+        // React Flow needs a real layout engine and the worker needs a real Worker: Playwright
+        // (e2e/map.spec.ts) covers both.
+        "src/components/map/map-canvas.tsx",
+        "src/lib/map/layout.worker.ts",
       ],
       thresholds: { lines: 80, functions: 80, branches: 80, statements: 80 },
     },
