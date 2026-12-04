@@ -63,6 +63,21 @@ jobs:
         env:
           EMBEDDING_CACHE_DIR: ${{ runner.temp }}/models
 
+  injection-eval:
+    # Offline (fixture model, no Docker, no network). Fails if any prompt-injection case is
+    # graded correct. Cases: evals/grading_injection/cases.json.
+    name: injection-eval
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: apps/api
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+      - run: uv sync --locked
+      - run: uv run pytest tests/evals -q
+
   api-client:
     # The committed client must match a fresh generation from the API's OpenAPI document.
     name: api-client

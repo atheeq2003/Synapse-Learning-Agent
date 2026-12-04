@@ -1,6 +1,95 @@
 {
   "components": {
     "schemas": {
+      "AnswerRequest": {
+        "description": "Send `selected_index` for a multiple-choice question, `text` for a free-text one. The\n`idempotency_key` makes a retry safe: the same key returns the first result.",
+        "properties": {
+          "idempotency_key": {
+            "maxLength": 100,
+            "minLength": 8,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "selected_index": {
+            "anyOf": [
+              {
+                "maximum": 5.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Index"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "required": [
+          "idempotency_key"
+        ],
+        "title": "AnswerRequest",
+        "type": "object"
+      },
+      "AnswerResult": {
+        "description": "`graded`: `passed` says whether the answer was right. `pending`: grading could not run;\nit is retried and `passed` stays null (read `GET /answers/{answer_id}` later). `failed`:\ngrading was given up; no evidence was recorded.",
+        "properties": {
+          "answer_id": {
+            "format": "uuid",
+            "title": "Answer Id",
+            "type": "string"
+          },
+          "passed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passed"
+          },
+          "rubric_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rubric Version"
+          },
+          "status": {
+            "enum": [
+              "graded",
+              "pending",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "answer_id",
+          "status",
+          "passed"
+        ],
+        "title": "AnswerResult",
+        "type": "object"
+      },
       "CalibrationRequest": {
         "description": "`answers` maps a question (`goal`, `background`, `depth`) to an option id or `other`. Send\n2 or 3 answers, or none to skip.",
         "properties": {
@@ -982,6 +1071,55 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/v1/answers/{answer_id}": {
+      "get": {
+        "description": "The state of one of your answers. 404 for an id that is not yours.",
+        "operationId": "get_answer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "answer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Answer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnswerResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Answer",
+        "x-synapse-effects": [
+          "read"
+        ]
+      }
+    },
     "/v1/auth/confirm-email": {
       "post": {
         "description": "Confirm the address with the token from the emailed link.\n\n429 `rate_limited` above the per-IP limit.",
@@ -1425,6 +1563,75 @@
         "summary": "Get Me",
         "x-synapse-effects": [
           "read"
+        ]
+      }
+    },
+    "/v1/questions/{question_id}/answers": {
+      "post": {
+        "description": "Answer a checked question. 403 `email_not_confirmed`, 404 for a question that is not\nserved to you, 422 `invalid_answer` when the answer does not fit the question.",
+        "operationId": "post_answer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnswerResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Post Answer",
+        "x-synapse-effects": [
+          "llm",
+          "write"
         ]
       }
     },

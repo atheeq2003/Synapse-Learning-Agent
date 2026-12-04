@@ -29,3 +29,6 @@ status:
 # Each topic costs up to three small-model calls, so this is tighter than the status read.
 topics:
   ip: { limit: 30, window_seconds: 3600 }
+# A free-text answer costs one small-model call; an MCQ costs none.
+answers:
+  ip: { limit: 600, window_seconds: 3600 }
