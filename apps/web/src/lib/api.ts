@@ -23,6 +23,8 @@ export type DontKnowOut = components["schemas"]["DontKnowOut"];
 export type AnswerResult = components["schemas"]["AnswerResult"];
 export type ProbeOffer = components["schemas"]["ProbeOffer"];
 export type ProbeOut = components["schemas"]["ProbeOut"];
+export type ThreadOut = components["schemas"]["ThreadOut"];
+export type MessageOut = components["schemas"]["MessageOut"];
 export type OAuthProvider = Instance["oauth_providers"][number];
 
 export const CSRF_COOKIE = "synapse_csrf";
@@ -281,6 +283,42 @@ export function createWebApi(options: WebApiOptions = {}) {
             header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
           },
         }),
+      ),
+    /** The learner's tutor thread on a concept: the same one every time, created on first use. */
+    openThread: (conceptId: string) =>
+      toResult<ThreadOut>(
+        client.POST("/v1/concepts/{concept_id}/thread", {
+          params: {
+            path: { concept_id: conceptId },
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
+        }),
+      ),
+    getThread: (threadId: string) =>
+      toResult<ThreadOut>(
+        client.GET("/v1/threads/{thread_id}", { params: { path: { thread_id: threadId } } }),
+      ),
+    /**
+     * Send a message (or, with `retryMessageId`, retry a failed reply). The body of an ok result is
+     * the `text/event-stream`; read it with `readTutorStream`.
+     */
+    sendMessage: (
+      threadId: string,
+      body: { content?: string; retryMessageId?: string },
+      signal?: AbortSignal,
+    ) =>
+      toResult<ReadableStream<Uint8Array>>(
+        client
+          .POST("/v1/threads/{thread_id}/messages", {
+            body: { content: body.content ?? null, retry_message_id: body.retryMessageId ?? null },
+            params: {
+              path: { thread_id: threadId },
+              header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+            },
+            parseAs: "stream",
+            signal,
+          })
+          .then(({ data, ...rest }) => ({ ...rest, data: data ?? undefined })),
       ),
     status: () => toResult<Status>(client.GET("/v1/status")),
     usage: () => toResult<Usage>(client.GET("/v1/usage")),
