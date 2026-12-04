@@ -16,6 +16,7 @@ from synapse.http.v1 import (
     status,
     topics,
     usage,
+    verifications,
 )
 
 # Documented on every `/v1` route. Declaring `default` also stops FastAPI from adding its own
@@ -35,3 +36,4 @@ router.include_router(map_stream.router)
 router.include_router(topics.router)
 router.include_router(answers.router)
 router.include_router(usage.router)
+router.include_router(verifications.router)

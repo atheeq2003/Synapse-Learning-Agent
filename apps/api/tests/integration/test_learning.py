@@ -249,6 +249,10 @@ def test_the_stream_hides_known_concepts_and_sends_the_path(
     }
     assert states_a["known_hidden"] == 1
 
+    root_id = api.owner("SELECT id FROM concepts WHERE name = :n", n=name)[0][0]
+    ids = {n["ref"]: n["concept_id"] for n in states_a["nodes"]}  # each ref carries its concept
+    assert ids == {name_key(name): str(root_id), name_key(prereq): str(prereq_id)}
+
     states_b, path_b = personal_view(sse(api, b, topic_b["topic_id"])[0])  # B is untouched
     assert path_b["order"] == [name_key(prereq)]
     assert states_b["known_hidden"] == 0
