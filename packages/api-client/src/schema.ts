@@ -727,6 +727,11 @@ export interface components {
             /** Ref */
             ref: string;
             /**
+             * Revealable
+             * @default false
+             */
+            revealable: boolean;
+            /**
              * State
              * @enum {string}
              */

@@ -538,6 +538,11 @@
             "title": "Ref",
             "type": "string"
           },
+          "revealable": {
+            "default": false,
+            "title": "Revealable",
+            "type": "boolean"
+          },
           "state": {
             "enum": [
               "unknown",
