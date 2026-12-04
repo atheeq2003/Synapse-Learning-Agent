@@ -85,8 +85,8 @@ def test_replay_gives_what_recording_one_by_one_stored(
 ) -> None:
     prerequisites, events = history
     stored: frozenset[UUID] = frozenset()
-    for event in events:  # what record_evidence does: only ever adds
-        stored |= step(frozenset(), event, prerequisites)
+    for event in events:  # what record_evidence does: add, or clear the one concept
+        stored = step(stored, event, prerequisites)
     assert replay(reversed(events), prerequisites) == stored  # replay sorts by seq
 
 
@@ -101,3 +101,22 @@ def test_known_is_closed_under_prerequisites_and_only_passes_add(
     passed = {e.concept_id for e in events if e.passed and e.kind != "chat_signal"}
     assert passed <= known
     assert known <= {c for p in passed for c in {p, *prerequisite_closure(p, prerequisites)}}
+
+
+def test_a_positive_self_report_changes_nothing() -> None:
+    assert step(frozenset(), Evidence(1, cid(1), "self_report", True), chain()) == frozenset()
+    assert step(frozenset({cid(1)}), Evidence(2, cid(1), "self_report", True), chain()) == {cid(1)}
+
+
+def test_i_dont_know_this_clears_only_its_concept_and_a_later_pass_restores_it() -> None:
+    events = [
+        Evidence(1, cid(2), "check_answer", True),
+        Evidence(2, cid(1), "self_report", False),
+    ]
+    assert replay(events, chain()) == {cid(2), cid(0)}
+    again = [*events, Evidence(3, cid(2), "check_answer", True)]
+    assert replay(again, chain()) == {cid(2), cid(1), cid(0)}
+
+
+def test_clearing_a_concept_that_was_never_known_is_a_no_op() -> None:
+    assert replay([Evidence(1, cid(3), "self_report", False)], chain()) == frozenset()
