@@ -33,6 +33,7 @@ ROUTES: Final = (
     "oauth_callback",
     "status",
     "topics",
+    "answers",
 )
 # Routes that also count attempts per account: their rule must be in the file.
 ACCOUNT_ROUTES: Final = ("sign_in", "password_reset", "confirm_resend")
