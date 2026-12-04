@@ -21,6 +21,8 @@ export type CalibrationSaved = components["schemas"]["CalibrationSaved"];
 export type VerificationOut = components["schemas"]["VerificationOut"];
 export type DontKnowOut = components["schemas"]["DontKnowOut"];
 export type AnswerResult = components["schemas"]["AnswerResult"];
+export type ProbeOffer = components["schemas"]["ProbeOffer"];
+export type ProbeOut = components["schemas"]["ProbeOut"];
 export type OAuthProvider = Instance["oauth_providers"][number];
 
 export const CSRF_COOKIE = "synapse_csrf";
@@ -231,15 +233,48 @@ export function createWebApi(options: WebApiOptions = {}) {
           },
         }),
       ),
+    /** Is the 60-second check ready? */
+    probeOffer: (topicId: string) =>
+      toResult<ProbeOffer>(
+        client.GET("/v1/topics/{topic_id}/probe", { params: { path: { topic_id: topicId } } }),
+      ),
+    /** Start the check: the API picks the concepts and their questions. */
+    startProbe: (topicId: string) =>
+      toResult<ProbeOut>(
+        client.POST("/v1/topics/{topic_id}/probe", {
+          body: { idempotency_key: crypto.randomUUID() },
+          params: {
+            path: { topic_id: topicId },
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
+        }),
+      ),
+    probe: (id: string) =>
+      toResult<ProbeOut>(client.GET("/v1/probes/{probe_id}", { params: { path: { probe_id: id } } })),
+    /** "Skip check": ends the probe; what was recorded stays. */
+    dropProbe: (id: string) =>
+      toResult<ProbeOut>(
+        client.DELETE("/v1/probes/{probe_id}", {
+          params: {
+            path: { probe_id: id },
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
+        }),
+      ),
     answerQuestion: (
       questionId: string,
       answer: { index: number | null; text: string },
+      probeId?: string,
     ) =>
       toResult<AnswerResult>(
         client.POST("/v1/questions/{question_id}/answers", {
           body:
             answer.index !== null
-              ? { idempotency_key: crypto.randomUUID(), selected_index: answer.index }
+              ? {
+                  idempotency_key: crypto.randomUUID(),
+                  selected_index: answer.index,
+                  ...(probeId === undefined ? {} : { probe_id: probeId }),
+                }
               : { idempotency_key: crypto.randomUUID(), text: answer.text },
           params: {
             path: { question_id: questionId },

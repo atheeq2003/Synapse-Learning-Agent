@@ -2,6 +2,7 @@ import { Handle, type Node, type NodeProps, Position } from "@xyflow/react";
 import { Check, RotateCw } from "lucide-react";
 import { memo } from "react";
 
+import { UNFOLD_STAGGER_MS } from "@/lib/probe/probe";
 import { cn } from "@/lib/utils";
 
 /** Before v0.3 a concept is Unknown or Known; the API says which (nothing sets Known yet). */
@@ -23,6 +24,10 @@ export type ConceptData = {
   pathDelay: number;
   /** Milliseconds to wait before the entrance animation (the staggered wave of a cached map). */
   delay: number;
+  /** The probe proved this concept: it shrinks toward its dependent, `dx` / `dy` px away. */
+  leaving?: { dx: number; dy: number };
+  /** The probe opened this concept: it unfolds after `unfold` x 60 ms. */
+  unfold?: number;
   [key: string]: unknown;
 };
 
@@ -41,6 +46,12 @@ export function conceptLabel(data: Pick<ConceptData, "name" | "knowledge" | "inc
 
 function ConceptNodeView({ data }: NodeProps<ConceptFlowNode>) {
   const known = data.knowledge === "known";
+  const leaving = data.leaving;
+  const unfold = data.unfold;
+  const style: React.CSSProperties =
+    leaving !== undefined
+      ? ({ "--leave-x": `${leaving.dx}px`, "--leave-y": `${leaving.dy}px` } as React.CSSProperties)
+      : { animationDelay: `${unfold === undefined ? data.delay : unfold * UNFOLD_STAGGER_MS}ms` };
   return (
     <div
       role="group"
@@ -48,9 +59,12 @@ function ConceptNodeView({ data }: NodeProps<ConceptFlowNode>) {
       data-testid="concept-node"
       data-knowledge={data.knowledge}
       data-incomplete={data.incomplete || undefined}
-      style={{ animationDelay: `${data.delay}ms` }}
+      data-leaving={leaving !== undefined || undefined}
+      data-unfold={unfold}
+      style={style}
       className={cn(
-        "map-node-in relative flex h-[52px] w-[208px] items-center gap-2 rounded-lg border-[1.5px] bg-canvas px-3 text-node-label shadow-[var(--node-shadow)]",
+        leaving !== undefined ? "map-node-leave" : unfold !== undefined ? "map-node-unfold" : "map-node-in",
+        "relative flex h-[52px] w-[208px] items-center gap-2 rounded-lg border-[1.5px] bg-canvas px-3 text-node-label shadow-[var(--node-shadow)]",
         known ? "border-solid border-state-learned" : "border-dashed border-state-unknown",
         data.incomplete && "border-dotted",
         data.onPath && "ring-4 ring-path-glow",

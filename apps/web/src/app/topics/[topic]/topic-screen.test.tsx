@@ -11,7 +11,17 @@ vi.mock("next/navigation", () => ({
   useParams: () => ({ topic: "topic-1" }),
 }));
 
-const fake = vi.hoisted(() => ({ me: vi.fn(), retryMap: vi.fn(), status: vi.fn(), instance: vi.fn() }));
+const fake = vi.hoisted(() => ({
+  me: vi.fn(),
+  retryMap: vi.fn(),
+  status: vi.fn(),
+  instance: vi.fn(),
+  probeOffer: vi.fn(),
+  startProbe: vi.fn(),
+  probe: vi.fn(),
+  dropProbe: vi.fn(),
+  answerQuestion: vi.fn(),
+}));
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
   api: () => fake,
@@ -54,6 +64,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   window.localStorage.clear();
   fake.me.mockResolvedValue({ ok: true, data: { id: "1", email: "a@b.test", email_confirmed: true, created_at: "x" } });
+  fake.probeOffer.mockResolvedValue({ ok: true, data: { status: "preparing", ready_concepts: 0, probe: null } });
 });
 
 describe("TopicScreen", () => {
@@ -184,6 +195,79 @@ describe("TopicScreen", () => {
       await screen.findByTestId("canvas");
       expect(screen.queryByTestId("path-rail")).toBeNull();
       expect(screen.queryByText("Everything known")).toBeNull();
+    });
+  });
+
+  describe("the 60-second check", () => {
+    const stored = () => set({ nodes: [node("root", 0), node("a")], path: ["a"], status: "done", source: "snapshot" });
+    const started = {
+      id: "p1",
+      topic_id: "topic-1",
+      status: "active",
+      items: [
+        {
+          concept_id: "c-a",
+          outcome: "pending",
+          question: { id: "q-a", level: "apply", kind: "mcq", stem: "Pick one?", options: ["one", "two"] },
+          inferred_concept_ids: [],
+          opened_concept_ids: [],
+        },
+      ],
+    };
+
+    test("says it is preparing until the API says ready, with no Start", async () => {
+      stored();
+      render(<TopicScreen />);
+      expect(await screen.findByText("Preparing your 60-second check…")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Start" })).not.toBeInTheDocument();
+    });
+
+    test("is not offered while the map is still building", async () => {
+      set({ nodes: [node("root", 0)], source: "live" });
+      render(<TopicScreen />);
+      await screen.findByRole("heading", { name: "ROOT" });
+      expect(fake.probeOffer).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("probe-offer")).not.toBeInTheDocument();
+    });
+
+    test("Start opens the check and Not now hides the card", async () => {
+      const user = userEvent.setup();
+      fake.probeOffer.mockResolvedValue({ ok: true, data: { status: "ready", ready_concepts: 4, probe: null } });
+      fake.startProbe.mockResolvedValue({ ok: true, data: started });
+      stored();
+      render(<TopicScreen />);
+      expect(await screen.findByText("Take a 60-second check to skip what you already know?")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Start" }));
+      expect(await screen.findByText("Pick one?")).toBeInTheDocument();
+      expect(screen.queryByTestId("probe-offer")).not.toBeInTheDocument();
+    });
+
+    test("Not now removes the card without starting anything", async () => {
+      const user = userEvent.setup();
+      fake.probeOffer.mockResolvedValue({ ok: true, data: { status: "ready", ready_concepts: 4, probe: null } });
+      stored();
+      render(<TopicScreen />);
+      await user.click(await screen.findByRole("button", { name: "Not now" }));
+      expect(screen.queryByTestId("probe-offer")).not.toBeInTheDocument();
+      expect(fake.startProbe).not.toHaveBeenCalled();
+    });
+
+    test("a check left open resumes", async () => {
+      fake.probeOffer.mockResolvedValue({ ok: true, data: { status: "active", ready_concepts: 0, probe: started } });
+      stored();
+      render(<TopicScreen />);
+      expect(await screen.findByText("Pick one?")).toBeInTheDocument();
+    });
+
+    test("a start the API refuses says so and asks again", async () => {
+      const user = userEvent.setup();
+      fake.probeOffer.mockResolvedValue({ ok: true, data: { status: "ready", ready_concepts: 3, probe: null } });
+      fake.startProbe.mockResolvedValue({ ok: false, code: "probe_not_ready", retryAfter: null, status: 409 });
+      stored();
+      render(<TopicScreen />);
+      await user.click(await screen.findByRole("button", { name: "Start" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("not ready yet");
+      await waitFor(() => expect(fake.probeOffer).toHaveBeenCalledTimes(2));
     });
   });
 });
