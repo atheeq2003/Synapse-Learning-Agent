@@ -1,0 +1,249 @@
+"""SQL for `tutor_threads` and `messages`. Everything runs under the caller's `user_tx` (row-level
+security) and also filters by user."""
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Final, Literal
+from uuid import UUID
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+_FIND_THREAD: Final = text(
+    "SELECT id, concept_id, created_at FROM tutor_threads"
+    " WHERE user_id = :user_id AND concept_id = :concept_id"
+)
+_INSERT_THREAD: Final = text(
+    """
+    INSERT INTO tutor_threads (id, user_id, concept_id, created_at, updated_at)
+    VALUES (:id, :user_id, :concept_id, :now, :now)
+    ON CONFLICT (user_id, concept_id) DO NOTHING
+    """
+)
+# FOR UPDATE: two sends on one thread take turns, so the streaming check below cannot race.
+_LOCK_THREAD: Final = text(
+    "SELECT id, concept_id FROM tutor_threads WHERE id = :id AND user_id = :user_id FOR UPDATE"
+)
+_TOUCH_THREAD: Final = text("UPDATE tutor_threads SET updated_at = :now WHERE id = :id")
+_MESSAGES: Final = text(
+    """
+    SELECT id, role, content, status, error_code, reply_to_id, created_at FROM messages
+    WHERE thread_id = :thread_id AND user_id = :user_id ORDER BY seq
+    """
+)
+_STREAMING: Final = text(
+    "SELECT id, updated_at FROM messages WHERE thread_id = :thread_id AND user_id = :user_id"
+    " AND status = 'streaming'"
+)
+_INSERT_MESSAGE: Final = text(
+    """
+    INSERT INTO messages
+        (id, thread_id, user_id, role, content, status, reply_to_id, created_at, updated_at)
+    VALUES (:id, :thread_id, :user_id, :role, :content, :status, :reply_to_id, :now, :now)
+    """
+)
+_LAST_ASSISTANT: Final = text(
+    """
+    SELECT id, status, reply_to_id, seq FROM messages
+    WHERE thread_id = :thread_id AND user_id = :user_id AND role = 'assistant'
+    ORDER BY seq DESC LIMIT 1
+    """
+)
+# The newest finished turns before `before_seq`, newest first (the caller reverses them).
+_HISTORY: Final = text(
+    """
+    SELECT role, content FROM messages
+    WHERE thread_id = :thread_id AND user_id = :user_id AND status = 'complete'
+        AND seq < :before_seq
+    ORDER BY seq DESC LIMIT :limit
+    """
+)
+_SEQ_OF: Final = text("SELECT seq FROM messages WHERE id = :id AND user_id = :user_id")
+_RESTART: Final = text(
+    """
+    UPDATE messages SET content = '', status = 'streaming', error_code = NULL, updated_at = :now
+    WHERE id = :id AND user_id = :user_id AND status = 'failed'
+    """
+)
+_FINISH: Final = text(
+    """
+    UPDATE messages SET content = :content, status = :status, error_code = :error_code,
+        prompt_id = :prompt_id, model = :model, updated_at = :now
+    WHERE id = :id AND user_id = :user_id AND status = 'streaming'
+    """
+)
+_FAIL_STALE: Final = text(
+    """
+    UPDATE messages SET status = 'failed', error_code = 'stale', updated_at = :now
+    WHERE id = :id AND user_id = :user_id AND status = 'streaming' AND updated_at < :cutoff
+    """
+)
+_STALE_IDS: Final = text(
+    "SELECT id, user_id FROM stale_streaming_messages WHERE updated_at < :cutoff"
+    " ORDER BY updated_at LIMIT :limit"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class MessageRow:
+    id: UUID
+    role: Literal["user", "assistant"]
+    content: str
+    status: Literal["complete", "streaming", "failed"]
+    error_code: str | None
+    reply_to_id: UUID | None
+    created_at: datetime
+
+
+async def find_thread(
+    session: AsyncSession, user_id: UUID, concept_id: UUID
+) -> tuple[UUID, datetime] | None:
+    row = (
+        await session.execute(_FIND_THREAD, {"user_id": user_id, "concept_id": concept_id})
+    ).first()
+    return None if row is None else (row.id, row.created_at)
+
+
+async def insert_thread(
+    session: AsyncSession, *, thread_id: UUID, user_id: UUID, concept_id: UUID, now: datetime
+) -> None:
+    await session.execute(
+        _INSERT_THREAD,
+        {"id": thread_id, "user_id": user_id, "concept_id": concept_id, "now": now},
+    )
+
+
+async def lock_thread(session: AsyncSession, user_id: UUID, thread_id: UUID) -> UUID | None:
+    """The thread's concept id, with the thread row locked; None when it is not the user's."""
+    row = (await session.execute(_LOCK_THREAD, {"id": thread_id, "user_id": user_id})).first()
+    return None if row is None else row.concept_id
+
+
+async def thread_concept(session: AsyncSession, user_id: UUID, thread_id: UUID) -> UUID | None:
+    row = (
+        await session.execute(
+            text("SELECT concept_id FROM tutor_threads WHERE id = :id AND user_id = :user_id"),
+            {"id": thread_id, "user_id": user_id},
+        )
+    ).first()
+    return None if row is None else row.concept_id
+
+
+async def touch_thread(session: AsyncSession, thread_id: UUID, now: datetime) -> None:
+    await session.execute(_TOUCH_THREAD, {"id": thread_id, "now": now})
+
+
+async def messages(session: AsyncSession, user_id: UUID, thread_id: UUID) -> list[MessageRow]:
+    result = await session.execute(_MESSAGES, {"thread_id": thread_id, "user_id": user_id})
+    return [MessageRow(**row._mapping) for row in result]
+
+
+async def streaming(
+    session: AsyncSession, user_id: UUID, thread_id: UUID
+) -> list[tuple[UUID, datetime]]:
+    result = await session.execute(_STREAMING, {"thread_id": thread_id, "user_id": user_id})
+    return [(row.id, row.updated_at) for row in result]
+
+
+async def insert_message(
+    session: AsyncSession,
+    *,
+    message_id: UUID,
+    thread_id: UUID,
+    user_id: UUID,
+    role: Literal["user", "assistant"],
+    content: str,
+    status: Literal["complete", "streaming"],
+    reply_to_id: UUID | None,
+    now: datetime,
+) -> None:
+    await session.execute(
+        _INSERT_MESSAGE,
+        {
+            "id": message_id,
+            "thread_id": thread_id,
+            "user_id": user_id,
+            "role": role,
+            "content": content,
+            "status": status,
+            "reply_to_id": reply_to_id,
+            "now": now,
+        },
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class LastReply:
+    id: UUID
+    status: str
+    reply_to_id: UUID | None
+    seq: int
+
+
+async def last_assistant(session: AsyncSession, user_id: UUID, thread_id: UUID) -> LastReply | None:
+    row = (
+        await session.execute(_LAST_ASSISTANT, {"thread_id": thread_id, "user_id": user_id})
+    ).first()
+    return None if row is None else LastReply(row.id, row.status, row.reply_to_id, row.seq)
+
+
+async def seq_of(session: AsyncSession, user_id: UUID, message_id: UUID) -> int:
+    return int(await session.scalar(_SEQ_OF, {"id": message_id, "user_id": user_id}) or 0)
+
+
+async def history(
+    session: AsyncSession, user_id: UUID, thread_id: UUID, *, before_seq: int, limit: int
+) -> list[tuple[str, str]]:
+    """The newest finished turns before `before_seq`, oldest first."""
+    result = await session.execute(
+        _HISTORY,
+        {"thread_id": thread_id, "user_id": user_id, "before_seq": before_seq, "limit": limit},
+    )
+    return [(row.role, row.content) for row in reversed(result.all())]
+
+
+async def restart(session: AsyncSession, user_id: UUID, message_id: UUID, now: datetime) -> bool:
+    result = await session.execute(_RESTART, {"id": message_id, "user_id": user_id, "now": now})
+    return bool(result.rowcount)  # type: ignore[attr-defined]
+
+
+async def finish(
+    session: AsyncSession,
+    user_id: UUID,
+    message_id: UUID,
+    *,
+    content: str,
+    status: Literal["complete", "failed"],
+    error_code: str | None,
+    prompt_id: str | None,
+    model: str | None,
+    now: datetime,
+) -> bool:
+    result = await session.execute(
+        _FINISH,
+        {
+            "id": message_id,
+            "user_id": user_id,
+            "content": content,
+            "status": status,
+            "error_code": error_code,
+            "prompt_id": prompt_id,
+            "model": model,
+            "now": now,
+        },
+    )
+    return bool(result.rowcount)  # type: ignore[attr-defined]
+
+
+async def fail_stale(
+    session: AsyncSession, user_id: UUID, message_id: UUID, *, cutoff: datetime, now: datetime
+) -> bool:
+    result = await session.execute(
+        _FAIL_STALE, {"id": message_id, "user_id": user_id, "cutoff": cutoff, "now": now}
+    )
+    return bool(result.rowcount)  # type: ignore[attr-defined]
+
+
+async def stale_ids(session: AsyncSession, cutoff: datetime, limit: int) -> list[tuple[UUID, UUID]]:
+    result = await session.execute(_STALE_IDS, {"cutoff": cutoff, "limit": limit})
+    return [(row.id, row.user_id) for row in result]

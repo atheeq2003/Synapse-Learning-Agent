@@ -1,1 +1,224 @@
-"""Service functions of the tutor module. The caller owns the transaction."""
+"""The tutor: one thread per user per concept, and the messages in it.
+
+A send is two steps with the model call between them (AD-12). `begin_reply` runs in one short
+transaction: it stores the learner's message and an assistant message with status `streaming`.
+The stream then runs with no transaction open, and `finish_reply` (a second short transaction)
+stores `complete` or `failed` with the text so far. A retry restarts the same assistant message
+id. The model writes only the words of a reply; nothing here records what the learner knows.
+
+Every function takes the caller's `uow` and never commits.
+"""
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Final, Literal
+from uuid import UUID
+
+import structlog
+from opentelemetry import trace
+
+from synapse.errors import NotFoundError
+from synapse.graph import service as graph
+from synapse.platform.db import Database, SchedDatabase, UnitOfWork
+from synapse.platform.ids import new_id
+from synapse.tutor import repository
+from synapse.tutor.core import history as core
+from synapse.tutor.errors import RetryNotPossibleError, StreamInProgressError
+
+log = structlog.get_logger("synapse.tutor")
+tracer = trace.get_tracer("synapse.tutor")
+
+PROMPT_ID: Final = "tutor_reply@v1"
+SWEEP_BATCH: Final = 50
+_STALE: Final = timedelta(seconds=core.STALE_AFTER_SECONDS)
+
+
+@dataclass(frozen=True, slots=True)
+class MessageView:
+    id: UUID
+    role: Literal["user", "assistant"]
+    content: str
+    status: Literal["complete", "streaming", "failed"]
+    error_code: str | None
+    reply_to_id: UUID | None
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ThreadView:
+    id: UUID
+    concept_id: UUID
+    messages: list[MessageView]
+
+
+@dataclass(frozen=True, slots=True)
+class Reply:
+    """What the stream needs once the short transaction is over."""
+
+    thread_id: UUID
+    message_id: UUID  # the assistant message
+    learner_message_id: UUID
+    variables: dict[str, str]  # the prompt's variables
+
+
+def _views(rows: list[repository.MessageRow]) -> list[MessageView]:
+    return [
+        MessageView(r.id, r.role, r.content, r.status, r.error_code, r.reply_to_id, r.created_at)
+        for r in rows
+    ]
+
+
+async def _view(uow: UnitOfWork, thread_id: UUID, concept_id: UUID) -> ThreadView:
+    rows = await repository.messages(uow.session, uow.scope.user_id, thread_id)
+    return ThreadView(thread_id, concept_id, _views(rows))
+
+
+async def open_thread(uow: UnitOfWork, concept_id: UUID, *, now: datetime) -> ThreadView:
+    """The caller's thread on a concept: the same one when it exists, else a new one. 404 for a
+    concept that does not exist."""
+    with tracer.start_as_current_span("tutor.open_thread"):
+        resolved = await graph.resolve_concept(uow.session, concept_id)
+        if await graph.concept_words(uow.session, resolved) is None:
+            raise NotFoundError
+        user_id = uow.scope.user_id
+        found = await repository.find_thread(uow.session, user_id, resolved)
+        if found is None:
+            await repository.insert_thread(
+                uow.session, thread_id=new_id(), user_id=user_id, concept_id=resolved, now=now
+            )
+            found = await repository.find_thread(uow.session, user_id, resolved)
+        if found is None:  # the row was there a moment ago
+            raise NotFoundError
+        return await _view(uow, found[0], resolved)
+
+
+async def read_thread(uow: UnitOfWork, thread_id: UUID) -> ThreadView:
+    """The caller's thread with its messages. 404 for an id that is not theirs."""
+    concept_id = await repository.thread_concept(uow.session, uow.scope.user_id, thread_id)
+    if concept_id is None:
+        raise NotFoundError
+    return await _view(uow, thread_id, concept_id)
+
+
+async def begin_reply(
+    uow: UnitOfWork,
+    thread_id: UUID,
+    *,
+    content: str | None,
+    retry_message_id: UUID | None,
+    now: datetime,
+) -> Reply:
+    """The one short transaction of a send: store the learner message and an assistant message
+    with status `streaming` (or, for a retry, put the failed reply back to `streaming` under its
+    own id). Raises `StreamInProgressError` while the thread's reply is still streaming."""
+    with tracer.start_as_current_span("tutor.begin_reply"):
+        session, user_id = uow.session, uow.scope.user_id
+        concept_id = await repository.lock_thread(session, user_id, thread_id)
+        if concept_id is None:
+            raise NotFoundError
+        for message_id, updated_at in await repository.streaming(session, user_id, thread_id):
+            if updated_at < now - _STALE:  # its stream died; the sweeper just has not run yet
+                await repository.fail_stale(
+                    session, user_id, message_id, cutoff=now - _STALE, now=now
+                )
+            else:
+                raise StreamInProgressError
+        words = await graph.concept_words(session, concept_id)
+        if words is None:
+            raise NotFoundError
+        if retry_message_id is not None:
+            last = await repository.last_assistant(session, user_id, thread_id)
+            if (
+                last is None
+                or last.id != retry_message_id
+                or last.status != "failed"
+                or last.reply_to_id is None
+            ):
+                raise RetryNotPossibleError if last is not None else NotFoundError
+            learner_id, assistant_id, before = last.reply_to_id, last.id, last.seq
+            await repository.restart(session, user_id, assistant_id, now)
+        else:
+            assert content is not None  # noqa: S101 - the request model checks it
+            learner_id, assistant_id = new_id(), new_id()
+            for message_id, role, text, status, reply_to in (
+                (learner_id, "user", content, "complete", None),
+                (assistant_id, "assistant", "", "streaming", learner_id),
+            ):
+                await repository.insert_message(
+                    session,
+                    message_id=message_id,
+                    thread_id=thread_id,
+                    user_id=user_id,
+                    role=role,  # type: ignore[arg-type]
+                    content=text,
+                    status=status,  # type: ignore[arg-type]
+                    reply_to_id=reply_to,
+                    now=now,
+                )
+            before = await repository.seq_of(session, user_id, assistant_id)
+        await repository.touch_thread(session, thread_id, now)
+        turns = await repository.history(
+            session, user_id, thread_id, before_seq=before, limit=core.MAX_HISTORY_MESSAGES
+        )
+        conversation = core.render_history([core.Turn(role, text) for role, text in turns])  # type: ignore[arg-type]
+        return Reply(
+            thread_id,
+            assistant_id,
+            learner_id,
+            {"concept": words[0], "description": words[1], "conversation": conversation},
+        )
+
+
+async def finish_reply(
+    uow: UnitOfWork,
+    message_id: UUID,
+    *,
+    content: str,
+    error_code: str | None,
+    prompt_id: str | None,
+    model: str | None,
+    now: datetime,
+) -> None:
+    """Store the end of a stream: `complete`, or `failed` (with an `error_code`) keeping the
+    partial text. Does nothing when the sweeper already failed the row."""
+    with tracer.start_as_current_span("tutor.finish_reply"):
+        stored = await repository.finish(
+            uow.session,
+            uow.scope.user_id,
+            message_id,
+            content=content,
+            status="complete" if error_code is None else "failed",
+            error_code=error_code,
+            prompt_id=prompt_id,
+            model=model,
+            now=now,
+        )
+        if not stored:
+            log.info("reply_finish_skipped")
+
+
+async def sweep_stale(
+    *,
+    sched_db: SchedDatabase,
+    database: Database,
+    now: datetime,
+    limit: int = SWEEP_BATCH,
+) -> int:
+    """Mark replies still `streaming` after 5 minutes as `failed` (a partial text stays).
+    Returns how many were marked."""
+    cutoff = now - _STALE
+    async with sched_db.system_tx() as system:
+        due = await repository.stale_ids(system.session, cutoff, limit)
+    marked = 0
+    for message_id, user_id in due:
+        try:
+            async with database.user_tx(user_id) as uow:
+                if await repository.fail_stale(
+                    uow.session, user_id, message_id, cutoff=cutoff, now=now
+                ):
+                    marked += 1
+        except Exception as error:
+            log.warning("tutor_sweep_failed", error=type(error).__name__)
+    if marked:
+        log.info("tutor_stale_failed", count=marked)
+    return marked
