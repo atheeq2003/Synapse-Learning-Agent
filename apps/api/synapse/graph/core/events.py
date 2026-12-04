@@ -82,14 +82,40 @@ class MapReset(_Event):
 
 
 class MapPath(_Event):
-    """The learning path as node refs in study order. Nothing emits it before Story 2.10."""
+    """The learning path as node refs in study order, prerequisites first. The root is not on it."""
 
     type: Literal["map.path"] = "map.path"
     order: list[str]
 
 
-MapEvent = MapNode | MapEdge | MapProgress | MapPath | MapReset | MapDone | MapFailed
-EVENT_MODELS: Final = (MapNode, MapEdge, MapProgress, MapPath, MapReset, MapDone, MapFailed)
+class NodeState(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    ref: str
+    state: Literal["unknown", "known"]
+    visible: bool  # false: hidden because it is known, or deeper than the shown depth
+
+
+class MapStates(_Event):
+    """The learner's state for every node and how many Known concepts they can reveal. It is
+    sent once the map is stored, before `map.done`; the web app only renders it."""
+
+    type: Literal["map.states"] = "map.states"
+    nodes: list[NodeState]
+    known_hidden: int = Field(ge=0)
+
+
+MapEvent = MapNode | MapEdge | MapProgress | MapStates | MapPath | MapReset | MapDone | MapFailed
+EVENT_MODELS: Final = (
+    MapNode,
+    MapEdge,
+    MapProgress,
+    MapStates,
+    MapPath,
+    MapReset,
+    MapDone,
+    MapFailed,
+)
 _EVENT: Final[TypeAdapter[MapEvent]] = TypeAdapter(Annotated[MapEvent, Field(discriminator="type")])
 
 

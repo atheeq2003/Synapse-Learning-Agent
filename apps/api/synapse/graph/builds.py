@@ -89,7 +89,7 @@ _LATEST: Final = text(
 _STATE: Final = text("SELECT id, status, base_map_id, error_code FROM map_builds WHERE id = :id")
 _SNAPSHOT_NODES: Final = text(
     """
-    SELECT c.name, c.description, n.depth FROM base_map_nodes n
+    SELECT c.id, c.name, c.description, n.depth, n.position FROM base_map_nodes n
     JOIN concepts c ON c.id = n.concept_id
     WHERE n.base_map_id = :id ORDER BY n.position
     """
@@ -106,6 +106,7 @@ _SNAPSHOT_EDGES: Final = text(
     """
 )
 _CONCEPT: Final = text("SELECT name FROM concepts WHERE id = :id")
+_ROOT: Final = text("SELECT root_concept_id FROM base_maps WHERE id = :id")
 _INSERT_MAP: Final = text(
     """
     INSERT INTO base_maps (id, root_concept_id, prompt_id, model, policy_version, created_at)
@@ -135,9 +136,11 @@ class BuildState:
 
 @dataclass(frozen=True, slots=True)
 class SnapshotNode:
+    id: UUID
     name: str
     description: str
     depth: int
+    position: int
 
 
 async def latest_build(session: AsyncSession, concept_id: UUID) -> BuildState | None:
@@ -153,7 +156,11 @@ async def build_state(session: AsyncSession, build_id: UUID) -> BuildState | Non
 
 async def snapshot_nodes(session: AsyncSession, base_map_id: UUID) -> list[SnapshotNode]:
     result = await session.execute(_SNAPSHOT_NODES, {"id": base_map_id})
-    return [SnapshotNode(r.name, r.description, r.depth) for r in result]
+    return [SnapshotNode(r.id, r.name, r.description, r.depth, r.position) for r in result]
+
+
+async def base_map_root(session: AsyncSession, base_map_id: UUID) -> UUID | None:
+    return await session.scalar(_ROOT, {"id": base_map_id})  # type: ignore[no-any-return]
 
 
 async def snapshot_edges(session: AsyncSession, base_map_id: UUID) -> list[tuple[str, str]]:

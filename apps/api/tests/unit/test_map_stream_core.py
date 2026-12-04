@@ -16,6 +16,8 @@ from synapse.graph.core.events import (
     MapPath,
     MapProgress,
     MapReset,
+    MapStates,
+    NodeState,
     fields,
     parse_event,
 )
@@ -78,6 +80,7 @@ def test_every_event_round_trips_through_its_stored_form() -> None:
         MapNode(ref="a", name="A", description="d", depth=1),
         MapEdge(src="a", dst="b"),
         MapProgress(nodes=2, edges=1),
+        MapStates(nodes=[NodeState(ref="a", state="known", visible=False)], known_hidden=1),
         MapPath(order=["a", "b"]),
         MapReset(),
         MapDone(base_map_id=uuid4(), nodes=2, edges=1, dropped_edges=[]),
@@ -105,14 +108,15 @@ def test_the_event_models_are_in_the_openapi_components() -> None:
         "MapNode",
         "MapEdge",
         "MapProgress",
+        "MapStates",
         "MapPath",
         "MapReset",
         "MapDone",
         "MapFailed",
     }
-    assert names <= set(schemas) and "DroppedEdge" in schemas
+    assert names <= set(schemas) and {"DroppedEdge", "NodeState"} <= set(schemas)
     union = schemas["MapStreamEvent"]
-    assert len(union["oneOf"]) == 7
+    assert len(union["oneOf"]) == 8
     assert union["discriminator"]["mapping"]["map.reset"] == "#/components/schemas/MapReset"
     response = build_app().openapi()["paths"]["/v1/topics/{topic_id}/map/stream"]["get"][
         "responses"

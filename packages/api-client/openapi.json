@@ -341,7 +341,7 @@
       },
       "MapPath": {
         "additionalProperties": false,
-        "description": "The learning path as node refs in study order. Nothing emits it before Story 2.10.",
+        "description": "The learning path as node refs in study order, prerequisites first. The root is not on it.",
         "properties": {
           "order": {
             "items": {
@@ -422,6 +422,42 @@
         "title": "MapReset",
         "type": "object"
       },
+      "MapStates": {
+        "additionalProperties": false,
+        "description": "The learner's state for every node and how many Known concepts they can reveal. It is\nsent once the map is stored, before `map.done`; the web app only renders it.",
+        "properties": {
+          "known_hidden": {
+            "minimum": 0,
+            "title": "Known Hidden",
+            "type": "integer"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/NodeState"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "type": {
+            "const": "map.states",
+            "default": "map.states",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "nodes",
+          "known_hidden"
+        ],
+        "title": "MapStates",
+        "type": "object"
+      },
       "MapStreamEvent": {
         "description": "The JSON of one `data:` line of the map stream; `type` says which.",
         "discriminator": {
@@ -432,7 +468,8 @@
             "map.node": "#/components/schemas/MapNode",
             "map.path": "#/components/schemas/MapPath",
             "map.progress": "#/components/schemas/MapProgress",
-            "map.reset": "#/components/schemas/MapReset"
+            "map.reset": "#/components/schemas/MapReset",
+            "map.states": "#/components/schemas/MapStates"
           },
           "propertyName": "type"
         },
@@ -445,6 +482,9 @@
           },
           {
             "$ref": "#/components/schemas/MapProgress"
+          },
+          {
+            "$ref": "#/components/schemas/MapStates"
           },
           {
             "$ref": "#/components/schemas/MapPath"
@@ -489,6 +529,34 @@
           "created_at"
         ],
         "title": "Me",
+        "type": "object"
+      },
+      "NodeState": {
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "unknown",
+              "known"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "visible": {
+            "title": "Visible",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ref",
+          "state",
+          "visible"
+        ],
+        "title": "NodeState",
         "type": "object"
       },
       "PasswordResetConfirm": {

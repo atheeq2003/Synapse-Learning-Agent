@@ -367,7 +367,14 @@ def test_matrix_cached_map_comes_from_postgres_with_no_llm_call(
     adapter: RecordingAdapter = topic["adapter"]
     body, _ = sse(api, user, topic["topic_id"])
     got = events(body)
-    assert [e["event"] for e in got] == ["map.node", "map.node", "map.edge", "map.done"]
+    assert [e["event"] for e in got] == [
+        "map.node",
+        "map.node",
+        "map.edge",
+        "map.states",
+        "map.path",
+        "map.done",
+    ]
     assert all(e["id"] is None for e in got)  # a snapshot has no stream entry ids
     assert got[0]["data"]["name"] == name and got[0]["data"]["depth"] == 0
     assert got[1]["data"]["depth"] == 1
@@ -375,8 +382,8 @@ def test_matrix_cached_map_comes_from_postgres_with_no_llm_call(
         got[1]["data"]["ref"],
         got[0]["data"]["ref"],
     )
-    assert got[3]["data"]["base_map_id"] == str(map_id)
-    assert (got[3]["data"]["nodes"], got[3]["data"]["edges"]) == (2, 1)
+    assert got[-1]["data"]["base_map_id"] == str(map_id)
+    assert (got[-1]["data"]["nodes"], got[-1]["data"]["edges"]) == (2, 1)
     assert "map_prerequisites@v1" not in adapter.asked and celery.sent == []
     assert first_node_count(reader) == 1
 
@@ -395,6 +402,8 @@ def test_matrix_expired_stream_sends_reset_then_a_snapshot(
         "map.node",
         "map.node",
         "map.edge",
+        "map.states",
+        "map.path",
         "map.done",
     ]
     assert got[-1]["data"]["base_map_id"] == str(map_id)
@@ -437,6 +446,8 @@ def test_matrix_a_lost_end_event_is_replaced_from_the_build_row(
         "map.node",
         "map.node",
         "map.edge",
+        "map.states",
+        "map.path",
         "map.done",
     ]
     redis.delete(stream_key(build_id))
