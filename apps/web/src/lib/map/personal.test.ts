@@ -14,10 +14,10 @@ const base: MapState = {
     { id: "c>a", src: "c", dst: "a" },
   ],
   knowledge: {
-    root: { state: "unknown", visible: true },
-    a: { state: "unknown", visible: true },
-    b: { state: "known", visible: false },
-    c: { state: "unknown", visible: false }, // deeper than the shown depth
+    root: { state: "unknown", visible: true, revealable: false },
+    a: { state: "unknown", visible: true, revealable: false },
+    b: { state: "known", visible: false, revealable: true },
+    c: { state: "unknown", visible: false, revealable: false }, // deeper than the shown depth
   },
   path: ["a"],
   knownHidden: 1,
@@ -34,6 +34,15 @@ describe("shownState", () => {
     const shown = shownState(base, true);
     expect(shown.nodes.map((x) => x.ref)).toEqual(["root", "a", "b"]);
     expect(shown.edges.map((e) => e.id)).toEqual(["a>root", "b>root"]);
+  });
+
+  it("Reveal leaves a Known concept alone when the shown depth hid it", () => {
+    const deep: MapState = {
+      ...base,
+      nodes: [...base.nodes, n("d", 3)],
+      knowledge: { ...base.knowledge, d: { state: "known", visible: false, revealable: false } },
+    };
+    expect(shownState(deep, true).nodes.map((x) => x.ref)).toEqual(["root", "a", "b"]);
   });
 
   it("shows every node before the API has sent states", () => {

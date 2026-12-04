@@ -125,8 +125,8 @@ describe("the personal view", () => {
     type: "map.states",
     v: 1,
     nodes: [
-      { ref: "root", state: "unknown", visible: true },
-      { ref: "a", state: "known", visible: false },
+      { ref: "root", state: "unknown", visible: true, revealable: false },
+      { ref: "a", state: "known", visible: false, revealable: true },
     ],
     known_hidden: 1,
   };
@@ -135,8 +135,8 @@ describe("the personal view", () => {
   it("keeps the states, the path and the hidden count exactly as sent", () => {
     const state = run([ev(node("root", 0)), ev(node("a")), ev(node("b")), ev(states), ev(path), ev(done)]);
     expect(state.knowledge).toEqual({
-      root: { state: "unknown", visible: true },
-      a: { state: "known", visible: false },
+      root: { state: "unknown", visible: true, revealable: false },
+      a: { state: "known", visible: false, revealable: true },
     });
     expect(state.path).toEqual(["b"]);
     expect(state.knownHidden).toBe(1);

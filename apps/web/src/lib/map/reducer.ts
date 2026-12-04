@@ -13,7 +13,7 @@ export type MapNodeView = {
 export type MapEdgeView = { id: string; src: string; dst: string };
 
 /** What the API says about one node for this learner: its state, and whether it is shown. */
-export type NodeKnowledge = { state: "unknown" | "known"; visible: boolean };
+export type NodeKnowledge = { state: "unknown" | "known"; visible: boolean; revealable: boolean };
 
 export type MapStatus = "building" | "done" | "failed";
 
@@ -109,7 +109,7 @@ function apply(state: MapState, event: MapEvent, delivery?: Delivery): MapState 
       return {
         ...state,
         knowledge: Object.fromEntries(
-          event.nodes.map((node) => [node.ref, { state: node.state, visible: node.visible }]),
+          event.nodes.map((node) => [node.ref, { state: node.state, visible: node.visible, revealable: node.revealable }]),
         ),
         knownHidden: event.known_hidden,
       };

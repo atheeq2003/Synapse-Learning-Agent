@@ -11,7 +11,7 @@ export function shownState(state: MapState, reveal: boolean): MapState {
   if (Object.keys(state.knowledge).length === 0) return state;
   const shown = (ref: string) => {
     const known = state.knowledge[ref];
-    return known === undefined || known.visible || (reveal && known.state === "known");
+    return known === undefined || known.visible || (reveal && known.revealable);
   };
   return {
     ...state,

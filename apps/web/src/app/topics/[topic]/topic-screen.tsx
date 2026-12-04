@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { type Focus, MapCanvas } from "@/components/map/map-canvas";
 import { MapToolbar } from "@/components/map/map-toolbar";
@@ -37,6 +37,7 @@ function TopicMap({ topicId }: { topicId: string }) {
   const root = state.nodes.find((node) => node.ref === rootRef(state));
   const [reveal, setReveal] = useReveal(topicId);
   const [summaryOpen, setSummaryOpen] = useState(false);
+  const openRoot = useCallback(() => setSummaryOpen(true), []);
   const [focus, setFocus] = useState<Focus | null>(null);
   const shown = useMemo(() => shownState(state, reveal), [state, reveal]);
   const path = pathRefs(state);
@@ -94,7 +95,7 @@ function TopicMap({ topicId }: { topicId: string }) {
           reducedMotion={reducedMotion}
           reveal={reveal}
           focus={focus}
-          onOpenRoot={() => setSummaryOpen(true)}
+          onOpenRoot={openRoot}
         />
       </div>
       <TopicSummary

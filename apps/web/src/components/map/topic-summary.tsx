@@ -20,7 +20,7 @@ export function TopicSummary({
   const root = rootRef(state);
   const name = state.nodes.find((node) => node.ref === root)?.name ?? "Topic";
   const steps = state.path?.length ?? 0;
-  const known = Object.entries(state.knowledge).filter(([ref, k]) => ref !== root && k.state === "known").length;
+  const known = state.knownHidden;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>

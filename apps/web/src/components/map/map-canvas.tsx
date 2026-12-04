@@ -97,7 +97,7 @@ function Canvas({ state, reducedMotion, createWorker, reveal = false, focus = nu
           incomplete,
           onPath: step !== undefined,
           next: step === 0,
-          pruned: reveal && known !== undefined && known.state === "known" && !known.visible,
+          pruned: reveal && known !== undefined && known.revealable,
           pathDelay: (step ?? 0) * PATH_STEP_MS,
           delay,
         },

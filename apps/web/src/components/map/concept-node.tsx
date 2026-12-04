@@ -60,7 +60,7 @@ function ConceptNodeView({ data }: NodeProps<ConceptFlowNode>) {
           aria-hidden
           data-testid="path-ring"
           data-next={data.next || undefined}
-          style={{ animationDelay: `${data.pathDelay}ms`, ["--path-delay" as string]: `${data.pathDelay}ms` }}
+          style={{ ["--path-delay" as string]: `${data.pathDelay}ms` }}
           className="map-path-ring pointer-events-none absolute -inset-1 rounded-xl ring-4 ring-path-glow"
         />
       )}
