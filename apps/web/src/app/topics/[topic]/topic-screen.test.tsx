@@ -21,6 +21,9 @@ const fake = vi.hoisted(() => ({
   probe: vi.fn(),
   dropProbe: vi.fn(),
   answerQuestion: vi.fn(),
+  openThread: vi.fn(),
+  getThread: vi.fn(),
+  sendMessage: vi.fn(),
 }));
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
@@ -65,6 +68,15 @@ beforeEach(() => {
   window.localStorage.clear();
   fake.me.mockResolvedValue({ ok: true, data: { id: "1", email: "a@b.test", email_confirmed: true, created_at: "x" } });
   fake.probeOffer.mockResolvedValue({ ok: true, data: { status: "preparing", ready_concepts: 0, probe: null } });
+  // A thread with one finished reply: opening the tutor streams nothing.
+  fake.openThread.mockResolvedValue({
+    ok: true,
+    data: {
+      id: "t1",
+      concept_id: "c",
+      messages: [{ id: "a1", role: "assistant", content: "Hello", status: "complete", error_code: null, created_at: "x" }],
+    },
+  });
 });
 
 describe("TopicScreen", () => {
@@ -154,6 +166,19 @@ describe("TopicScreen", () => {
       render(<TopicScreen />);
       await userEvent.click(await screen.findByRole("button", { name: /B, step 2 of 2/ }));
       expect(screen.getByTestId("canvas")).toHaveAttribute("data-focus", "b");
+    });
+
+    test("a chip click opens the tutor, Esc closes it and the chip gets focus back", async () => {
+      stored();
+      render(<TopicScreen />);
+      const chip = await screen.findByRole("button", { name: /B, step 2 of 2/ });
+      await userEvent.click(chip);
+      const panel = await screen.findByTestId("tutor-panel");
+      expect(panel).toHaveFocus();
+      expect(fake.openThread).toHaveBeenCalledWith("00000000-0000-4000-8000-000000000003");
+      await userEvent.keyboard("{Escape}");
+      expect(screen.queryByTestId("tutor-panel")).toBeNull();
+      expect(chip).toHaveFocus();
     });
 
     test("Reveal shows the hidden concept again, and the choice is remembered for this topic", async () => {

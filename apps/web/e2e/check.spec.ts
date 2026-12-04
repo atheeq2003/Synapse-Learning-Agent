@@ -76,6 +76,15 @@ async function stubs(page: Page) {
   );
   await page.route("**/v1/status", (route) => route.fulfill({ json: { breaker_open: false, resets_at: null } }));
   await page.route("**/v1/topics/*/probe", (route) => route.fulfill({ json: { status: "preparing", ready_concepts: 0, probe: null } }));
+  // Opening a node or chip opens the tutor: stub its thread too, so a faked session never meets a real 401.
+  await page.route("**/v1/concepts/*/thread", (route) =>
+    route.request().method() === "OPTIONS"
+      ? route.fulfill({ status: 204, headers: { "access-control-allow-origin": route.request().headers().origin ?? "*", "access-control-allow-credentials": "true", "access-control-allow-headers": "content-type, x-synapse-csrf", "access-control-allow-methods": "POST, OPTIONS" } })
+      : route.fulfill({
+          headers: { "access-control-allow-origin": route.request().headers().origin ?? "*", "access-control-allow-credentials": "true" },
+          json: { id: "77777777-7777-4777-8777-777777777777", concept_id: "33333333-3333-4333-8333-333333333333", messages: [{ id: "88888888-8888-4888-8888-888888888888", role: "assistant", content: "Hello", status: "complete", error_code: null, created_at: "2026-12-05T10:00:00Z" }] },
+        }),
+  );
   await page.route(STREAM, sse);
 }
 

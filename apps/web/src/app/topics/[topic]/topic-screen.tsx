@@ -10,6 +10,7 @@ import { ProbePanel } from "@/components/probe/probe-panel";
 import { type Focus, MapCanvas } from "@/components/map/map-canvas";
 import { MapToolbar } from "@/components/map/map-toolbar";
 import { EverythingKnown, PathRail } from "@/components/map/path-rail";
+import { TutorPanel } from "@/components/tutor/tutor-panel";
 import { TopicSummary } from "@/components/map/topic-summary";
 import { SignedInPage } from "@/components/signed-in-page";
 import { type ProbeOut, api } from "@/lib/api";
@@ -54,6 +55,15 @@ function TopicMap({ topicId }: { topicId: string }) {
   const shown = useMemo(() => shownState(state, reveal), [state, reveal]);
   const path = pathRefs(state);
   const [selected, setSelected] = useState<string | null>(null);
+  // What had focus when the tutor opened, so closing gives focus back to it.
+  const opener = useRef<HTMLElement | null>(null);
+  const returnTo = useRef<{ ref: string; opener: HTMLElement | null } | null>(null);
+  const select = useCallback((ref: string | null) => {
+    setSelected((current) => {
+      if (ref !== null && current === null) opener.current = document.activeElement as HTMLElement | null;
+      return ref;
+    });
+  }, []);
   const [chips, setChips] = useState<Readonly<Record<string, string>>>({});
   const setChip = useCallback((ref: string, chip: string | null) => {
     setChips((current) => {
@@ -122,6 +132,30 @@ function TopicMap({ topicId }: { topicId: string }) {
   const chosen = selected === null ? undefined : state.nodes.find((node) => node.ref === selected);
   const chosenKnowledge = selected === null ? undefined : state.knowledge[selected];
   const panTo = (ref: string) => setFocus((current) => ({ ref, seq: (current?.seq ?? 0) + 1 }));
+  const tutorShown =
+    state.status === "done" &&
+    chosen !== undefined &&
+    chosenKnowledge !== undefined &&
+    selected !== rootRef(state);
+  // A path chip pans to its node and opens the tutor; the chip gets focus back on close.
+  const openFromChip = (ref: string, chip: HTMLElement) => {
+    panTo(ref);
+    if (selected === null) opener.current = chip;
+    setSelected(ref);
+  };
+  const closeTutor = useCallback(() => {
+    returnTo.current = selected === null ? null : { ref: selected, opener: opener.current };
+    setSelected(null);
+  }, [selected]);
+  // After the panel is gone, focus goes back to the node (or chip) that opened it.
+  useEffect(() => {
+    if (selected !== null || returnTo.current === null) return;
+    const { ref, opener: from } = returnTo.current;
+    returnTo.current = null;
+    const node = document.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(ref)}"]`);
+    const target = from !== null && document.contains(from) ? from : node;
+    target?.focus();
+  }, [selected]);
 
   async function retry() {
     setRetrying(true);
@@ -145,7 +179,8 @@ function TopicMap({ topicId }: { topicId: string }) {
   }
 
   return (
-    <div className="flex h-[calc(100dvh-7rem)] min-h-[420px] flex-col gap-3 md:h-[calc(100dvh-3rem)]">
+    <div className="flex h-[calc(100dvh-7rem)] min-h-[420px] gap-3 md:h-[calc(100dvh-3rem)]">
+    <div className="flex min-w-0 flex-1 flex-col gap-3">
       <h1 className="font-display text-display-sm">{root?.name ?? "Map"}</h1>
       <MapToolbar
         state={state}
@@ -160,7 +195,7 @@ function TopicMap({ topicId }: { topicId: string }) {
         // The path arrives with the stored map; until then it is a placeholder.
         <div aria-hidden data-testid="path-skeleton" className="h-9 animate-pulse rounded-lg bg-muted" />
       )}
-      {path !== null && path.length > 0 && <PathRail state={state} path={path} onFocus={panTo} />}
+      {path !== null && path.length > 0 && <PathRail state={state} path={path} onFocus={openFromChip} />}
       {path !== null && path.length === 0 && root !== undefined && (
         <EverythingKnown
           topic={root.name}
@@ -176,7 +211,7 @@ function TopicMap({ topicId }: { topicId: string }) {
           reveal={reveal}
           focus={focus}
           onOpenRoot={openRoot}
-          onSelect={setSelected}
+          onSelect={select}
           selected={selected}
           chips={chips}
           leaving={leaving}
@@ -211,7 +246,7 @@ function TopicMap({ topicId }: { topicId: string }) {
           concept={{ ref: chosen.ref, name: chosen.name, conceptId: chosenKnowledge.conceptId, state: chosenKnowledge.state }}
           onChip={setChip}
           onChanged={restart}
-          onClose={() => setSelected(null)}
+          onClose={closeTutor}
         />
       )}
       <TopicSummary
@@ -224,6 +259,8 @@ function TopicMap({ topicId }: { topicId: string }) {
       <p role="status" aria-live="polite" className="sr-only" data-testid="map-live">
         {live}
       </p>
+    </div>
+      {tutorShown && <TutorPanel conceptId={chosenKnowledge.conceptId} name={chosen.name} onClose={closeTutor} />}
     </div>
   );
 }
