@@ -8,3 +8,10 @@ class InvalidAnswerError(DomainError):
 
     code = "invalid_answer"
     detail = "That answer does not fit this question."
+
+
+class ProbeNotReadyError(DomainError):
+    """Fewer than 3 concepts on the path have checked questions yet."""
+
+    code = "probe_not_ready"
+    detail = "The check is not ready yet. Try again in a moment."

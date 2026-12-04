@@ -10,6 +10,19 @@
             "title": "Idempotency Key",
             "type": "string"
           },
+          "probe_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the question is one of an open probe's: the answer is recorded as a probe answer. Probe questions are multiple choice, so send `selected_index`.",
+            "title": "Probe Id"
+          },
           "selected_index": {
             "anyOf": [
               {
@@ -704,6 +717,198 @@
           "new_password"
         ],
         "title": "PasswordResetConfirm",
+        "type": "object"
+      },
+      "ProbeItemOut": {
+        "description": "One probed concept, in the order to ask. `pending` items carry their `question`. After\n`passed`, `inferred_concept_ids` are the prerequisites now Known; after `failed`,\n`opened_concept_ids` are the concepts below it that are still Unknown.",
+        "properties": {
+          "concept_id": {
+            "format": "uuid",
+            "title": "Concept Id",
+            "type": "string"
+          },
+          "inferred_concept_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Inferred Concept Ids",
+            "type": "array"
+          },
+          "opened_concept_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Opened Concept Ids",
+            "type": "array"
+          },
+          "outcome": {
+            "enum": [
+              "pending",
+              "passed",
+              "failed",
+              "skipped"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProbeQuestion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "concept_id",
+          "outcome",
+          "question",
+          "inferred_concept_ids",
+          "opened_concept_ids"
+        ],
+        "title": "ProbeItemOut",
+        "type": "object"
+      },
+      "ProbeOffer": {
+        "description": "`preparing`: fewer than 3 concepts have checked questions. `ready`: offer the check.\n`active`: one is open (`probe` holds it). `taken`: one was finished.",
+        "properties": {
+          "probe": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProbeOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ready_concepts": {
+            "title": "Ready Concepts",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "preparing",
+              "ready",
+              "active",
+              "taken"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "ready_concepts",
+          "probe"
+        ],
+        "title": "ProbeOffer",
+        "type": "object"
+      },
+      "ProbeOut": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProbeItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "done",
+              "dropped"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "topic_id": {
+            "format": "uuid",
+            "title": "Topic Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "topic_id",
+          "status",
+          "items"
+        ],
+        "title": "ProbeOut",
+        "type": "object"
+      },
+      "ProbeQuestion": {
+        "description": "A question as the learner sees it: never the key or the rubric.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "mcq",
+              "free_text"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "level": {
+            "enum": [
+              "recall",
+              "apply",
+              "transfer"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "stem": {
+            "title": "Stem",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "level",
+          "kind",
+          "stem",
+          "options"
+        ],
+        "title": "ProbeQuestion",
+        "type": "object"
+      },
+      "ProbeStartRequest": {
+        "description": "The `idempotency_key` makes a retry safe: the same key returns the first probe.",
+        "properties": {
+          "idempotency_key": {
+            "maxLength": 100,
+            "minLength": 8,
+            "title": "Idempotency Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "idempotency_key"
+        ],
+        "title": "ProbeStartRequest",
         "type": "object"
       },
       "Problem": {
@@ -1851,9 +2056,114 @@
         ]
       }
     },
+    "/v1/probes/{probe_id}": {
+      "delete": {
+        "description": "\"Skip check\": the probe ends and what was recorded stays. Safe to repeat. 404 for an id\nthat is not yours.",
+        "operationId": "delete_probe",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "probe_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Probe Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProbeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Delete Probe",
+        "x-synapse-effects": [
+          "write"
+        ]
+      },
+      "get": {
+        "description": "The probe now. 404 for an id that is not yours.",
+        "operationId": "get_probe",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "probe_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Probe Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProbeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Probe",
+        "x-synapse-effects": [
+          "read"
+        ]
+      }
+    },
     "/v1/questions/{question_id}/answers": {
       "post": {
-        "description": "Answer a checked question. 403 `email_not_confirmed`, 404 for a question that is not\nserved to you, 422 `invalid_answer` when the answer does not fit the question.",
+        "description": "Answer a checked question. 403 `email_not_confirmed`, 404 for a question that is not\nserved to you (or a `probe_id` that is not yours), 422 `invalid_answer` when the answer does\nnot fit the question.",
         "operationId": "post_answer",
         "parameters": [
           {
@@ -2321,6 +2631,121 @@
         "summary": "Get Map Stream",
         "x-synapse-effects": [
           "read"
+        ]
+      }
+    },
+    "/v1/topics/{topic_id}/probe": {
+      "get": {
+        "description": "Is the 60-second check ready? 404 for a topic that is not yours.",
+        "operationId": "get_probe_offer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "topic_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Topic Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProbeOffer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Probe Offer",
+        "x-synapse-effects": [
+          "read"
+        ]
+      },
+      "post": {
+        "description": "Start the check. 403 `email_not_confirmed`, 404 for a topic that is not yours, 409\n`probe_not_ready` while fewer than 3 concepts have checked questions.",
+        "operationId": "post_probe",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "topic_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Topic Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProbeStartRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProbeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Post Probe",
+        "x-synapse-effects": [
+          "write"
         ]
       }
     },

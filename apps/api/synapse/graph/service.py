@@ -7,7 +7,7 @@ the plain functions below take the unit of work and never commit.
 """
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Final, Literal
@@ -26,6 +26,14 @@ from synapse.graph.core.aliases import resolve
 from synapse.graph.core.cycles import would_close_cycle
 from synapse.graph.core.dedup import MatchVerdict, candidates, clean_name, name_key
 from synapse.graph.core.edges import EdgeType
+from synapse.graph.core.personal_map import (
+    BaseMap,
+    BaseNode,
+    Calibration,
+    PrivateExtensions,
+    State,
+    personal_map,
+)
 from synapse.graph.core.policy import (
     POLICY_VERSION,
     PolicyVerdict,
@@ -33,6 +41,7 @@ from synapse.graph.core.policy import (
     normalise_text,
     refused,
 )
+from synapse.graph.core.probe import pick_probe_concepts as pick_probe_concepts
 from synapse.graph.core.senses import Sense, TopicSenses
 from synapse.graph.errors import (
     InvalidCalibrationError,
@@ -87,6 +96,72 @@ async def map_concept_ids(session: AsyncSession, base_map_id: UUID) -> list[UUID
     nodes = await builds.snapshot_nodes(session, base_map_id)
     resolved = [await resolve_concept(session, node.id) for node in nodes]
     return list(dict.fromkeys(resolved))
+
+
+@dataclass(frozen=True, slots=True)
+class TopicMap:
+    """A learner's topic with its stored base map: what the probe needs to build the path."""
+
+    topic_id: UUID
+    root_id: UUID
+    nodes: list[builds.SnapshotNode]
+    edges: list[tuple[UUID, UUID]]  # (prerequisite, concept that needs it)
+    shown_depth: int | None
+
+
+async def topic_map(session: AsyncSession, topic_id: UUID, user_id: UUID) -> TopicMap | None:
+    """The caller's topic and its stored base map; None while the map is not stored. Raises
+    `NotFoundError` for a topic that is not theirs and `TopicNotResolvedError` for one still
+    waiting for a meaning."""
+    topic = await topics.get(session, topic_id, user_id)
+    if topic is None:
+        raise NotFoundError
+    if topic.concept_id is None:
+        raise TopicNotResolvedError
+    concept_id = await resolve_concept(session, topic.concept_id)
+    base_map_id = await builds.find_base_map(session, concept_id)
+    if base_map_id is None:
+        return None
+    root_id = await builds.base_map_root(session, base_map_id)
+    if root_id is None:
+        return None
+    nodes = await builds.snapshot_nodes(session, base_map_id)
+    by_name = {n.name: n.id for n in nodes}
+    edges = [
+        (by_name[a], by_name[b])
+        for a, b in await builds.snapshot_edges(session, base_map_id)
+        if a in by_name and b in by_name
+    ]
+    return TopicMap(topic_id, root_id, nodes, edges, topic.shown_depth)
+
+
+@dataclass(frozen=True, slots=True)
+class LearningPath:
+    order: list[UUID]  # what is left to study, prerequisites first
+    shown_depth: int
+
+
+def learning_path(
+    topic_map: TopicMap, states: Mapping[UUID, State], *, max_depth: int, now: datetime
+) -> LearningPath:
+    """The learner's path over a stored map (pure `personal_map`; `states` come from learning)."""
+    depth = (
+        topic_map.shown_depth
+        if topic_map.shown_depth is not None
+        else calibration.default_depth(max_depth)
+    )
+    view = personal_map(
+        BaseMap(
+            topic_map.root_id,
+            [BaseNode(n.id, n.depth, n.position) for n in topic_map.nodes],
+            topic_map.edges,
+        ),
+        PrivateExtensions(),
+        states,
+        Calibration(depth),
+        now,
+    )
+    return LearningPath(list(view.path), depth)
 
 
 async def prerequisites_of(session: AsyncSession, concept_id: UUID) -> dict[UUID, set[UUID]]:

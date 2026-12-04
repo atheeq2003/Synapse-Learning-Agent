@@ -307,6 +307,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/probes/{probe_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Probe
+         * @description The probe now. 404 for an id that is not yours.
+         */
+        get: operations["get_probe"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Probe
+         * @description "Skip check": the probe ends and what was recorded stays. Safe to repeat. 404 for an id
+         *     that is not yours.
+         */
+        delete: operations["delete_probe"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/questions/{question_id}/answers": {
         parameters: {
             query?: never;
@@ -319,7 +344,8 @@ export interface paths {
         /**
          * Post Answer
          * @description Answer a checked question. 403 `email_not_confirmed`, 404 for a question that is not
-         *     served to you, 422 `invalid_answer` when the answer does not fit the question.
+         *     served to you (or a `probe_id` that is not yours), 422 `invalid_answer` when the answer does
+         *     not fit the question.
          */
         post: operations["post_answer"];
         delete?: never;
@@ -488,6 +514,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/topics/{topic_id}/probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Probe Offer
+         * @description Is the 60-second check ready? 404 for a topic that is not yours.
+         */
+        get: operations["get_probe_offer"];
+        put?: never;
+        /**
+         * Post Probe
+         * @description Start the check. 403 `email_not_confirmed`, 404 for a topic that is not yours, 409
+         *     `probe_not_ready` while fewer than 3 concepts have checked questions.
+         */
+        post: operations["post_probe"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/topics/{topic_id}/sense": {
         parameters: {
             query?: never;
@@ -569,6 +620,11 @@ export interface components {
         AnswerRequest: {
             /** Idempotency Key */
             idempotency_key: string;
+            /**
+             * Probe Id
+             * @description Set when the question is one of an open probe's: the answer is recorded as a probe answer. Probe questions are multiple choice, so send `selected_index`.
+             */
+            probe_id?: string | null;
             /** Selected Index */
             selected_index?: number | null;
             /** Text */
@@ -912,6 +968,97 @@ export interface components {
             new_password: string;
             /** Token */
             token: string;
+        };
+        /**
+         * ProbeItemOut
+         * @description One probed concept, in the order to ask. `pending` items carry their `question`. After
+         *     `passed`, `inferred_concept_ids` are the prerequisites now Known; after `failed`,
+         *     `opened_concept_ids` are the concepts below it that are still Unknown.
+         */
+        ProbeItemOut: {
+            /**
+             * Concept Id
+             * Format: uuid
+             */
+            concept_id: string;
+            /** Inferred Concept Ids */
+            inferred_concept_ids: string[];
+            /** Opened Concept Ids */
+            opened_concept_ids: string[];
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "pending" | "passed" | "failed" | "skipped";
+            question: components["schemas"]["ProbeQuestion"] | null;
+        };
+        /**
+         * ProbeOffer
+         * @description `preparing`: fewer than 3 concepts have checked questions. `ready`: offer the check.
+         *     `active`: one is open (`probe` holds it). `taken`: one was finished.
+         */
+        ProbeOffer: {
+            probe: components["schemas"]["ProbeOut"] | null;
+            /** Ready Concepts */
+            ready_concepts: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "preparing" | "ready" | "active" | "taken";
+        };
+        /** ProbeOut */
+        ProbeOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Items */
+            items: components["schemas"]["ProbeItemOut"][];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "done" | "dropped";
+            /**
+             * Topic Id
+             * Format: uuid
+             */
+            topic_id: string;
+        };
+        /**
+         * ProbeQuestion
+         * @description A question as the learner sees it: never the key or the rubric.
+         */
+        ProbeQuestion: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "mcq" | "free_text";
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "recall" | "apply" | "transfer";
+            /** Options */
+            options: string[];
+            /** Stem */
+            stem: string;
+        };
+        /**
+         * ProbeStartRequest
+         * @description The `idempotency_key` makes a retry safe: the same key returns the first probe.
+         */
+        ProbeStartRequest: {
+            /** Idempotency Key */
+            idempotency_key: string;
         };
         /**
          * Problem
@@ -1594,6 +1741,71 @@ export interface operations {
             };
         };
     };
+    get_probe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                probe_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProbeOut"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_probe: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The value of the `synapse_csrf` cookie. */
+                "X-Synapse-CSRF": string;
+            };
+            path: {
+                probe_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProbeOut"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     post_answer: {
         parameters: {
             query?: never;
@@ -1854,6 +2066,75 @@ export interface operations {
                 };
                 content: {
                     "text/event-stream": components["schemas"]["MapStreamEvent"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_probe_offer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                topic_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProbeOffer"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_probe: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The value of the `synapse_csrf` cookie. */
+                "X-Synapse-CSRF": string;
+            };
+            path: {
+                topic_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProbeStartRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProbeOut"];
                 };
             };
             /** @description Problem (RFC 9457 problem+json) */

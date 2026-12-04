@@ -12,6 +12,7 @@ from synapse.http.v1 import (
     map_stream,
     me,
     oauth,
+    probes,
     sessions,
     status,
     topics,
@@ -37,3 +38,4 @@ router.include_router(topics.router)
 router.include_router(answers.router)
 router.include_router(usage.router)
 router.include_router(verifications.router)
+router.include_router(probes.router)
