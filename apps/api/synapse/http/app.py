@@ -115,6 +115,8 @@ CORS_ALLOWED_HEADERS: Final = [
     "sentry-trace",
     "X-Request-ID",
     "X-Synapse-CSRF",
+    # The map stream's `EventSource` resumes with it; from another origin it needs a preflight.
+    "Last-Event-ID",
 ]
 TITLE: Final = "Synapse API"
 API_VERSION: Final = "1"

@@ -37,6 +37,12 @@ def test_web_origin_may_send_credentials_and_the_trace_headers(env: pytest.Monke
         assert name in allowed
 
 
+def test_web_origin_may_resume_the_map_stream_with_last_event_id(env: pytest.MonkeyPatch) -> None:
+    answer = preflight(client(env, WEB), WEB, "last-event-id")
+    assert answer["status"] == "200"
+    assert "last-event-id" in answer["access-control-allow-headers"].lower()
+
+
 def test_another_origin_gets_no_allowance(env: pytest.MonkeyPatch) -> None:
     answer = preflight(client(env, WEB), "https://evil.test", "x-synapse-csrf")
     assert "access-control-allow-origin" not in answer

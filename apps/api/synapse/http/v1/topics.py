@@ -183,6 +183,24 @@ async def post_topic_sense(
     return await _start_map(request, principal, background, found)
 
 
+@router.post("/topics/{topic_id}/map/retry", openapi_extra=effects("write", "llm") | csrf_header())
+async def post_topic_map_retry(
+    topic_id: UUID,
+    request: Request,
+    background: BackgroundTasks,
+    principal: CurrentSession,
+    _limit: Annotated[Limit, Depends(rate_limited("topics"))],
+) -> TopicResolved:
+    """Ask again for the map of a resolved topic after `map.failed`. `map_status` says what
+    happened: `started` (a new build is queued), `attached` (one is already running) or `cached`.
+    404 for a topic that is not yours, 409 `topic_not_resolved`, 429 `map_allowance_exceeded` and
+    503 `breaker_open` as for a new topic."""
+    settings: Settings = request.app.state.settings
+    await identity.require_confirmed_email(principal.uow, flags=settings.flags())
+    found = await service.topic_for_retry(principal.uow, topic_id=topic_id)
+    return await _start_map(request, principal, background, found)
+
+
 @router.put("/topics/{topic_id}/calibration", openapi_extra=effects("write") | csrf_header())
 async def put_topic_calibration(
     topic_id: UUID,

@@ -423,3 +423,52 @@ def test_calibration_needs_a_session(api: Api) -> None:
         401,
         403,
     )
+
+
+# --- Map retry (Story 2.9) -----------------------------------------------------------------
+
+
+def retry(api: Api, user: User, topic_id: str) -> Any:
+    return api.client.post(f"/v1/topics/{topic_id}/map/retry", headers=user.headers())
+
+
+def builds(api: Api, topic_id: str) -> list[Any]:
+    return api.owner(
+        "SELECT b.status FROM map_builds b JOIN user_topics t ON t.concept_id = b.topic_concept_id"
+        " WHERE t.id = :t ORDER BY b.created_at",
+        t=topic_id,
+    )
+
+
+def test_retry_while_a_build_runs_attaches_and_starts_nothing(api: Api, user: User) -> None:
+    topic_id = resolved_topic(api, user)
+    response = retry(api, user, topic_id)
+    assert response.status_code == 200, response.text
+    assert response.json()["map_status"] == "attached"
+    assert [r.status for r in builds(api, topic_id)] == ["running"]
+
+
+def test_retry_after_a_failed_build_starts_a_new_one(api: Api, user: User) -> None:
+    topic_id = resolved_topic(api, user)
+    api.owner(
+        "UPDATE map_builds SET status = 'failed', error_code = 'lease_expired', ended_at = now()"
+        " WHERE status = 'running' AND topic_concept_id = (SELECT concept_id FROM user_topics"
+        " WHERE id = :t)",
+        t=topic_id,
+    )
+    response = retry(api, user, topic_id)
+    assert response.status_code == 200, response.text
+    assert response.json()["map_status"] == "started"
+    assert [r.status for r in builds(api, topic_id)] == ["failed", "running"]
+
+
+def test_retry_for_a_topic_waiting_for_a_meaning_is_refused(api: Api, user: User) -> None:
+    install(api.client.app, answers("One thing", "Another thing"))  # type: ignore[arg-type]
+    topic_id = str(post(api, user, {"text": "ambiguous"}).json()["topic_id"])
+    response = retry(api, user, topic_id)
+    assert (response.status_code, response.json()["code"]) == (409, "topic_not_resolved")
+
+
+def test_retry_for_an_unknown_topic_is_not_found(api: Api, user: User) -> None:
+    response = retry(api, user, str(uuid4()))
+    assert (response.status_code, response.json()["code"]) == (404, "not_found")

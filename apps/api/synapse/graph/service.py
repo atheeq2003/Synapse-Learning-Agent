@@ -328,6 +328,16 @@ async def choose_sense(
     return TopicResolution(topic_id, ref.id, sense.name, [])
 
 
+async def topic_for_retry(uow: UnitOfWork, *, topic_id: UUID) -> TopicResolution:
+    """The caller's resolved topic, so its map can be asked for again (404 if not theirs)."""
+    row = await topics.get(uow.session, topic_id, uow.scope.user_id)
+    if row is None:
+        raise NotFoundError
+    if row.status != "resolved" or row.concept_id is None:
+        raise TopicNotResolvedError
+    return TopicResolution(topic_id, row.concept_id, None, [])
+
+
 async def save_calibration(
     uow: UnitOfWork, *, topic_id: UUID, answers: dict[str, str], max_depth: int
 ) -> int:
