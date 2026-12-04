@@ -173,9 +173,16 @@ def purge_concepts(api: Api, ids: list[UUID]) -> None:
     """Delete test concepts, their questions and the answers and evidence that cite them."""
     if not ids:
         return
-    for table in ("check_answers", "pending_grades", "evidence_events", "knowledge_states"):
+    for table in (
+        "verifications",
+        "check_answers",
+        "pending_grades",
+        "evidence_events",
+        "knowledge_states",
+    ):
         api.owner(f"DELETE FROM {table} WHERE concept_id = ANY(:ids)", ids=ids)  # noqa: S608
     api.owner("DELETE FROM questions WHERE concept_id = ANY(:ids)", ids=ids)
+    api.owner("DELETE FROM question_fills WHERE concept_id = ANY(:ids)", ids=ids)
     api.owner("DELETE FROM concepts WHERE id = ANY(:ids)", ids=ids)
     ids.clear()
 
@@ -213,6 +220,50 @@ def _checked_question(api: Api) -> UUID:
     return question
 
 
+def _concept_with_questions(api: Api) -> UUID:
+    """A shared concept with two checked MCQs (concepts and questions are shared)."""
+    question = _checked_question(api)
+    concept = api.owner("SELECT concept_id FROM questions WHERE id = :q", q=question)[0].concept_id
+    second = uuid4()
+    api.owner(
+        "INSERT INTO questions (id, concept_id, status, level, kind, stem, options, answer_index,"
+        " rubric, key_point_ids, prompt_id, model, created_at, checked_at)"
+        " VALUES (:id, :c, 'checked', 'apply', 'mcq', 'Another?', '[\"a\",\"b\"]', 0, '[]',"
+        " ARRAY['kp_other'], 'question_generate@v1', 'fixture', now(), now())",
+        id=second,
+        c=concept,
+    )
+    return UUID(str(concept))
+
+
+def _verification_of_a(api: Api, a: User) -> dict[str, Any]:
+    response = api.client.post(
+        f"/v1/concepts/{_concept_with_questions(api)}/know",
+        json={"idempotency_key": uuid4().hex},
+        headers=a.headers(),
+    )
+    assert response.status_code == 200, response.text
+    return {"verification_id": response.json()["id"]}
+
+
+def _self_report_as_b(api: Api, a: User, b: User) -> Any:
+    assert _post(api, b, "confirm-email", {"token": b.confirm_token}).status_code == 204
+    return api.client.post(
+        f"/v1/concepts/{_concept_with_questions(api)}/know",
+        json={"idempotency_key": uuid4().hex},
+        headers=b.headers(),
+    )
+
+
+def _dont_know_as_b(api: Api, a: User, b: User) -> Any:
+    assert _post(api, b, "confirm-email", {"token": b.confirm_token}).status_code == 204
+    return api.client.post(
+        f"/v1/concepts/{_concept_with_questions(api)}/dont-know",
+        json={"idempotency_key": uuid4().hex},
+        headers=b.headers(),
+    )
+
+
 def _answer_as_b(api: Api, a: User, b: User) -> Any:
     assert _post(api, b, "confirm-email", {"token": b.confirm_token}).status_code == 204
     return api.client.post(
@@ -244,6 +295,18 @@ REGISTRY: Final[dict[Key, Kind]] = {
         _answer_as_b,
         200,
         "questions are shared; the answer, grade and evidence are the caller's own rows",
+    ),
+    ("GET", "/v1/verifications/{verification_id}"): Owned(_verification_of_a),
+    ("DELETE", "/v1/verifications/{verification_id}"): Owned(_verification_of_a),
+    ("POST", "/v1/concepts/{concept_id}/know"): PreAuth(
+        _self_report_as_b,
+        200,
+        "concepts are shared; the self-report and the verification are the caller's own rows",
+    ),
+    ("POST", "/v1/concepts/{concept_id}/dont-know"): PreAuth(
+        _dont_know_as_b,
+        200,
+        "concepts are shared; the self-report is the caller's own event",
     ),
     ("POST", "/v1/auth/sign-up"): PreAuth(
         lambda api, a, b: _post(api, b, "sign-up", {"email": b.email, "password": PASSWORD}),
