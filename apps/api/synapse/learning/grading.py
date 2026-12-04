@@ -92,10 +92,17 @@ async def _existing(uow: UnitOfWork, key: str) -> Submitted | None:
 
 
 async def submit_mcq(
-    uow: UnitOfWork, *, question_id: UUID, selected_index: int, key: str, now: datetime
+    uow: UnitOfWork,
+    *,
+    question_id: UUID,
+    selected_index: int,
+    key: str,
+    now: datetime,
+    evidence: Literal["check", "probe"] = "check",
 ) -> Graded:
-    """Grade a multiple-choice answer in code and record the evidence. A repeated `key` returns
-    the first result and writes nothing."""
+    """Grade a multiple-choice answer in code and record the evidence (a `probe_answer` when
+    `evidence` is "probe", else a `check_answer`). A repeated `key` returns the first result and
+    writes nothing."""
     with tracer.start_as_current_span("learning.submit_mcq"):
         existing = await _existing(uow, key)
         if isinstance(existing, Graded):
@@ -121,6 +128,7 @@ async def submit_mcq(
             key=key,
             occurred_at=now,
             now=now,
+            evidence=evidence,
         )
 
 
@@ -238,18 +246,18 @@ async def _record(
     key: str,
     occurred_at: datetime,
     now: datetime,
+    evidence: Literal["check", "probe"] = "check",
 ) -> Graded:
     """Evidence first (it takes the user lock), then the answer row, in the caller's transaction."""
-    recorded = await service.record_evidence(
-        uow,
-        service.CheckAnswer(
-            concept_id=question.concept_id,
-            passed=passed,
-            idempotency_key=_evidence_key(key),
-            occurred_at=occurred_at,
-        ),
-        now=now,
+    event: service.CheckAnswer | service.ProbeAnswer = (
+        service.ProbeAnswer if evidence == "probe" else service.CheckAnswer
+    )(
+        concept_id=question.concept_id,
+        passed=passed,
+        idempotency_key=_evidence_key(key),
+        occurred_at=occurred_at,
     )
+    recorded = await service.record_evidence(uow, event, now=now)
     version = (
         None if grade is None else grading.rubric_version(grade.prompt_id, list(question.rubric))
     )

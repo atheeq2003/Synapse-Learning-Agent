@@ -173,6 +173,34 @@
 .map-node-in {
   animation: map-node-in 220ms ease-out both;
 }
+/* Frontier probe: proved concepts shrink into their dependent (250 ms); opened
+   concepts unfold one after another, 60 ms apart (the delay is set on the node). */
+@keyframes map-node-leave {
+  from {
+    opacity: 1;
+    transform: translate(0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate(var(--leave-x, 0), var(--leave-y, 0)) scale(0.2);
+  }
+}
+@keyframes map-node-unfold {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.map-node-leave {
+  animation: map-node-leave 250ms ease-in both;
+}
+.map-node-unfold {
+  animation: map-node-unfold 220ms ease-out both;
+}
 .map-edge-draw {
   stroke-dasharray: 1;
   animation: map-edge-draw 300ms ease-out both;
@@ -193,6 +221,8 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .map-node-in,
+  .map-node-leave,
+  .map-node-unfold,
   .map-edge-draw {
     animation: none;
   }

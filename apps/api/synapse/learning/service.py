@@ -51,6 +51,18 @@ class ProbeAnswer:
 
 
 @dataclass(frozen=True, slots=True)
+class InferredPass:
+    """A prerequisite the learner must know because they passed a probe question on a concept
+    that depends on it. One explicit event row per prerequisite (never implied by the answer)."""
+
+    concept_id: UUID
+    idempotency_key: str
+    occurred_at: datetime
+    passed: Literal[True] = True
+    kind: Literal["inferred_pass"] = "inferred_pass"
+
+
+@dataclass(frozen=True, slots=True)
 class SelfReport:
     """ "I know this" (`passed=True`, a weak prior: no state change) or "I don't know this"
     (`passed=False`: the concept is Unknown again)."""
@@ -62,9 +74,8 @@ class SelfReport:
     kind: Literal["self_report"] = "self_report"
 
 
-# The other kinds of evidence (inferred_pass, explain_back, ...) join this union with the stories
-# that make them.
-EvidenceInput = CheckAnswer | ProbeAnswer | SelfReport
+# The other kinds of evidence (explain_back, ...) join this union with the stories that make them.
+EvidenceInput = CheckAnswer | ProbeAnswer | SelfReport | InferredPass
 
 
 @dataclass(frozen=True, slots=True)

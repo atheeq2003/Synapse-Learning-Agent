@@ -126,6 +126,10 @@ _BANK: Final = text(
     WHERE concept_id = :concept AND status = 'checked' ORDER BY created_at, id
     """
 )
+_WITH_CHECKED: Final = text(
+    "SELECT DISTINCT concept_id FROM questions WHERE concept_id = ANY(:ids)"
+    " AND status = 'checked' AND kind = 'mcq'"
+).bindparams(bindparam("ids", type_=ARRAY(PG_UUID(as_uuid=True))))
 _SERVED: Final = text(
     "SELECT id, stem, options FROM questions WHERE id = ANY(:ids) AND status = 'checked'"
 ).bindparams(bindparam("ids", type_=ARRAY(PG_UUID(as_uuid=True))))
@@ -322,3 +326,11 @@ async def stems(session: AsyncSession, ids: Sequence[UUID]) -> dict[UUID, Stem]:
     """What a learner sees of checked questions: the stem and options, never the key."""
     result = await session.execute(_SERVED, {"ids": list(ids)})
     return {r.id: Stem(r.id, r.stem, tuple(r.options or ())) for r in result}
+
+
+async def concepts_with_checked_mcq(session: AsyncSession, ids: Sequence[UUID]) -> set[UUID]:
+    """Which of the concepts have at least one checked multiple-choice question."""
+    if not ids:
+        return set()
+    result = await session.execute(_WITH_CHECKED, {"ids": list(ids)})
+    return {r.concept_id for r in result}

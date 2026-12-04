@@ -13,7 +13,7 @@ from synapse.http.client import Limit, rate_limited
 from synapse.http.effects import effects
 from synapse.http.session import CurrentSession, csrf_header
 from synapse.identity import service as identity
-from synapse.learning import grading
+from synapse.learning import grading, probes
 from synapse.learning.core.grading import MAX_ANSWER_CHARS
 from synapse.learning.errors import InvalidAnswerError
 from synapse.platform.jobs import trace_headers
@@ -31,6 +31,11 @@ class AnswerRequest(BaseModel):
     ]
     selected_index: int | None = Field(default=None, ge=0, le=5)
     text: Annotated[str, StringConstraints(max_length=MAX_ANSWER_CHARS * 2)] | None = None
+    probe_id: UUID | None = Field(
+        default=None,
+        description="Set when the question is one of an open probe's: the answer is recorded as"
+        " a probe answer. Probe questions are multiple choice, so send `selected_index`.",
+    )
 
     @model_validator(mode="after")
     def _one_of(self) -> Self:
@@ -61,10 +66,23 @@ async def post_answer(
     _limit: Annotated[Limit, Depends(rate_limited("answers"))],
 ) -> AnswerResult:
     """Answer a checked question. 403 `email_not_confirmed`, 404 for a question that is not
-    served to you, 422 `invalid_answer` when the answer does not fit the question."""
+    served to you (or a `probe_id` that is not yours), 422 `invalid_answer` when the answer does
+    not fit the question."""
     settings: Settings = request.app.state.settings
     await identity.require_confirmed_email(principal.uow, flags=settings.flags())
     now = datetime.now(UTC)
+    if body.probe_id is not None:
+        if body.selected_index is None:
+            raise InvalidAnswerError
+        answered = await probes.answer(
+            principal.uow,
+            body.probe_id,
+            question_id=question_id,
+            selected_index=body.selected_index,
+            key=body.idempotency_key,
+            now=now,
+        )
+        return AnswerResult(answer_id=answered.answer_id, status="graded", passed=answered.passed)
     if body.selected_index is not None:
         done = await grading.submit_mcq(
             principal.uow,

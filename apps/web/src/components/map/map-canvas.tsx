@@ -49,7 +49,24 @@ type CanvasProps = {
   chips?: Readonly<Record<string, string>>;
   /** The ref of the selected concept node, if any. */
   selected?: string | null;
+  /** Nodes the probe proved, by ref, with the ref of the node each shrinks toward (250 ms). */
+  leaving?: Readonly<Record<string, string>>;
+  /** Nodes the probe opened, by ref, with their place in the 60 ms stagger. */
+  unfold?: Readonly<Record<string, number>>;
 };
+
+/** How far a leaving node travels to sit on the node it shrinks toward (a straight line). */
+function leavingOffset(
+  ref: string,
+  leaving: Readonly<Record<string, string>> | undefined,
+  positions: ReadonlyMap<string, { x: number; y: number }>,
+): { dx: number; dy: number } | undefined {
+  if (leaving === undefined || !(ref in leaving)) return undefined;
+  const from = positions.get(ref);
+  const to = positions.get(leaving[ref] ?? "");
+  if (from === undefined) return undefined;
+  return to === undefined ? { dx: 0, dy: 0 } : { dx: to.x - from.x, dy: to.y - from.y };
+}
 
 export function MapCanvas(props: CanvasProps) {
   return (
@@ -59,7 +76,7 @@ export function MapCanvas(props: CanvasProps) {
   );
 }
 
-function Canvas({ state, reducedMotion, createWorker, reveal = false, focus = null, onOpenRoot, onSelect, selected = null, chips }: CanvasProps) {
+function Canvas({ state, reducedMotion, createWorker, reveal = false, focus = null, onOpenRoot, onSelect, selected = null, chips, leaving, unfold }: CanvasProps) {
   const positions = useLayout(state, createWorker);
   const { fitView } = useReactFlow();
   const [moved, setMoved] = useState(false);
@@ -108,11 +125,13 @@ function Canvas({ state, reducedMotion, createWorker, reveal = false, focus = nu
           pathDelay: (step ?? 0) * PATH_STEP_MS,
           delay,
           chip: chips?.[node.ref],
+          leaving: leavingOffset(node.ref, leaving, positions),
+          unfold: unfold?.[node.ref],
         },
       });
     });
     return out;
-  }, [state.nodes, state.knowledge, state.status, path, positions, root, incomplete, snapshot, reveal, onOpenRoot, chips, selected]);
+  }, [state.nodes, state.knowledge, state.status, path, positions, root, incomplete, snapshot, reveal, onOpenRoot, chips, selected, leaving, unfold]);
 
   const edges = useMemo<PrerequisiteEdgeType[]>(
     () =>

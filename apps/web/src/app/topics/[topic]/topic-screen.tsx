@@ -5,12 +5,14 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ConceptPanel } from "@/components/check/concept-panel";
+import { ProbeOfferCard } from "@/components/probe/probe-offer";
+import { ProbePanel } from "@/components/probe/probe-panel";
 import { type Focus, MapCanvas } from "@/components/map/map-canvas";
 import { MapToolbar } from "@/components/map/map-toolbar";
 import { EverythingKnown, PathRail } from "@/components/map/path-rail";
 import { TopicSummary } from "@/components/map/topic-summary";
 import { SignedInPage } from "@/components/signed-in-page";
-import { api } from "@/lib/api";
+import { type ProbeOut, api } from "@/lib/api";
 import { ANNOUNCE_EVERY_MS, announcement } from "@/lib/map/announce";
 import { pathRefs, shownState } from "@/lib/map/personal";
 import { rootRef } from "@/lib/map/reducer";
@@ -18,6 +20,15 @@ import { useMapStream } from "@/lib/map/stream";
 import { useReducedMotion } from "@/lib/map/use-motion";
 import { useReveal } from "@/lib/map/use-reveal";
 import { failureText } from "@/lib/messages";
+import {
+  PRUNE_MS,
+  type Settled,
+  UNFOLD_STAGGER_MS,
+  refsOf,
+  shrinkTargets,
+  unfoldOrder,
+} from "@/lib/probe/probe";
+import { useProbeOffer } from "@/lib/probe/use-probe-offer";
 
 /** `/topics/{topic}`: the map, growing as the stream arrives. It only renders what the API sends. */
 export function TopicScreen() {
@@ -52,6 +63,62 @@ function TopicMap({ topicId }: { topicId: string }) {
       return next;
     });
   }, []);
+  const latest = useRef(state);
+  useEffect(() => {
+    latest.current = state;
+  });
+  const { offer, refresh: refreshOffer } = useProbeOffer(topicId, state.status === "done");
+  const [started, setProbe] = useState<ProbeOut | null>(null);
+  const [offerDismissed, setOfferDismissed] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [offerError, setOfferError] = useState<string | null>(null);
+  const [leaving, setLeaving] = useState<Readonly<Record<string, string>> | undefined>(undefined);
+  const [unfold, setUnfold] = useState<Readonly<Record<string, number>> | undefined>(undefined);
+  // A probe left open (the page was reloaded) resumes where it was.
+  const resumed = offer?.status === "active" && !offerDismissed ? offer.probe : null;
+  const probe = started ?? resumed;
+
+  async function startProbe() {
+    setStarting(true);
+    setOfferError(null);
+    const result = await api().startProbe(topicId);
+    setStarting(false);
+    if (result.ok) {
+      setProbe(result.data);
+      return;
+    }
+    setOfferError(failureText(result));
+    void refreshOffer();
+  }
+
+  // The API said what an answer proved or opened: show it. Nodes it proved shrink toward their
+  // dependent, then the map is loaded again from the API (which now hides them); nodes it opened
+  // unfold one by one. With reduced motion the map is simply updated.
+  const onSettled = useCallback(
+    ({ proved, opened }: Settled) => {
+      const current = latest.current;
+      if (proved.length > 0) {
+        const refs = refsOf(current, proved);
+        if (reducedMotion || refs.length === 0) {
+          restart();
+        } else {
+          setLeaving(shrinkTargets(refs, current.edges));
+          setTimeout(() => {
+            setLeaving(undefined);
+            restart();
+          }, PRUNE_MS);
+        }
+      }
+      if (opened.length > 0 && !reducedMotion) {
+        const refs = refsOf(current, opened);
+        setUnfold(unfoldOrder(refs));
+        setTimeout(() => setUnfold(undefined), refs.length * UNFOLD_STAGGER_MS + 400);
+      }
+    },
+    [reducedMotion, restart],
+  );
+  const offerShown =
+    state.status === "done" && !offerDismissed && probe === null && (path?.length ?? 0) > 0 && offer !== null;
   const chosen = selected === null ? undefined : state.nodes.find((node) => node.ref === selected);
   const chosenKnowledge = selected === null ? undefined : state.knowledge[selected];
   const panTo = (ref: string) => setFocus((current) => ({ ref, seq: (current?.seq ?? 0) + 1 }));
@@ -102,7 +169,7 @@ function TopicMap({ topicId }: { topicId: string }) {
           onReveal={() => setReveal(true)}
         />
       )}
-      <div className="min-h-0 flex-1" aria-busy={state.status === "building"}>
+      <div className="relative min-h-0 flex-1" aria-busy={state.status === "building"}>
         <MapCanvas
           state={shown}
           reducedMotion={reducedMotion}
@@ -112,8 +179,31 @@ function TopicMap({ topicId }: { topicId: string }) {
           onSelect={setSelected}
           selected={selected}
           chips={chips}
+          leaving={leaving}
+          unfold={unfold}
         />
+        {offerShown && (
+          <ProbeOfferCard
+            status={offer.status}
+            starting={starting}
+            error={offerError}
+            onStart={() => void startProbe()}
+            onDismiss={() => setOfferDismissed(true)}
+          />
+        )}
       </div>
+      {probe !== null && (
+        <ProbePanel
+          key={probe.id}
+          initial={probe}
+          onSettled={onSettled}
+          onFinished={() => {
+            setProbe(null);
+            setOfferDismissed(true);
+            void refreshOffer();
+          }}
+        />
+      )}
       {state.status === "done" && chosen !== undefined && chosenKnowledge !== undefined && selected !== rootRef(state) && (
         // Actions stay off until the map is stored (the API sends each node's concept then).
         <ConceptPanel

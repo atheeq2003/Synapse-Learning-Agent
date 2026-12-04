@@ -174,6 +174,7 @@ def purge_concepts(api: Api, ids: list[UUID]) -> None:
     if not ids:
         return
     for table in (
+        "probe_items",
         "verifications",
         "check_answers",
         "pending_grades",
@@ -183,6 +184,11 @@ def purge_concepts(api: Api, ids: list[UUID]) -> None:
         api.owner(f"DELETE FROM {table} WHERE concept_id = ANY(:ids)", ids=ids)  # noqa: S608
     api.owner("DELETE FROM questions WHERE concept_id = ANY(:ids)", ids=ids)
     api.owner("DELETE FROM question_fills WHERE concept_id = ANY(:ids)", ids=ids)
+    # Maps and topics a test built around these concepts (a topic's probes go with it).
+    api.owner("DELETE FROM user_topics WHERE concept_id = ANY(:ids)", ids=ids)
+    api.owner("DELETE FROM edges WHERE src_id = ANY(:ids) OR dst_id = ANY(:ids)", ids=ids)
+    api.owner("DELETE FROM base_map_nodes WHERE concept_id = ANY(:ids)", ids=ids)
+    api.owner("DELETE FROM base_maps WHERE root_concept_id = ANY(:ids)", ids=ids)
     api.owner("DELETE FROM concepts WHERE id = ANY(:ids)", ids=ids)
     ids.clear()
 
@@ -246,6 +252,28 @@ def _verification_of_a(api: Api, a: User) -> dict[str, Any]:
     return {"verification_id": response.json()["id"]}
 
 
+def _probe_ready_topic_of_a(api: Api, a: User) -> dict[str, Any]:
+    """A's topic with a stored map and checked questions, so A can start the check."""
+    from tests.integration.test_probes_api import world
+
+    return {"topic_id": world(api, a).topic_id}
+
+
+def _probe_of_a(api: Api, a: User) -> dict[str, Any]:
+    """A's open probe (written by the owner role with no items: only ownership counts)."""
+    topic = _probe_ready_topic_of_a(api, a)
+    probe_id = uuid4()
+    api.owner(
+        "INSERT INTO probes (id, user_id, topic_id, status, idempotency_key, created_at,"
+        " updated_at) VALUES (:id, :u, :t, 'active', :k, now(), now())",
+        id=probe_id,
+        u=a.id,
+        t=UUID(topic["topic_id"]),
+        k=uuid4().hex,
+    )
+    return {"probe_id": str(probe_id), "topic_id": topic["topic_id"]}
+
+
 def _self_report_as_b(api: Api, a: User, b: User) -> Any:
     assert _post(api, b, "confirm-email", {"token": b.confirm_token}).status_code == 204
     return api.client.post(
@@ -290,6 +318,12 @@ REGISTRY: Final[dict[Key, Kind]] = {
     ("PUT", "/v1/topics/{topic_id}/calibration"): Owned(
         _mapped_topic_of_a, {"answers": {"goal": "work", "background": "new"}}
     ),
+    ("GET", "/v1/topics/{topic_id}/probe"): Owned(_probe_ready_topic_of_a),
+    ("POST", "/v1/topics/{topic_id}/probe"): Owned(
+        _probe_ready_topic_of_a, {"idempotency_key": "isolation-probe-key"}
+    ),
+    ("GET", "/v1/probes/{probe_id}"): Owned(_probe_of_a),
+    ("DELETE", "/v1/probes/{probe_id}"): Owned(_probe_of_a),
     ("GET", "/v1/answers/{answer_id}"): Owned(_answer_of_a),
     ("POST", "/v1/questions/{question_id}/answers"): PreAuth(
         _answer_as_b,

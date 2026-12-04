@@ -71,7 +71,7 @@ def histories(draw: st.DrawFn) -> tuple[dict[UUID, set[UUID]], list[Evidence]]:
         Evidence(
             seq,
             cid(draw(st.integers(0, SIZE - 1))),
-            draw(st.sampled_from(["check_answer", "probe_answer", "chat_signal"])),
+            draw(st.sampled_from(["check_answer", "probe_answer", "inferred_pass", "chat_signal"])),
             draw(st.booleans()),
         )
         for seq in range(1, draw(st.integers(0, 10)) + 1)
@@ -120,3 +120,21 @@ def test_i_dont_know_this_clears_only_its_concept_and_a_later_pass_restores_it()
 
 def test_clearing_a_concept_that_was_never_known_is_a_no_op() -> None:
     assert replay([Evidence(1, cid(3), "self_report", False)], chain()) == frozenset()
+
+
+def test_an_inferred_pass_counts_like_a_pass_and_a_failed_one_does_not() -> None:
+    assert step(frozenset(), Evidence(1, cid(1), "inferred_pass", True), chain()) == {
+        cid(1),
+        cid(0),
+    }
+    assert step(frozenset(), Evidence(1, cid(1), "inferred_pass", False), chain()) == frozenset()
+
+
+def test_a_probe_pass_with_its_explicit_inferred_rows_replays_to_the_same_known_set() -> None:
+    events = [
+        Evidence(1, cid(3), "probe_answer", True),
+        Evidence(2, cid(0), "inferred_pass", True),
+        Evidence(3, cid(1), "inferred_pass", True),
+        Evidence(4, cid(2), "inferred_pass", True),
+    ]
+    assert replay(events, chain()) == {cid(0), cid(1), cid(2), cid(3)}
