@@ -26,7 +26,7 @@ import asyncio
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Final
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import FastAPI
 from fastapi.routing import APIRoute, iter_route_contexts
@@ -39,6 +39,7 @@ from synapse.http.app import create_app
 from synapse.http.session import CSRF_COOKIE, CSRF_HEADER, SESSION_COOKIE
 from synapse.identity.tokens import csrf_value
 from synapse.platform.email import FakeMailer
+from synapse.platform.embedder import EMBEDDING_DIM
 from synapse.platform.settings import APP_ROLE
 from tests.integration import fake_oauth, topic_fakes
 from tests.integration.conftest import Stack
@@ -163,6 +164,64 @@ def _link_the_github_account_of_a(api: Api, a: User, b: User) -> Any:
     return response
 
 
+# Concepts the answer cases made; `harness_client` removes them and what points at them, so tests
+# that empty the shared graph later are not blocked by foreign keys.
+MADE_CONCEPTS: list[UUID] = []
+
+
+def purge_concepts(api: Api, ids: list[UUID]) -> None:
+    """Delete test concepts, their questions and the answers and evidence that cite them."""
+    if not ids:
+        return
+    for table in ("check_answers", "pending_grades", "evidence_events", "knowledge_states"):
+        api.owner(f"DELETE FROM {table} WHERE concept_id = ANY(:ids)", ids=ids)  # noqa: S608
+    api.owner("DELETE FROM questions WHERE concept_id = ANY(:ids)", ids=ids)
+    api.owner("DELETE FROM concepts WHERE id = ANY(:ids)", ids=ids)
+    ids.clear()
+
+
+def _answer_of_a(api: Api, a: User) -> dict[str, Any]:
+    """A answers a checked shared question; the factory returns that answer's id."""
+    response = api.client.post(
+        f"/v1/questions/{_checked_question(api)}/answers",
+        json={"idempotency_key": uuid4().hex, "selected_index": 1},
+        headers=a.headers(),
+    )
+    assert response.status_code == 200, response.text
+    return {"answer_id": response.json()["answer_id"]}
+
+
+def _checked_question(api: Api) -> UUID:
+    """A checked shared MCQ (questions are shared, so any user may answer it)."""
+    concept, question = uuid4(), uuid4()
+    MADE_CONCEPTS.append(concept)
+    api.owner(
+        "INSERT INTO concepts (id, name, description, embedding, created_at)"
+        " VALUES (:id, :n, 'About it', CAST(:v AS vector), now())",
+        id=concept,
+        n=f"Isolation {concept.hex[:8]}",
+        v="[" + ",".join(["1"] + ["0"] * (EMBEDDING_DIM - 1)) + "]",
+    )
+    api.owner(
+        "INSERT INTO questions (id, concept_id, status, level, kind, stem, options, answer_index,"
+        " rubric, key_point_ids, prompt_id, model, created_at, checked_at)"
+        " VALUES (:id, :c, 'checked', 'recall', 'mcq', 'A question?', '[\"a\",\"b\"]', 1, '[]',"
+        " ARRAY['kp_main'], 'question_generate@v1', 'fixture', now(), now())",
+        id=question,
+        c=concept,
+    )
+    return question
+
+
+def _answer_as_b(api: Api, a: User, b: User) -> Any:
+    assert _post(api, b, "confirm-email", {"token": b.confirm_token}).status_code == 204
+    return api.client.post(
+        f"/v1/questions/{_checked_question(api)}/answers",
+        json={"idempotency_key": uuid4().hex, "selected_index": 1},
+        headers=b.headers(),
+    )
+
+
 REGISTRY: Final[dict[Key, Kind]] = {
     ("GET", "/livez"): NoUserData("process check only"),
     ("GET", "/readyz"): NoUserData("dependency checks only"),
@@ -179,6 +238,12 @@ REGISTRY: Final[dict[Key, Kind]] = {
     ("POST", "/v1/topics/{topic_id}/map/retry"): Owned(_mapped_topic_of_a),
     ("PUT", "/v1/topics/{topic_id}/calibration"): Owned(
         _mapped_topic_of_a, {"answers": {"goal": "work", "background": "new"}}
+    ),
+    ("GET", "/v1/answers/{answer_id}"): Owned(_answer_of_a),
+    ("POST", "/v1/questions/{question_id}/answers"): PreAuth(
+        _answer_as_b,
+        200,
+        "questions are shared; the answer, grade and evidence are the caller's own rows",
     ),
     ("POST", "/v1/auth/sign-up"): PreAuth(
         lambda api, a, b: _post(api, b, "sign-up", {"email": b.email, "password": PASSWORD}),
@@ -461,3 +526,4 @@ def harness_client(
         finally:
             # A topic typed in a test queues a build nobody runs; leave none for the sweeper tests.
             api.owner("DELETE FROM map_builds WHERE status = 'running'")
+            purge_concepts(api, MADE_CONCEPTS)
