@@ -4,9 +4,9 @@
 only reader of state. Both run inside the caller's `user_tx`.
 """
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Final, Literal
 from uuid import UUID
 
@@ -14,9 +14,10 @@ import structlog
 from opentelemetry import trace
 
 from synapse.graph import service as graph
-from synapse.learning import repository
-from synapse.learning.core import knowledge
+from synapse.learning import fills, repository
+from synapse.learning.core import knowledge, questions
 from synapse.learning.core.knowledge import State
+from synapse.learning.core.questions import History, Kind, Level
 from synapse.platform.db import UnitOfWork
 from synapse.platform.ids import new_id
 
@@ -118,3 +119,73 @@ async def states_for(
 
 def _as_state(value: str | None) -> State | None:
     return knowledge.KNOWN if value == knowledge.KNOWN else None
+
+
+@dataclass(frozen=True, slots=True)
+class ServedQuestion:
+    """What a learner sees of a question: never the key or the rubric."""
+
+    id: UUID
+    level: Level
+    kind: Kind
+    stem: str
+    options: tuple[str, ...]
+    key_point_ids: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Served:
+    """The picked questions, and the fill job this call created (it needs a message once the
+    caller's transaction has committed), if the stock was low and no fill stood in the way."""
+
+    questions: list[ServedQuestion]
+    fill_id: UUID | None
+
+
+async def serve_questions(
+    uow: UnitOfWork,
+    *,
+    concept_id: UUID,
+    history: History,
+    level_mix: Mapping[Level, int],
+    llm_available: bool,
+    seed: int,
+    count: int,
+    now: datetime,
+    traceparent: str | None,
+    request_id: str | None,
+) -> Served:
+    """Pick checked questions for a concept (pure `pick_questions`), and ask for another fill
+    when the stock of checked questions is low. The ask is idempotent: a running fill, or one
+    that began within the cooldown, means no new row."""
+    with tracer.start_as_current_span("learning.serve_questions"):
+        concept_id = await graph.resolve_concept(uow.session, concept_id)
+        bank = await fills.bank(uow.session, concept_id)
+        picked = questions.pick_questions(
+            bank, history, level_mix, llm_available, seed, count=count
+        )
+        stems = await fills.stems(uow.session, [q.id for q in picked])
+        served = [
+            ServedQuestion(
+                q.id, q.level, q.kind, stems[q.id].stem, stems[q.id].options, q.key_point_ids
+            )
+            for q in picked
+            if q.id in stems
+        ]
+        fill_id: UUID | None = None
+        if questions.needs_fill(len(bank)):
+            candidate = new_id()
+            if await fills.insert_fill(
+                uow.session,
+                fill_id=candidate,
+                concept_id=concept_id,
+                lease_until=now + timedelta(seconds=questions.FILL_QUEUE_GRACE_SECONDS),
+                traceparent=traceparent,
+                request_id=request_id,
+                now=now,
+                every_fill=False,
+                cutoff=now - timedelta(seconds=questions.FILL_COOLDOWN_SECONDS),
+            ):
+                fill_id = candidate
+                log.info("question_fill_requested", fill_id=str(candidate), stock=len(bank))
+        return Served(served, fill_id)
