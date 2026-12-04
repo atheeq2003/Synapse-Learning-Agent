@@ -235,6 +235,11 @@ def stale(app: FastAPI, registry: Mapping[Key, Kind] = REGISTRY) -> list[str]:
     return sorted(f"{method} {path}" for method, path in set(registry) - served(app))
 
 
+# Tables whose rows may be shared: `owner_user_id IS NULL` is a shared row, readable by every user.
+# Such a table may have a nullable owner column and one extra SELECT policy for the app role that
+# is exactly `(owner_user_id IS NULL)`. No other table gets that allowance.
+SHARED_ROW_TABLES: Final = ("questions",)
+
 # Tables that hold user data: every table with `user_id` or `owner_user_id`, plus `users`
 # (keyed by `id`). Policies that apply to the app role (directly, through PUBLIC, or through a
 # role it inherits from) are OR'ed
@@ -246,7 +251,7 @@ _USER_TABLES = text(
         SELECT c.oid,
                c.relname,
                coalesce(a.attname, 'id') AS owner_column,
-               coalesce(a.attnotnull, true) AS not_null,
+               coalesce(a.attnotnull, true) OR c.relname = ANY(CAST(:shared AS text[])) AS not_null,
                c.relrowsecurity AS rls
         FROM pg_class c
         JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -261,6 +266,7 @@ _USER_TABLES = text(
     ),
     app_policies AS (
         SELECT p.polrelid,
+               p.polcmd,
                p.polpermissive,
                pg_get_expr(p.polqual, p.polrelid) AS using_expr,
                pg_get_expr(p.polwithcheck, p.polrelid) AS check_expr
@@ -285,6 +291,12 @@ _USER_TABLES = text(
                SELECT 1 FROM app_policies p
                WHERE p.polrelid = t.oid
                  AND p.polpermissive
+                 AND NOT (
+                     p.polcmd = 'r'
+                     AND t.relname = ANY(CAST(:shared AS text[]))
+                     AND p.using_expr = format('(%I IS NULL)', t.owner_column)
+                     AND p.check_expr IS NULL
+                 )
                  AND (
                      p.using_expr <> format('(%I = app_current_user_id())', t.owner_column)
                      OR p.check_expr <> format('(%I = app_current_user_id())', t.owner_column)
@@ -319,7 +331,9 @@ class UserTable:
 
 
 async def user_tables(connection: AsyncConnection) -> list[UserTable]:
-    result = await connection.execute(_USER_TABLES, {"app_role": APP_ROLE})
+    result = await connection.execute(
+        _USER_TABLES, {"app_role": APP_ROLE, "shared": list(SHARED_ROW_TABLES)}
+    )
     return [UserTable(*row) for row in result]
 
 

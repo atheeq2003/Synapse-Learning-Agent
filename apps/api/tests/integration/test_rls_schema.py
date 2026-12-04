@@ -72,6 +72,16 @@ BAD_TABLES = {
             "bad: owner_user_id may be null",
         ],
     ),
+    "shared_rows_policy_on_a_table_not_allowed_it": (
+        "CREATE TABLE bad (id int, owner_user_id uuid);"
+        "ALTER TABLE bad ENABLE ROW LEVEL SECURITY;"
+        "CREATE POLICY bad_owner ON bad USING (owner_user_id = app_current_user_id());"
+        "CREATE POLICY bad_shared ON bad FOR SELECT TO synapse_app USING (owner_user_id IS NULL)",
+        [
+            "bad: a permissive policy lets other rows through",
+            "bad: owner_user_id may be null",
+        ],
+    ),
     "partitioned_rls_off": (
         "CREATE TABLE bad (id int, user_id uuid NOT NULL) PARTITION BY HASH (user_id)",
         ["bad: row-level security is off", "bad: no policy limits rows to app_current_user_id()"],
@@ -93,6 +103,7 @@ async def test_schema_at_head_has_no_problems(stack: Stack) -> None:
         ("oauth_accounts", "user_id"),
         ("sessions", "user_id"),
         ("test_notes", "user_id"),
+        ("questions", "owner_user_id"),
     }
 
 
