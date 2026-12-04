@@ -114,9 +114,55 @@ describe("map reducer", () => {
     expect(state).toEqual(INITIAL_STATE);
   });
 
-  it("leaves progress and path events alone", () => {
+  it("leaves progress events alone", () => {
     const base = run([ev(node("root", 0))]);
     expect(reduce(base, ev({ type: "map.progress", v: 1, nodes: 5, edges: 4 }))).toBe(base);
-    expect(reduce(base, ev({ type: "map.path", v: 1, order: ["root"] }))).toBe(base);
+  });
+});
+
+describe("the personal view", () => {
+  const states: MapEvent = {
+    type: "map.states",
+    v: 1,
+    nodes: [
+      { ref: "root", state: "unknown", visible: true, revealable: false },
+      { ref: "a", state: "known", visible: false, revealable: true },
+    ],
+    known_hidden: 1,
+  };
+  const path: MapEvent = { type: "map.path", v: 1, order: ["b"] };
+
+  it("keeps the states, the path and the hidden count exactly as sent", () => {
+    const state = run([ev(node("root", 0)), ev(node("a")), ev(node("b")), ev(states), ev(path), ev(done)]);
+    expect(state.knowledge).toEqual({
+      root: { state: "unknown", visible: true, revealable: false },
+      a: { state: "known", visible: false, revealable: true },
+    });
+    expect(state.path).toEqual(["b"]);
+    expect(state.knownHidden).toBe(1);
+    expect(state.status).toBe("done");
+  });
+
+  it("has no path and no states until the API sends them", () => {
+    const state = run([ev(node("root", 0))]);
+    expect(state.path).toBeNull();
+    expect(state.knowledge).toEqual({});
+    expect(state.knownHidden).toBe(0);
+  });
+
+  it("an empty path is kept as an empty path, not as no path", () => {
+    expect(run([ev({ type: "map.path", v: 1, order: [] })]).path).toEqual([]);
+  });
+
+  it("a reset drops them with the nodes", () => {
+    const state = run([ev(node("root", 0)), ev(states), ev(path), ev({ type: "map.reset", v: 1 })]);
+    expect(state.knowledge).toEqual({});
+    expect(state.path).toBeNull();
+    expect(state.knownHidden).toBe(0);
+  });
+
+  it("ignores them once the map has finished", () => {
+    const state = run([ev(node("root", 0)), ev(done), ev(states), ev(path)]);
+    expect(state.path).toBeNull();
   });
 });

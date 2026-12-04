@@ -23,7 +23,20 @@ const stream = vi.hoisted(() => ({
 vi.mock("@/lib/map/stream", () => ({ useMapStream: () => stream.value }));
 vi.mock("@/lib/map/use-motion", () => ({ useReducedMotion: () => false }));
 vi.mock("@/components/map/map-canvas", () => ({
-  MapCanvas: ({ state }: { state: MapState }) => <div data-testid="canvas">{state.nodes.length}</div>,
+  MapCanvas: ({
+    state,
+    focus,
+    onOpenRoot,
+  }: {
+    state: MapState;
+    focus?: { ref: string } | null;
+    onOpenRoot?: () => void;
+  }) => (
+    <div data-testid="canvas" data-focus={focus?.ref}>
+      {state.nodes.length}
+      <button onClick={onOpenRoot}>open root</button>
+    </div>
+  ),
 }));
 vi.mock("@/components/app-shell", () => ({
   AppShell: ({ children }: { children: React.ReactNode }) => <main>{children}</main>,
@@ -39,6 +52,7 @@ const set = (state: Partial<MapState>, connection: Connection = "open", restart 
 
 beforeEach(() => {
   vi.resetAllMocks();
+  window.localStorage.clear();
   fake.me.mockResolvedValue({ ok: true, data: { id: "1", email: "a@b.test", email_confirmed: true, created_at: "x" } });
 });
 
@@ -95,5 +109,81 @@ describe("TopicScreen", () => {
     render(<TopicScreen />);
     expect(await screen.findByRole("alert")).toHaveTextContent("could not be opened");
     expect(screen.getByRole("link", { name: /dashboard/i })).toHaveAttribute("href", "/");
+  });
+
+  describe("the personal map", () => {
+    const stored = (over: Partial<MapState> = {}) =>
+      set({
+        status: "done",
+        source: "snapshot",
+        nodes: [node("root", 0), node("a"), node("b"), node("k")],
+        knowledge: {
+          root: { state: "unknown", visible: true, revealable: false },
+          a: { state: "unknown", visible: true, revealable: false },
+          b: { state: "unknown", visible: true, revealable: false },
+          k: { state: "known", visible: false, revealable: true },
+        },
+        path: ["a", "b"],
+        knownHidden: 1,
+        ...over,
+      });
+
+    test("shows the path rail with Start here and hides the Known concept", async () => {
+      stored();
+      render(<TopicScreen />);
+      const chips = await screen.findAllByTestId("path-chip");
+      expect(chips.map((chip) => chip.textContent)).toEqual(["A", "B"]);
+      expect(screen.getByText("Start here")).toBeInTheDocument();
+      expect(screen.getByTestId("canvas")).toHaveTextContent("3"); // root, a, b: k is hidden
+      expect(screen.queryByTestId("path-skeleton")).toBeNull();
+    });
+
+    test("a chip click pans the canvas to its node", async () => {
+      stored();
+      render(<TopicScreen />);
+      await userEvent.click(await screen.findByRole("button", { name: /B, step 2 of 2/ }));
+      expect(screen.getByTestId("canvas")).toHaveAttribute("data-focus", "b");
+    });
+
+    test("Reveal shows the hidden concept again, and the choice is remembered for this topic", async () => {
+      stored();
+      const first = render(<TopicScreen />);
+      await userEvent.click(await screen.findByRole("button", { name: "1 known concept hidden · Reveal" }));
+      expect(screen.getByTestId("canvas")).toHaveTextContent("4");
+      expect(screen.getByRole("button", { name: "1 known concept shown · Hide" })).toBeInTheDocument();
+      expect(window.localStorage.getItem("synapse:reveal-known:topic-1")).toBe("1");
+      first.unmount();
+      render(<TopicScreen />);
+      expect(await screen.findByRole("button", { name: "1 known concept shown · Hide" })).toBeInTheDocument();
+    });
+
+    test("with an empty path it says Everything known and starts at the topic", async () => {
+      stored({ path: [] });
+      render(<TopicScreen />);
+      expect(await screen.findByText("Everything known")).toBeInTheDocument();
+      expect(screen.queryByTestId("path-rail")).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Start ROOT" }));
+      expect(screen.getByTestId("canvas")).toHaveAttribute("data-focus", "root");
+      await userEvent.click(screen.getByRole("button", { name: "Reveal known concepts" }));
+      expect(screen.getByTestId("canvas")).toHaveTextContent("4");
+    });
+
+    test("the root opens a topic summary with the path length and counts", async () => {
+      stored();
+      render(<TopicScreen />);
+      await userEvent.click(await screen.findByRole("button", { name: "open root" }));
+      const summary = await screen.findByTestId("topic-summary");
+      expect(summary).toHaveTextContent("Path length");
+      expect(summary).toHaveTextContent("2 concepts");
+      expect(summary).toHaveTextContent("Known1");
+    });
+
+    test("no rail and no Everything known while the map is still building", async () => {
+      set({ nodes: [node("root", 0), node("a")], source: "live" });
+      render(<TopicScreen />);
+      await screen.findByTestId("canvas");
+      expect(screen.queryByTestId("path-rail")).toBeNull();
+      expect(screen.queryByText("Everything known")).toBeNull();
+    });
   });
 });

@@ -148,3 +148,25 @@ async def reachable_prerequisites(session: AsyncSession, start: UUID) -> dict[UU
     for row in await session.execute(_REACHABLE, {"start": start}):
         graph.setdefault(row.src_id, set()).add(row.dst_id)
     return graph
+
+
+# The prerequisites of :start and theirs, following edges backward.
+_PREREQUISITES: Final = text(
+    """
+    WITH RECURSIVE need(src_id, dst_id) AS (
+        SELECT src_id, dst_id FROM edges WHERE type = 'prerequisite_of' AND dst_id = :start
+        UNION
+        SELECT e.src_id, e.dst_id FROM edges e JOIN need n ON e.dst_id = n.src_id
+        WHERE e.type = 'prerequisite_of'
+    )
+    SELECT src_id, dst_id FROM need
+    """
+)
+
+
+async def prerequisites_of(session: AsyncSession, start: UUID) -> dict[UUID, set[UUID]]:
+    """The prerequisite edges behind `start`, as `concept -> its direct prerequisites`."""
+    needs: dict[UUID, set[UUID]] = {}
+    for row in await session.execute(_PREREQUISITES, {"start": start}):
+        needs.setdefault(row.dst_id, set()).add(row.src_id)
+    return needs

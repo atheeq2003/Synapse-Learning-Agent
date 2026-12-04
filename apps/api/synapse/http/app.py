@@ -83,7 +83,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         else None
     )
     app.state.redis = redis
-    app.state.map_streamer = MapStreamer(database, stream_redis)
+    app.state.map_streamer = MapStreamer(database, stream_redis, max_depth=settings.map_max_depth)
     app.state.celery = build_celery(settings)  # sends the map-build message (AD-14)
     app.state.mailer = mailer  # tests put a FakeMailer here
     app.state.limiter = RateLimiter(redis, limits)

@@ -1,7 +1,14 @@
 import { Handle, type Node, type NodeProps, Position } from "@xyflow/react";
 import { memo } from "react";
 
-export type RootData = { name: string; incomplete: boolean; delay: number; [key: string]: unknown };
+export type RootData = {
+  name: string;
+  incomplete: boolean;
+  delay: number;
+  /** Opens the topic summary. Absent while the map is still building. */
+  onOpen?: () => void;
+  [key: string]: unknown;
+};
 export type RootFlowNode = Node<RootData, "root">;
 
 function RootNodeView({ data }: NodeProps<RootFlowNode>) {
@@ -17,7 +24,18 @@ function RootNodeView({ data }: NodeProps<RootFlowNode>) {
       }`}
     >
       <Handle type="target" position={Position.Left} className="map-handle" isConnectable={false} />
-      <span className="truncate">{data.name}</span>
+      {data.onOpen ? (
+        <button
+          type="button"
+          onClick={data.onOpen}
+          aria-label={`${data.name}, open topic summary`}
+          className="truncate rounded focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-background"
+        >
+          {data.name}
+        </button>
+      ) : (
+        <span className="truncate">{data.name}</span>
+      )}
     </div>
   );
 }

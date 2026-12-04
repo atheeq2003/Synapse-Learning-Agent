@@ -1,0 +1,77 @@
+"""What a learner knows, from their evidence (AD-3). Pure: no clock, no database.
+
+`config_version: 0` is the pre-v0.3 "Known" rule: a concept is Known when it, or a concept that
+depends on it, has a passed verification (`check_answer`) or probe answer (`probe_answer`).
+Everything else is Unknown. Passing a concept proves its prerequisites too, so the rule is
+monotone: evidence only ever adds Known concepts.
+
+`prerequisites` maps a concept to its direct prerequisites (the sources of its
+`prerequisite_of` edges). The same function runs when an event is recorded and when a user's
+events are replayed, so a replay must give the stored states.
+"""
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Final, Literal
+from uuid import UUID
+
+CONFIG_VERSION: Final = 0
+
+State = Literal["unknown", "known"]
+UNKNOWN: Final[State] = "unknown"
+KNOWN: Final[State] = "known"
+
+# Evidence kinds that count as a pass under config 0.
+PASSING_KINDS: Final = frozenset({"check_answer", "probe_answer"})
+
+Prerequisites = Mapping[UUID, Iterable[UUID]]
+
+
+@dataclass(frozen=True, slots=True)
+class Evidence:
+    """One stored event as the rule sees it."""
+
+    seq: int
+    concept_id: UUID
+    kind: str
+    passed: bool
+
+
+def counts_as_pass(event: Evidence) -> bool:
+    return event.passed and event.kind in PASSING_KINDS
+
+
+def prerequisite_closure(concept_id: UUID, prerequisites: Prerequisites) -> frozenset[UUID]:
+    """Every concept `concept_id` depends on, directly or not. Safe on a cyclic input."""
+    seen: set[UUID] = set()
+    pending = [concept_id]
+    while pending:
+        for source in prerequisites.get(pending.pop(), ()):
+            if source not in seen:
+                seen.add(source)
+                pending.append(source)
+    seen.discard(concept_id)
+    return frozenset(seen)
+
+
+def step(known: frozenset[UUID], event: Evidence, prerequisites: Prerequisites) -> frozenset[UUID]:
+    """The Known set after one more event. Only a pass changes it."""
+    if not counts_as_pass(event):
+        return known
+    return known | {event.concept_id} | prerequisite_closure(event.concept_id, prerequisites)
+
+
+def replay(events: Iterable[Evidence], prerequisites: Prerequisites) -> frozenset[UUID]:
+    """The Known set from a user's events, in `seq` order."""
+    known: frozenset[UUID] = frozenset()
+    for event in sorted(events, key=lambda e: e.seq):
+        known = step(known, event, prerequisites)
+    return known
+
+
+def effective_state(stored: State | None, now: datetime) -> State:
+    """The state to show at `now`. Under config 0 nothing fades, so it is the stored state, and a
+    concept with no row is Unknown. Later configs use the clock here (Fading)."""
+    del now
+    return KNOWN if stored == KNOWN else UNKNOWN

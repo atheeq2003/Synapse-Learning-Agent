@@ -42,7 +42,7 @@ describe("toolbarText", () => {
 
 describe("MapToolbar", () => {
   const render_ = (s: MapState, extra: Partial<Parameters<typeof MapToolbar>[0]> = {}) =>
-    render(<MapToolbar state={s} connection="open" retrying={false} retryError={null} onRetry={() => undefined} {...extra} />);
+    render(<MapToolbar state={s} connection="open" retrying={false} retryError={null} onRetry={() => undefined} reveal={false} onToggleReveal={() => undefined} {...extra} />);
 
   test("shows Reconnecting… only while building", () => {
     render_(state({ nodes: nodes(2), source: "live" }), { connection: "reconnecting" });
@@ -63,5 +63,28 @@ describe("MapToolbar", () => {
     render_(state({ status: "failed", failure: "lease_lost" }), { retrying: true, retryError: "No." });
     expect(screen.getByRole("button", { name: "Retry" })).toBeDisabled();
     expect(screen.getByRole("alert")).toHaveTextContent("No.");
+  });
+
+  test("offers Reveal with the count of hidden Known concepts once the map is stored", async () => {
+    const onToggleReveal = vi.fn();
+    render_(state({ nodes: nodes(3), status: "done", knownHidden: 6 }), { onToggleReveal });
+    await userEvent.click(screen.getByRole("button", { name: "6 known concepts hidden · Reveal" }));
+    expect(onToggleReveal).toHaveBeenCalledOnce();
+  });
+
+  test("says shown and offers Hide while revealed, and one concept in the singular", () => {
+    const { unmount } = render_(state({ nodes: nodes(3), status: "done", knownHidden: 1 }), { reveal: true });
+    expect(screen.getByRole("button", { name: "1 known concept shown · Hide" })).toHaveAttribute("aria-pressed", "true");
+    unmount();
+    render_(state({ nodes: nodes(3), status: "done", knownHidden: 1 }));
+    expect(screen.getByRole("button", { name: "1 known concept hidden · Reveal" })).toBeInTheDocument();
+  });
+
+  test("shows no Reveal when nothing is hidden or the map is still building", () => {
+    const { unmount } = render_(state({ nodes: nodes(3), status: "done", knownHidden: 0 }));
+    expect(screen.queryByRole("button", { name: /Reveal|Hide/ })).toBeNull();
+    unmount();
+    render_(state({ nodes: nodes(3), source: "live", knownHidden: 2 }));
+    expect(screen.queryByRole("button", { name: /Reveal|Hide/ })).toBeNull();
   });
 });

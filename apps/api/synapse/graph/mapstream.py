@@ -15,6 +15,7 @@ reached Redis still ends the stream.
 import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, Final, Literal
 from uuid import UUID
 
@@ -25,6 +26,7 @@ from redis.asyncio import Redis
 
 from synapse.errors import NotFoundError
 from synapse.graph import builds, topics
+from synapse.graph.core import calibration
 from synapse.graph.core.dedup import name_key
 from synapse.graph.core.events import (
     FailureCode,
@@ -33,13 +35,24 @@ from synapse.graph.core.events import (
     MapEvent,
     MapFailed,
     MapNode,
+    MapPath,
     MapReset,
+    MapStates,
+    NodeState,
     parse_event,
     stream_key,
+)
+from synapse.graph.core.personal_map import (
+    BaseMap,
+    BaseNode,
+    Calibration,
+    PrivateExtensions,
+    personal_map,
 )
 from synapse.graph.core.sse import FIRST_ENTRY, comment, frame, parse_last_event_id
 from synapse.graph.errors import TopicNotResolvedError
 from synapse.graph.service import resolve_concept
+from synapse.learning import service as learning
 from synapse.platform.db import Database, UnitOfWork
 from synapse.platform.telemetry.metrics import record_first_node
 
@@ -66,6 +79,7 @@ class Plan:
     base_map_id: UUID | None = None
     reset: bool = False
     code: FailureCode = "generation_failed"
+    shown_depth: int | None = None  # the topic's calibrated depth; None: not calibrated yet
 
 
 def _failure_code(value: str | None) -> FailureCode:
@@ -102,9 +116,13 @@ class MapStreamer:
         *,
         ping_seconds: float = PING_SECONDS,
         clock: Callable[[], float] = time.perf_counter,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        max_depth: int = 3,
     ) -> None:
         self._database = database
         self._redis = redis
+        self._now = now
+        self._max_depth = max_depth
         self._ping = ping_seconds
         self._clock = clock
 
@@ -126,7 +144,9 @@ class MapStreamer:
             base_map_id = await builds.find_base_map(uow.session, concept_id)
             cursor = last_id or FIRST_ENTRY
             if latest is not None and latest.status == "running":
-                return Plan("live", user_id, cursor, build_id=latest.id)
+                return Plan(
+                    "live", user_id, cursor, build_id=latest.id, shown_depth=topic.shown_depth
+                )
             if base_map_id is None:
                 code = _failure_code(latest.error_code) if latest is not None else "not_started"
                 return Plan("failed", user_id, cursor, code=code)
@@ -137,9 +157,16 @@ class MapStreamer:
                 and await self._redis.exists(stream_key(latest.id))
             ):
                 # The client saw part of this build and its entries are still there: finish it.
-                return Plan("live", user_id, cursor, build_id=latest.id)
+                return Plan(
+                    "live", user_id, cursor, build_id=latest.id, shown_depth=topic.shown_depth
+                )
             return Plan(
-                "snapshot", user_id, cursor, base_map_id=base_map_id, reset=last_id is not None
+                "snapshot",
+                user_id,
+                cursor,
+                base_map_id=base_map_id,
+                reset=last_id is not None,
+                shown_depth=topic.shown_depth,
             )
 
     async def frames(self, plan: Plan, *, started: float) -> AsyncIterator[str]:
@@ -162,6 +189,7 @@ class MapStreamer:
             async with self._database.user_tx(plan.user_id) as uow:
                 nodes = await builds.snapshot_nodes(uow.session, base_map_id)
                 edges = await builds.snapshot_edges(uow.session, base_map_id)
+                personal = await self._personal(uow, plan, base_map_id, nodes, edges)
         if reset:
             yield writer.event(MapReset())
         for node in nodes:
@@ -175,8 +203,75 @@ class MapStreamer:
             )
         for src, dst in edges:
             yield writer.event(MapEdge(src=name_key(src), dst=name_key(dst)))
+        for event in personal or ():
+            yield writer.event(event)
         yield writer.event(
             MapDone(base_map_id=base_map_id, nodes=len(nodes), edges=len(edges), dropped_edges=[])
+        )
+
+    async def _personal(
+        self,
+        uow: UnitOfWork,
+        plan: Plan,
+        base_map_id: UUID,
+        nodes: list[builds.SnapshotNode],
+        edges: list[tuple[str, str]],
+    ) -> tuple[MapStates, MapPath] | None:
+        """The personal view, or None when it cannot be made: the map still streams and ends with
+        `map.done`. A savepoint keeps a failed query from poisoning the caller's transaction."""
+        try:
+            async with uow.session.begin_nested():
+                return await self._personal_view(uow, plan, base_map_id, nodes, edges)
+        except Exception:
+            log.exception("map_stream_personal_failed", base_map_id=str(base_map_id))
+            return None
+
+    async def _personal_view(
+        self,
+        uow: UnitOfWork,
+        plan: Plan,
+        base_map_id: UUID,
+        nodes: list[builds.SnapshotNode],
+        edges: list[tuple[str, str]],
+    ) -> tuple[MapStates, MapPath] | None:
+        """The learner's view of a stored map: states, what is hidden, and the learning path.
+        The rules are `graph.core.personal_map`; this only gathers its inputs. No model call."""
+        with tracer.start_as_current_span("graph.map_stream.personal_map"):
+            root_id = await builds.base_map_root(uow.session, base_map_id)
+            if root_id is None:  # the id on `map.done` names no stored map: send no view
+                log.warning("map_stream_personal_skipped", base_map_id=str(base_map_id))
+                return None
+            now = self._now()
+            states = await learning.states_for(uow, [n.id for n in nodes], now=now)
+            by_name = {n.name: n.id for n in nodes}
+            depth = (
+                plan.shown_depth
+                if plan.shown_depth is not None
+                else calibration.default_depth(self._max_depth)
+            )
+            view = personal_map(
+                BaseMap(
+                    root_id,
+                    [BaseNode(n.id, n.depth, n.position) for n in nodes],
+                    [(by_name[a], by_name[b]) for a, b in edges if a in by_name and b in by_name],
+                ),
+                PrivateExtensions(),
+                states,
+                Calibration(depth),
+                now,
+            )
+        ref = {n.id: name_key(n.name) for n in nodes}
+        return (
+            MapStates(
+                nodes=[
+                    NodeState(
+                        ref=ref[v.id], state=v.state, visible=v.visible, revealable=v.revealable
+                    )
+                    for v in view.nodes
+                ],
+                known_hidden=view.known_hidden,
+            ),
+            MapPath(order=[ref[i] for i in view.path]),
         )
 
     async def _live(self, plan: Plan, build_id: UUID, writer: _Writer) -> AsyncIterator[str]:
@@ -195,9 +290,23 @@ class MapStreamer:
                         yield chunk
                     return
             for entry_id, event in batch:
+                if isinstance(event, MapDone):
+                    # The map is stored now, so the learner's view can be computed from it.
+                    async for chunk in self._personal_frames(plan, event.base_map_id, writer):
+                        yield chunk
                 yield writer.event(event, entry_id)
                 if isinstance(event, MapDone | MapFailed):
                     return
+
+    async def _personal_frames(
+        self, plan: Plan, base_map_id: UUID, writer: _Writer
+    ) -> AsyncIterator[str]:
+        async with self._database.user_tx(plan.user_id) as uow:
+            nodes = await builds.snapshot_nodes(uow.session, base_map_id)
+            edges = await builds.snapshot_edges(uow.session, base_map_id)
+            personal = await self._personal(uow, plan, base_map_id, nodes, edges)
+        for event in personal or ():
+            yield writer.event(event)
 
     async def _read(
         self, key: str, cursor: str, *, block_ms: int | None

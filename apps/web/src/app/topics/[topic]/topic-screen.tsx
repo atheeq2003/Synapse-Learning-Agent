@@ -2,16 +2,20 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { MapCanvas } from "@/components/map/map-canvas";
+import { type Focus, MapCanvas } from "@/components/map/map-canvas";
 import { MapToolbar } from "@/components/map/map-toolbar";
+import { EverythingKnown, PathRail } from "@/components/map/path-rail";
+import { TopicSummary } from "@/components/map/topic-summary";
 import { SignedInPage } from "@/components/signed-in-page";
 import { api } from "@/lib/api";
 import { ANNOUNCE_EVERY_MS, announcement } from "@/lib/map/announce";
+import { pathRefs, shownState } from "@/lib/map/personal";
 import { rootRef } from "@/lib/map/reducer";
 import { useMapStream } from "@/lib/map/stream";
 import { useReducedMotion } from "@/lib/map/use-motion";
+import { useReveal } from "@/lib/map/use-reveal";
 import { failureText } from "@/lib/messages";
 
 /** `/topics/{topic}`: the map, growing as the stream arrives. It only renders what the API sends. */
@@ -31,6 +35,13 @@ function TopicMap({ topicId }: { topicId: string }) {
   const [retryError, setRetryError] = useState<string | null>(null);
   const live = useLiveRegion(state.nodes.length, state.status);
   const root = state.nodes.find((node) => node.ref === rootRef(state));
+  const [reveal, setReveal] = useReveal(topicId);
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const openRoot = useCallback(() => setSummaryOpen(true), []);
+  const [focus, setFocus] = useState<Focus | null>(null);
+  const shown = useMemo(() => shownState(state, reveal), [state, reveal]);
+  const path = pathRefs(state);
+  const panTo = (ref: string) => setFocus((current) => ({ ref, seq: (current?.seq ?? 0) + 1 }));
 
   async function retry() {
     setRetrying(true);
@@ -56,14 +67,44 @@ function TopicMap({ topicId }: { topicId: string }) {
   return (
     <div className="flex h-[calc(100dvh-7rem)] min-h-[420px] flex-col gap-3 md:h-[calc(100dvh-3rem)]">
       <h1 className="font-display text-display-sm">{root?.name ?? "Map"}</h1>
-      <MapToolbar state={state} connection={connection} retrying={retrying} retryError={retryError} onRetry={() => void retry()} />
-      {state.status !== "done" && (
-        // The path arrives with the stored map (Story 2.10); until then it is a placeholder.
+      <MapToolbar
+        state={state}
+        connection={connection}
+        retrying={retrying}
+        retryError={retryError}
+        onRetry={() => void retry()}
+        reveal={reveal}
+        onToggleReveal={() => setReveal(!reveal)}
+      />
+      {state.status === "building" && (
+        // The path arrives with the stored map; until then it is a placeholder.
         <div aria-hidden data-testid="path-skeleton" className="h-9 animate-pulse rounded-lg bg-muted" />
       )}
+      {path !== null && path.length > 0 && <PathRail state={state} path={path} onFocus={panTo} />}
+      {path !== null && path.length === 0 && root !== undefined && (
+        <EverythingKnown
+          topic={root.name}
+          canReveal={state.knownHidden > 0 && !reveal}
+          onStart={() => panTo(root.ref)}
+          onReveal={() => setReveal(true)}
+        />
+      )}
       <div className="min-h-0 flex-1" aria-busy={state.status === "building"}>
-        <MapCanvas state={state} reducedMotion={reducedMotion} />
+        <MapCanvas
+          state={shown}
+          reducedMotion={reducedMotion}
+          reveal={reveal}
+          focus={focus}
+          onOpenRoot={openRoot}
+        />
       </div>
+      <TopicSummary
+        open={summaryOpen}
+        onOpenChange={setSummaryOpen}
+        state={state}
+        reveal={reveal}
+        onToggleReveal={() => setReveal(!reveal)}
+      />
       <p role="status" aria-live="polite" className="sr-only" data-testid="map-live">
         {live}
       </p>

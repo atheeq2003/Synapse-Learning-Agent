@@ -15,6 +15,10 @@ export type ConceptData = {
   incomplete: boolean;
   onPath: boolean;
   next: boolean;
+  /** Known and shown again by "Reveal": drawn at 40% opacity. */
+  pruned: boolean;
+  /** Milliseconds before this node's path highlight lights up (80 ms per step). */
+  pathDelay: number;
   /** Milliseconds to wait before the entrance animation (the staggered wave of a cached map). */
   delay: number;
   [key: string]: unknown;
@@ -43,13 +47,23 @@ function ConceptNodeView({ data }: NodeProps<ConceptFlowNode>) {
       data-incomplete={data.incomplete || undefined}
       style={{ animationDelay: `${data.delay}ms` }}
       className={cn(
-        "map-node-in flex h-[52px] w-[208px] items-center gap-2 rounded-lg border-[1.5px] bg-canvas px-3 text-node-label shadow-[var(--node-shadow)]",
+        "map-node-in relative flex h-[52px] w-[208px] items-center gap-2 rounded-lg border-[1.5px] bg-canvas px-3 text-node-label shadow-[var(--node-shadow)]",
         known ? "border-solid border-state-learned" : "border-dashed border-state-unknown",
         data.incomplete && "border-dotted",
         data.onPath && "ring-4 ring-path-glow",
         data.next && "border-primary bg-primary text-primary-foreground",
+        data.pruned && "opacity-40",
       )}
     >
+      {data.onPath && (
+        <span
+          aria-hidden
+          data-testid="path-ring"
+          data-next={data.next || undefined}
+          style={{ ["--path-delay" as string]: `${data.pathDelay}ms` }}
+          className="map-path-ring pointer-events-none absolute -inset-1 rounded-xl ring-4 ring-path-glow"
+        />
+      )}
       <Handle type="target" position={Position.Left} className="map-handle" isConnectable={false} />
       <span
         aria-hidden

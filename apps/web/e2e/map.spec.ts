@@ -305,3 +305,119 @@ test("80 nodes: no minimap; 150 nodes: minimap, and the map stays smooth", async
   // Panning stopped auto-fit: Re-center is offered.
   await expect(page.getByRole("button", { name: "Re-center" })).toBeVisible();
 });
+
+// The API sends `map.states` and `map.path` before `map.done`; the page renders them.
+const states = (items: [string, "unknown" | "known", boolean][], knownHidden: number): object => ({
+  type: "map.states",
+  nodes: items.map(([ref, state, visible]) => ({ ref, state, visible, revealable: state === "known" && !visible })),
+  known_hidden: knownHidden,
+});
+const path = (order: string[]): object => ({ type: "map.path", order });
+
+function personalMap(order: string[], hidden: number) {
+  return body([
+    { id: "1-0", event: node("root", 0) },
+    { id: "2-0", event: node("a") },
+    { id: "3-0", event: node("b") },
+    { id: "4-0", event: node("k", 2) },
+    { id: "5-0", event: edge("a") },
+    { id: "6-0", event: edge("b") },
+    { id: "7-0", event: edge("k", "a") },
+    {
+      event: states(
+        [
+          ["root", "unknown", true],
+          ["a", "unknown", order.includes("a")],
+          ["b", "unknown", order.includes("b")],
+          ["k", "known", false],
+        ],
+        hidden,
+      ),
+    },
+    { event: path(order) },
+    { id: "8-0", event: done(4) },
+  ]);
+}
+
+test("known concepts are hidden, the path rail starts at Start here and a chip pans to its node", async ({ page }) => {
+  await page.route(STREAM, (route) => sse(route, personalMap(["a", "b"], 1)));
+  await page.goto(`/topics/${TOPIC}`);
+
+  await expect(nodes(page)).toHaveCount(2); // k is hidden
+  await expect(page.getByTestId("path-rail")).toBeVisible();
+  await expect(page.getByTestId("path-chip")).toHaveText(["Concept a", "Concept b"]);
+  await expect(page.getByTestId("start-here")).toHaveCount(1);
+  await expect(page.getByTestId("path-skeleton")).toHaveCount(0);
+  await expect(page.getByTestId("path-ring")).toHaveCount(2); // the path nodes only
+  await expect(page.locator('[data-testid="path-ring"][data-next]')).toHaveCount(1); // the first
+
+  await page.getByTestId("path-chip").nth(1).click();
+  await expect(page.getByRole("button", { name: "Re-center" })).toBeVisible();
+});
+
+test("Reveal shows the known concept faded and is remembered after a reload", async ({ page }) => {
+  await page.route(STREAM, (route) => sse(route, personalMap(["a", "b"], 1)));
+  await page.goto(`/topics/${TOPIC}`);
+
+  await page.getByRole("button", { name: "1 known concept hidden · Reveal" }).click();
+  await expect(nodes(page)).toHaveCount(3);
+  await expect(page.locator('[data-knowledge="known"]')).toHaveClass(/opacity-40/);
+
+  await page.reload();
+  await expect(page.getByRole("button", { name: "1 known concept shown · Hide" })).toBeVisible();
+  await expect(nodes(page)).toHaveCount(3);
+});
+
+test("an empty path says Everything known and offers to reveal", async ({ page }) => {
+  await page.route(STREAM, (route) => sse(route, personalMap([], 3)));
+  await page.goto(`/topics/${TOPIC}`);
+
+  await expect(page.getByTestId("everything-known")).toContainText("You already know every prerequisite here.");
+  await expect(page.getByTestId("path-rail")).toHaveCount(0);
+  await page.getByRole("button", { name: "Reveal known concepts" }).click();
+  await expect(page.getByTestId("everything-known").getByRole("button", { name: "Reveal known concepts" })).toHaveCount(0);
+});
+
+test("the topic root opens a summary", async ({ page }) => {
+  await page.route(STREAM, (route) => sse(route, personalMap(["a", "b"], 1)));
+  await page.goto(`/topics/${TOPIC}`);
+  await page.getByRole("button", { name: "Neural networks, open topic summary" }).click();
+  await expect(page.getByTestId("topic-summary")).toContainText("2 concepts");
+});
+
+test("Reveal leaves a known concept hidden when the API does not mark it revealable", async ({ page }) => {
+  const stream = body([
+    { id: "1-0", event: node("root", 0) },
+    { id: "2-0", event: node("a") },
+    { id: "3-0", event: node("k", 2) },
+    { id: "4-0", event: edge("a") },
+    { id: "5-0", event: edge("k", "a") },
+    {
+      event: {
+        type: "map.states",
+        nodes: [
+          { ref: "root", state: "unknown", visible: true, revealable: false },
+          { ref: "a", state: "unknown", visible: true, revealable: false },
+          { ref: "k", state: "known", visible: false, revealable: false },
+        ],
+        known_hidden: 0,
+      },
+    },
+    { event: path(["a"]) },
+    { id: "6-0", event: done(3) },
+  ]);
+  await page.route(STREAM, (route) => sse(route, stream));
+  await page.goto(`/topics/${TOPIC}`);
+
+  await expect(nodes(page)).toHaveCount(1);
+  await expect(page.getByRole("button", { name: /known concept/ })).toHaveCount(0); // nothing to reveal
+});
+
+test("the topic summary counts the known concepts the API reports", async ({ page }) => {
+  await page.route(STREAM, (route) => sse(route, personalMap(["a", "b"], 1)));
+  await page.goto(`/topics/${TOPIC}`);
+  await page.getByRole("button", { name: "Neural networks, open topic summary" }).click();
+  const summary = page.getByTestId("topic-summary");
+  await expect(summary.locator("dt:has-text('Known') + dd")).toHaveText("1");
+  await expect(summary.locator("dt:has-text('To learn') + dd")).toHaveText("2");
+});

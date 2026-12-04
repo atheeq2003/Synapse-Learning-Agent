@@ -19,8 +19,8 @@ _INSERT: Final = text(
     """
 ).bindparams(bindparam("senses", type_=JSONB(none_as_null=True)))
 _GET: Final = text(
-    "SELECT id, raw_text, concept_id, status, senses, prompt_id, model FROM user_topics"
-    " WHERE id = :id AND user_id = :user_id"
+    "SELECT id, raw_text, concept_id, status, senses, prompt_id, model, shown_depth"
+    " FROM user_topics WHERE id = :id AND user_id = :user_id"
 )
 _RESOLVE: Final = text(
     """
@@ -47,6 +47,7 @@ class TopicRow:
     senses: list[dict[str, Any]] | None
     prompt_id: str
     model: str
+    shown_depth: int | None = None  # None until the learner answers or skips calibration
 
 
 async def insert(
@@ -84,7 +85,14 @@ async def get(session: AsyncSession, topic_id: UUID, user_id: UUID) -> TopicRow 
     if row is None:
         return None
     return TopicRow(
-        row.id, row.raw_text, row.concept_id, row.status, row.senses, row.prompt_id, row.model
+        row.id,
+        row.raw_text,
+        row.concept_id,
+        row.status,
+        row.senses,
+        row.prompt_id,
+        row.model,
+        row.shown_depth,
     )
 
 

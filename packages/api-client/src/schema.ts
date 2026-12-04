@@ -626,7 +626,7 @@ export interface components {
         };
         /**
          * MapPath
-         * @description The learning path as node refs in study order. Nothing emits it before Story 2.10.
+         * @description The learning path as node refs in study order, prerequisites first. The root is not on it.
          */
         MapPath: {
             /** Order */
@@ -679,10 +679,32 @@ export interface components {
             v: 1;
         };
         /**
+         * MapStates
+         * @description The learner's state for every node and how many Known concepts they can reveal. It is
+         *     sent once the map is stored, before `map.done`; the web app only renders it.
+         */
+        MapStates: {
+            /** Known Hidden */
+            known_hidden: number;
+            /** Nodes */
+            nodes: components["schemas"]["NodeState"][];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "map.states";
+            /**
+             * V
+             * @default 1
+             * @constant
+             */
+            v: 1;
+        };
+        /**
          * MapStreamEvent
          * @description The JSON of one `data:` line of the map stream; `type` says which.
          */
-        MapStreamEvent: components["schemas"]["MapNode"] | components["schemas"]["MapEdge"] | components["schemas"]["MapProgress"] | components["schemas"]["MapPath"] | components["schemas"]["MapReset"] | components["schemas"]["MapDone"] | components["schemas"]["MapFailed"];
+        MapStreamEvent: components["schemas"]["MapNode"] | components["schemas"]["MapEdge"] | components["schemas"]["MapProgress"] | components["schemas"]["MapStates"] | components["schemas"]["MapPath"] | components["schemas"]["MapReset"] | components["schemas"]["MapDone"] | components["schemas"]["MapFailed"];
         /** Me */
         Me: {
             /**
@@ -699,6 +721,23 @@ export interface components {
              * Format: uuid
              */
             id: string;
+        };
+        /** NodeState */
+        NodeState: {
+            /** Ref */
+            ref: string;
+            /**
+             * Revealable
+             * @default false
+             */
+            revealable: boolean;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "unknown" | "known";
+            /** Visible */
+            visible: boolean;
         };
         /** PasswordResetConfirm */
         PasswordResetConfirm: {

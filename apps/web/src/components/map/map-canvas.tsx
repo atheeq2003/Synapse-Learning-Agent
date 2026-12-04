@@ -20,6 +20,7 @@ import { RootNode, type RootFlowNode } from "@/components/map/root-node";
 import { Button } from "@/components/ui/button";
 import { LARGE_MAP, enterDelay } from "@/lib/map/announce";
 import { type LayoutWorker } from "@/lib/map/layout";
+import { PATH_STEP_MS } from "@/lib/map/personal";
 import { type MapState, drawableEdges, rootRef } from "@/lib/map/reducer";
 import { useLayout } from "@/lib/map/use-layout";
 
@@ -31,7 +32,20 @@ const LABEL_ZOOM = 0.75;
 
 type FlowNode = ConceptFlowNode | RootFlowNode;
 
-export function MapCanvas(props: { state: MapState; reducedMotion: boolean; createWorker?: () => LayoutWorker | null }) {
+/** Pan to a node. A new `seq` pans again to the same node. */
+export type Focus = { ref: string; seq: number };
+
+type CanvasProps = {
+  state: MapState;
+  reducedMotion: boolean;
+  createWorker?: () => LayoutWorker | null;
+  /** Known concepts shown again by "Reveal" are drawn faded. */
+  reveal?: boolean;
+  focus?: Focus | null;
+  onOpenRoot?: () => void;
+};
+
+export function MapCanvas(props: CanvasProps) {
   return (
     <ReactFlowProvider>
       <Canvas {...props} />
@@ -39,34 +53,38 @@ export function MapCanvas(props: { state: MapState; reducedMotion: boolean; crea
   );
 }
 
-function Canvas({
-  state,
-  reducedMotion,
-  createWorker,
-}: {
-  state: MapState;
-  reducedMotion: boolean;
-  createWorker?: () => LayoutWorker | null;
-}) {
+function Canvas({ state, reducedMotion, createWorker, reveal = false, focus = null, onOpenRoot }: CanvasProps) {
   const positions = useLayout(state, createWorker);
   const { fitView } = useReactFlow();
   const [moved, setMoved] = useState(false);
+  // The last path-chip pan the learner has returned from. A newer pan leaves the view "away".
+  const [homeSeq, setHomeSeq] = useState(0);
+  const away = moved || (focus !== null && focus.seq > homeSeq);
+  const returnHome = useCallback(() => {
+    setMoved(false);
+    setHomeSeq(focus?.seq ?? 0);
+  }, [focus]);
   const large = state.nodes.length > LARGE_MAP;
   const { zoom } = useViewport();
   const root = rootRef(state);
   const incomplete = state.status === "failed";
   const snapshot = state.source === "snapshot";
 
+  const path = state.status === "done" ? state.path : null;
+
   const nodes = useMemo<FlowNode[]>(() => {
     const out: FlowNode[] = [];
+    const steps = new Map((path ?? []).map((ref, index) => [ref, index]));
     state.nodes.forEach((node, index) => {
       const position = positions.get(node.ref);
       if (position === undefined) return;
       const delay = enterDelay(index, snapshot);
       if (node.ref === root) {
-        out.push({ id: node.ref, type: "root", position, draggable: false, data: { name: node.name, incomplete, delay } });
+        out.push({ id: node.ref, type: "root", position, draggable: false, data: { name: node.name, incomplete, delay, onOpen: state.status === "done" ? onOpenRoot : undefined } });
         return;
       }
+      const known = state.knowledge[node.ref];
+      const step = steps.get(node.ref);
       out.push({
         id: node.ref,
         type: "concept",
@@ -75,16 +93,18 @@ function Canvas({
         data: {
           name: node.name,
           description: node.description,
-          knowledge: "unknown",
+          knowledge: known?.state ?? "unknown",
           incomplete,
-          onPath: false,
-          next: false,
+          onPath: step !== undefined,
+          next: step === 0,
+          pruned: reveal && known !== undefined && known.revealable,
+          pathDelay: (step ?? 0) * PATH_STEP_MS,
           delay,
         },
       });
     });
     return out;
-  }, [state.nodes, positions, root, incomplete, snapshot]);
+  }, [state.nodes, state.knowledge, state.status, path, positions, root, incomplete, snapshot, reveal, onOpenRoot]);
 
   const edges = useMemo<PrerequisiteEdgeType[]>(
     () =>
@@ -102,22 +122,30 @@ function Canvas({
 
   // Keep the map in view while it grows, until the learner pans or zooms.
   useEffect(() => {
-    if (!moved && nodes.length > 0) recenter();
+    if (!away && nodes.length > 0) recenter();
     // Fit on layout changes, not on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [positions, moved]);
+  }, [positions, away]);
+
+  // A path chip was clicked: pan to its node. `away` stops auto-fitting, so the view stays there.
+  useEffect(() => {
+    if (focus === null || !positions.has(focus.ref)) return;
+    void fitView({ nodes: [{ id: focus.ref }], padding: 1.2, maxZoom: 1.25, duration: reducedMotion ? 0 : 300 });
+    // Only a new focus request pans.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (event.key.toLowerCase() !== "f" || event.ctrlKey || event.metaKey || event.altKey) return;
       if (target && /^(input|textarea|select)$/i.test(target.tagName)) return;
-      setMoved(false);
+      returnHome();
       recenter();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [recenter]);
+  }, [recenter, returnHome]);
 
   return (
     <div
@@ -147,13 +175,13 @@ function Canvas({
         <Background gap={24} />
         {large && <MiniMap pannable zoomable ariaLabel="Map overview" />}
       </ReactFlow>
-      {moved && (
+      {away && (
         <Button
           variant="outline"
           size="sm"
           className="absolute bottom-3 left-3 z-10"
           onClick={() => {
-            setMoved(false);
+            returnHome();
             recenter();
           }}
         >

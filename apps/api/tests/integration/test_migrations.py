@@ -15,6 +15,7 @@ from tests.integration.conftest import API, Stack, alembic_config
 pytestmark = pytest.mark.integration
 
 IDENTITY_TABLES = {"users", "email_tokens", "sessions", "oauth_accounts", "audit_events"}
+LEARNING_TABLES = {"evidence_events", "knowledge_states"}
 GRAPH_TABLES = {"concepts", "concept_aliases", "edges", "base_maps", "base_map_nodes"}
 HEAD_TABLES = IDENTITY_TABLES | {
     "budget_accounts",
@@ -29,6 +30,8 @@ HEAD_TABLES = IDENTITY_TABLES | {
     "base_map_nodes",
     "user_topics",
     "map_builds",
+    "evidence_events",
+    "knowledge_states",
 }
 
 
@@ -87,12 +90,17 @@ def test_identity_migration_downgrades_and_upgrades_on_a_fresh_database(stack: S
         command.upgrade(config, "head")
         assert asyncio.run(tables(fresh.migrate_url)) == HEAD_TABLES
         command.downgrade(config, "0010")
-        assert asyncio.run(tables(fresh.migrate_url)) == HEAD_TABLES - {"map_builds"}
+        assert (
+            asyncio.run(tables(fresh.migrate_url)) == HEAD_TABLES - {"map_builds"} - LEARNING_TABLES
+        )
         command.downgrade(config, "0009")
-        assert asyncio.run(tables(fresh.migrate_url)) == HEAD_TABLES - {"map_builds", "user_topics"}
+        assert (
+            asyncio.run(tables(fresh.migrate_url))
+            == HEAD_TABLES - {"map_builds", "user_topics"} - LEARNING_TABLES
+        )
         command.downgrade(config, "0008")
         assert asyncio.run(tables(fresh.migrate_url)) == (
-            HEAD_TABLES - GRAPH_TABLES - {"map_builds", "user_topics"}
+            HEAD_TABLES - GRAPH_TABLES - {"map_builds", "user_topics"} - LEARNING_TABLES
         )
         command.upgrade(config, "head")
         command.downgrade(config, "0001")

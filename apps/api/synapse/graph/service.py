@@ -77,6 +77,11 @@ async def resolve_concept(session: AsyncSession, concept_id: UUID) -> UUID:
     return resolve(await repository.alias_chain(session, concept_id), concept_id)
 
 
+async def prerequisites_of(session: AsyncSession, concept_id: UUID) -> dict[UUID, set[UUID]]:
+    """The prerequisite edges behind a concept, as `concept -> its direct prerequisites`."""
+    return await repository.prerequisites_of(session, await resolve_concept(session, concept_id))
+
+
 async def add_edge(
     uow: ContentUnitOfWork,
     *,
