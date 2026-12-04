@@ -69,7 +69,15 @@ _FINISH: Final = text(
     """
     UPDATE messages SET content = :content, status = :status, error_code = :error_code,
         prompt_id = :prompt_id, model = :model, updated_at = :now
-    WHERE id = :id AND user_id = :user_id AND status = 'streaming'
+    WHERE id = :id AND user_id = :user_id AND status = 'streaming' AND updated_at = :lease
+    """
+)
+# The stream's lease is the `updated_at` it last wrote: a sweep, a retry or a newer stream changes
+# it, so a stream that lost the row can neither finish it nor keep it alive.
+_BEAT: Final = text(
+    """
+    UPDATE messages SET updated_at = :now
+    WHERE id = :id AND user_id = :user_id AND status = 'streaming' AND updated_at = :lease
     """
 )
 _FAIL_STALE: Final = text(
@@ -217,6 +225,7 @@ async def finish(
     error_code: str | None,
     prompt_id: str | None,
     model: str | None,
+    lease: datetime,
     now: datetime,
 ) -> bool:
     result = await session.execute(
@@ -229,8 +238,19 @@ async def finish(
             "error_code": error_code,
             "prompt_id": prompt_id,
             "model": model,
+            "lease": lease,
             "now": now,
         },
+    )
+    return bool(result.rowcount)  # type: ignore[attr-defined]
+
+
+async def beat(
+    session: AsyncSession, user_id: UUID, message_id: UUID, *, lease: datetime, now: datetime
+) -> bool:
+    """Move the lease forward; False when the stream no longer owns the row."""
+    result = await session.execute(
+        _BEAT, {"id": message_id, "user_id": user_id, "lease": lease, "now": now}
     )
     return bool(result.rowcount)  # type: ignore[attr-defined]
 

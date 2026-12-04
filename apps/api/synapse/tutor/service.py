@@ -1,6 +1,6 @@
 """The tutor: one thread per user per concept, and the messages in it.
 
-A send is two steps with the model call between them (AD-12). `begin_reply` runs in one short
+A send is two steps with the model call between them. `begin_reply` runs in one short
 transaction: it stores the learner's message and an assistant message with status `streaming`.
 The stream then runs with no transaction open, and `finish_reply` (a second short transaction)
 stores `complete` or `failed` with the text so far. A retry restarts the same assistant message
@@ -59,6 +59,7 @@ class Reply:
     message_id: UUID  # the assistant message
     learner_message_id: UUID
     variables: dict[str, str]  # the prompt's variables
+    lease: datetime  # the row's `updated_at` as this stream wrote it; see `heartbeat`
 
 
 def _views(rows: list[repository.MessageRow]) -> list[MessageView]:
@@ -134,9 +135,10 @@ async def begin_reply(
                 or last.status != "failed"
                 or last.reply_to_id is None
             ):
-                raise RetryNotPossibleError if last is not None else NotFoundError
+                raise RetryNotPossibleError
             learner_id, assistant_id, before = last.reply_to_id, last.id, last.seq
-            await repository.restart(session, user_id, assistant_id, now)
+            if not await repository.restart(session, user_id, assistant_id, now):
+                raise RetryNotPossibleError
         else:
             assert content is not None  # noqa: S101 - the request model checks it
             learner_id, assistant_id = new_id(), new_id()
@@ -166,6 +168,7 @@ async def begin_reply(
             assistant_id,
             learner_id,
             {"concept": words[0], "description": words[1], "conversation": conversation},
+            now,
         )
 
 
@@ -177,10 +180,12 @@ async def finish_reply(
     error_code: str | None,
     prompt_id: str | None,
     model: str | None,
+    lease: datetime,
     now: datetime,
-) -> None:
+) -> bool:
     """Store the end of a stream: `complete`, or `failed` (with an `error_code`) keeping the
-    partial text. Does nothing when the sweeper already failed the row."""
+    partial text. False (and nothing stored) when the stream no longer owns the row: the sweeper
+    failed it, or a retry started it again."""
     with tracer.start_as_current_span("tutor.finish_reply"):
         stored = await repository.finish(
             uow.session,
@@ -191,10 +196,17 @@ async def finish_reply(
             error_code=error_code,
             prompt_id=prompt_id,
             model=model,
+            lease=lease,
             now=now,
         )
         if not stored:
             log.info("reply_finish_skipped")
+        return stored
+
+
+async def heartbeat(uow: UnitOfWork, message_id: UUID, *, lease: datetime, now: datetime) -> bool:
+    """Keep a long reply from being swept as stale. False when the stream lost the row."""
+    return await repository.beat(uow.session, uow.scope.user_id, message_id, lease=lease, now=now)
 
 
 async def sweep_stale(

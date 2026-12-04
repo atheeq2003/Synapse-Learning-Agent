@@ -14,7 +14,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, StringConstraints, model_validator
+from pydantic import BaseModel, StringConstraints, field_validator, model_validator
 from starlette.types import Receive, Scope, Send
 
 from synapse.http.client import Limit, rate_limited
@@ -59,6 +59,13 @@ class SendMessageRequest(BaseModel):
         | None
     ) = None
     retry_message_id: UUID | None = None
+
+    @field_validator("content")
+    @classmethod
+    def _no_nul(cls, value: str | None) -> str | None:
+        if value is not None and "\x00" in value:
+            raise ValueError("content cannot hold a NUL character")
+        return value
 
     @model_validator(mode="after")
     def _one_of(self) -> Self:
@@ -121,12 +128,16 @@ class ReplyResponse(StreamingResponse):
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         try:
-            await self._stream.prime()
-        except REFUSALS as refusal:
-            request = Request(scope, receive)
-            await (await problem_handler(request, refusal))(scope, receive, send)
-            return
-        await super().__call__(scope, receive, send)
+            try:
+                await self._stream.prime()
+            except REFUSALS as refusal:
+                request = Request(scope, receive)
+                await (await problem_handler(request, refusal))(scope, receive, send)
+                return
+            await super().__call__(scope, receive, send)
+        finally:
+            # A client that left before `frames` started never runs its `finally`.
+            await self._stream.abort()
 
 
 @router.post("/concepts/{concept_id}/thread", openapi_extra=effects("write") | csrf_header())

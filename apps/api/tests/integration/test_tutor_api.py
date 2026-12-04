@@ -13,14 +13,15 @@ import pytest
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 
-from synapse.budget.service import BudgetExceededError
+from synapse.budget.service import BreakerOpenError, BudgetExceededError
 from synapse.platform.db import Database, SchedDatabase
 from synapse.platform.llm.adapters.base import Chunk, LlmRequest
 from synapse.platform.llm.adapters.fixture import FixtureAdapter
 from synapse.platform.llm.errors import LlmProviderError
 from synapse.platform.llm.prompts import DEFAULT_ROOT
-from synapse.platform.telemetry import metrics
-from synapse.tutor import service
+from synapse.platform.telemetry import configure_telemetry, metrics
+from synapse.tutor import service, stream
+from synapse.worker import runtime
 from tests.integration.conftest import Stack
 from tests.integration.isolation import Harness, User, harness_client
 from tests.integration.test_identity import Api
@@ -179,9 +180,13 @@ def test_a_retry_continues_the_same_assistant_message(api: Api, learner: tuple[U
     thread = open_thread(api, user, concept_id)
     first = events(send(api, user, thread["id"], content="Explain it"))
     message_id = first[0][1]["message_id"]
-    use(api, Tutor())
+    retried = Tutor()
+    use(api, retried)
     retry = send(api, user, thread["id"], retry_message_id=message_id)
     assert retry.status_code == 200, retry.text
+    # the retried prompt holds the learner's question, and none of the failed reply's text
+    assert "Learner: Explain it" in retried.requests[0].messages[0].content
+    assert REPLY[:16] not in retried.requests[0].messages[0].content
     seen = events(retry)
     assert seen[0][1]["message_id"] == message_id and seen[-1][0] == "msg.done"
     stored = rows(api, user)
@@ -196,6 +201,9 @@ def test_a_retry_continues_the_same_assistant_message(api: Api, learner: tuple[U
     assert (again.status_code, again.json()["code"]) == (409, "retry_not_possible")
     unknown = send(api, user, thread["id"], retry_message_id=str(uuid4()))
     assert unknown.status_code == 409
+    fresh = open_thread(api, user, concept(api, unique("Integral")))
+    nothing = send(api, user, fresh["id"], retry_message_id=str(uuid4()))
+    assert (nothing.status_code, nothing.json()["code"]) == (409, "retry_not_possible")
 
 
 def test_a_second_send_while_streaming_is_refused_until_it_goes_stale(
@@ -249,15 +257,19 @@ def test_the_sweeper_fails_replies_streaming_for_over_five_minutes(
     assert (swept.status, swept.error_code, swept.content) == ("failed", "stale", "partial")
 
 
+@pytest.mark.parametrize(
+    ("refusal", "status", "code"),
+    [(BudgetExceededError(), 402, "budget_exceeded"), (BreakerOpenError(), 503, "breaker_open")],
+)
 def test_a_budget_refusal_comes_before_the_call_and_keeps_the_message(
-    api: Api, learner: tuple[User, UUID]
+    api: Api, learner: tuple[User, UUID], refusal: Exception, status: int, code: str
 ) -> None:
     user, concept_id = learner
     adapter = Tutor()
-    use(api, adapter, FakeBudget(refuse=BudgetExceededError()))
+    use(api, adapter, FakeBudget(refuse=refusal))
     thread = open_thread(api, user, concept_id)
     refused = send(api, user, thread["id"], content="Explain it")
-    assert (refused.status_code, refused.json()["code"]) == (402, "budget_exceeded")
+    assert (refused.status_code, refused.json()["code"]) == (status, code)
     assert adapter.requests == []  # the provider was never called
     stored = rows(api, user)
     assert [(r.role, r.status) for r in stored] == [("user", "complete"), ("assistant", "failed")]
@@ -277,3 +289,254 @@ def test_a_message_needs_content_or_a_retry_but_not_both(
         assert send(api, user, thread["id"], **body).status_code == 422
     assert send(api, user, thread["id"], content="x" * 4001).status_code == 422
     assert rows(api, user) == []
+
+
+def test_history_holds_earlier_complete_turns_in_order_and_no_failed_text(
+    api: Api, learner: tuple[User, UUID]
+) -> None:
+    user, concept_id = learner
+    thread = open_thread(api, user, concept_id)
+    use(api, Tutor())
+    assert send(api, user, thread["id"], content="First question").status_code == 200
+    use(api, Tutor(fail_after=1))
+    assert events(send(api, user, thread["id"], content="Second question"))[-1][0] == "msg.error"
+    third = Tutor()
+    use(api, third)
+    assert send(api, user, thread["id"], content="Third question").status_code == 200
+    prompt = third.requests[0].messages[0].content
+    order = [prompt.index(t) for t in ("First question", REPLY, "Second question")]
+    assert order == sorted(order)
+    assert "Third question" not in prompt.split("Second question")[0]  # not before earlier turns
+    assert prompt.count(REPLY) == 1  # the failed reply's partial text is not fed back
+
+
+def test_an_empty_model_reply_is_failed_and_can_be_retried(
+    api: Api, learner: tuple[User, UUID]
+) -> None:
+    class Silent(Tutor):
+        async def stream(self, request: LlmRequest) -> AsyncGenerator[Chunk]:
+            self.requests.append(request)
+            return
+            yield  # pragma: no cover - makes this a generator
+
+    user, concept_id = learner
+    use(api, Silent())
+    thread = open_thread(api, user, concept_id)
+    seen = events(send(api, user, thread["id"], content="Explain it"))
+    assert [n for n, _ in seen][-1] == "msg.error"
+    assert (rows(api, user)[1].status, rows(api, user)[1].error_code) == (
+        "failed",
+        "provider_error",
+    )
+    use(api, Tutor())
+    assert (
+        events(send(api, user, thread["id"], retry_message_id=seen[0][1]["message_id"]))[-1][0]
+        == "msg.done"
+    )
+
+
+def test_a_message_cannot_hold_a_nul_character(api: Api, learner: tuple[User, UUID]) -> None:
+    user, concept_id = learner
+    thread = open_thread(api, user, concept_id)
+    assert send(api, user, thread["id"], content="a\x00b").status_code == 422
+
+
+@pytest.mark.parametrize("heartbeat", [60.0, 0.0])
+def test_a_stream_that_lost_its_row_ends_with_an_error_and_stores_nothing(
+    api: Api, learner: tuple[User, UUID], monkeypatch: pytest.MonkeyPatch, heartbeat: float
+) -> None:
+    user, concept_id = learner
+    monkeypatch.setattr(stream, "HEARTBEAT_SECONDS", heartbeat)
+
+    class Swept(Tutor):
+        async def stream(self, request: LlmRequest) -> AsyncGenerator[Chunk]:
+            sent = 0
+            async for chunk in super().stream(request):
+                if sent == 1:  # the sweeper fails the reply while it is still streaming
+                    await asyncio.to_thread(
+                        api.owner,
+                        "UPDATE messages SET status = 'failed', error_code = 'stale',"
+                        " updated_at = now() WHERE role = 'assistant' AND user_id = :u",
+                        u=user.id,
+                    )
+                sent += 1
+                yield chunk
+
+    use(api, Swept())
+    thread = open_thread(api, user, concept_id)
+    seen = events(send(api, user, thread["id"], content="Explain it"))
+    assert seen[-1][0] == "msg.error" and "msg.done" not in [n for n, _ in seen]
+    swept = rows(api, user)[1]
+    assert (swept.status, swept.error_code, swept.content) == ("failed", "stale", "")
+
+
+def test_a_long_reply_keeps_its_lease_and_completes(
+    api: Api, learner: tuple[User, UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user, concept_id = learner
+    monkeypatch.setattr(stream, "HEARTBEAT_SECONDS", 0.0)  # a heartbeat on every delta
+    use(api, Tutor())
+    thread = open_thread(api, user, concept_id)
+    assert events(send(api, user, thread["id"], content="Explain it"))[-1][0] == "msg.done"
+    assert (rows(api, user)[1].status, rows(api, user)[1].content) == ("complete", REPLY)
+
+
+def test_a_client_that_leaves_never_leaves_the_reply_streaming(
+    api: Api, stack: Stack, learner: tuple[User, UUID]
+) -> None:
+    user, concept_id = learner
+    use(api, Tutor())
+    thread = open_thread(api, user, concept_id)
+
+    async def begin(database: Database, content: str) -> stream.ReplyStream:
+        async with database.user_tx(user.id) as uow:
+            reply = await service.begin_reply(
+                uow,
+                UUID(thread["id"]),
+                content=content,
+                retry_message_id=None,
+                now=datetime.now(UTC),
+            )
+        llm = gateway(DEFAULT_ROOT, FakeRecorder(), Tutor())
+        return stream.ReplyStream(database, llm, user.id, reply, started=0.0)
+
+    async def leave_mid_stream() -> None:
+        database = Database(stack.app_url)
+        try:
+            frames = (await begin(database, "Mid stream")).frames()
+            await anext(frames)  # msg.start (no model call yet when nothing primed it)
+            await frames.aclose()
+        finally:
+            await database.dispose()
+
+    async def leave_before_frames() -> None:
+        database = Database(stack.app_url)
+        try:
+            replying = await begin(database, "Before frames")
+            await replying.prime()  # the call has started and its first piece is in hand
+            await replying.abort()
+            await replying.abort()  # idempotent
+        finally:
+            await database.dispose()
+
+    async def leave_after_a_delta() -> None:
+        database = Database(stack.app_url)
+        try:
+            replying = await begin(database, "After a delta")
+            await replying.prime()
+            frames = replying.frames()
+            await anext(frames)  # msg.start
+            await anext(frames)  # the first delta
+            await frames.aclose()
+        finally:
+            await database.dispose()
+
+    for scenario, content in (
+        (leave_mid_stream, "Mid stream"),
+        (leave_before_frames, "Before frames"),
+        (leave_after_a_delta, "After a delta"),
+    ):
+        asyncio.run(scenario())
+        stored = [r for r in rows(api, user) if r.role == "assistant"][-1]
+        assert (stored.status, stored.error_code) == ("failed", "cancelled"), content
+        # the learner is not locked out: the very next send is accepted
+        if content == "After a delta":  # the text that had arrived stays
+            assert stored.content and REPLY.startswith(stored.content)
+        assert send(api, user, thread["id"], content="Next").status_code == 200
+
+
+def test_the_worker_runtime_sweep_fails_a_stale_reply(
+    api: Api, stack: Stack, learner: tuple[User, UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user, concept_id = learner
+    use(api, Tutor())
+    thread = open_thread(api, user, concept_id)
+    assert send(api, user, thread["id"], content="One").status_code == 200
+    api.owner(
+        "UPDATE messages SET status = 'streaming', error_code = NULL, content = 'partial'"
+        " WHERE role = 'assistant' AND user_id = :u",
+        u=user.id,
+    )
+    monkeypatch.setattr(
+        runtime, "build_gateway", lambda *_a, **_k: gateway(DEFAULT_ROOT, FakeRecorder(), Tutor())
+    )
+
+    async def sweep() -> int:
+        settings = stack.settings()
+        configure_telemetry(settings)
+        resources = await runtime.Runtime(settings).resources()
+        try:
+            return await resources.sweep(datetime.now(UTC) + timedelta(minutes=6))
+        finally:
+            await resources.close()
+
+    assert asyncio.run(sweep()) >= 1
+    swept = rows(api, user)[1]
+    assert (swept.status, swept.error_code, swept.content) == ("failed", "stale", "partial")
+
+
+def test_the_sweeper_leaves_a_live_reply_and_other_users_alone(
+    api: Api, stack: Stack, learner: tuple[User, UUID]
+) -> None:
+    user, concept_id = learner
+    other = Harness(api).user(confirm=True)
+    use(api, Tutor())
+    mine, theirs = (open_thread(api, u, concept_id) for u in (user, other))
+    for u, thread in ((user, mine), (other, theirs)):
+        assert send(api, u, thread["id"], content="One").status_code == 200
+    api.owner(
+        "UPDATE messages SET status = 'streaming', error_code = NULL WHERE role = 'assistant'"
+    )
+    # only the first user's reply is old; the other's stream is alive (a recent lease)
+    api.owner(
+        "UPDATE messages SET updated_at = now() - interval '6 minutes' WHERE user_id = :u",
+        u=user.id,
+    )
+
+    async def sweep() -> int:
+        app, sched = Database(stack.app_url), SchedDatabase(stack.sched_url)
+        try:
+            return await service.sweep_stale(sched_db=sched, database=app, now=datetime.now(UTC))
+        finally:
+            await app.dispose()
+            await sched.dispose()
+
+    assert asyncio.run(sweep()) == 1
+    assert rows(api, user)[1].status == "failed"
+    assert rows(api, other)[1].status == "streaming"
+
+
+def test_an_unconfirmed_email_cannot_send(api: Api, learner: tuple[User, UUID]) -> None:
+    _, concept_id = learner
+    unconfirmed = Harness(api).user(confirm=False)
+    thread = open_thread(api, unconfirmed, concept_id)
+    refused = send(api, unconfirmed, thread["id"], content="Hello")
+    assert (refused.status_code, refused.json()["code"]) == (403, "email_not_confirmed")
+
+
+def test_a_stream_cannot_overwrite_a_reply_that_a_retry_took_over(
+    api: Api, learner: tuple[User, UUID]
+) -> None:
+    user, concept_id = learner
+
+    class Overtaken(Tutor):
+        async def stream(self, request: LlmRequest) -> AsyncGenerator[Chunk]:
+            sent = 0
+            async for chunk in super().stream(request):
+                if sent == 1:  # swept, then retried: the row is streaming again, under a new lease
+                    await asyncio.to_thread(
+                        api.owner,
+                        "UPDATE messages SET status = 'streaming', error_code = NULL,"
+                        " content = 'newer stream', updated_at = now() + interval '1 second'"
+                        " WHERE role = 'assistant' AND user_id = :u",
+                        u=user.id,
+                    )
+                sent += 1
+                yield chunk
+
+    use(api, Overtaken())
+    thread = open_thread(api, user, concept_id)
+    seen = events(send(api, user, thread["id"], content="Explain it"))
+    assert seen[-1][0] == "msg.error"
+    taken = rows(api, user)[1]
+    assert (taken.status, taken.content) == ("streaming", "newer stream")
