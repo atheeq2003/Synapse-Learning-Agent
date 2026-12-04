@@ -21,6 +21,7 @@ from synapse.budget.config import load_budget_config
 from synapse.budget.service import Budgeter
 from synapse.graph.mapbuild import MapBuilder, sweep_expired
 from synapse.graph.service import ConceptWriter
+from synapse.learning.grading import sweep_pending
 from synapse.learning.questionfill import QuestionFiller, after_map_commit, sweep_expired_fills
 from synapse.platform.db import ContentDatabase, Database, SchedDatabase
 from synapse.platform.embedder import FastEmbedder
@@ -115,7 +116,10 @@ class Runtime:
                 sched_db=sched_db, content_db=content_db, redis=redis, now=now
             )
             fills = await sweep_expired_fills(sched_db=sched_db, content_db=content_db, now=now)
-            return maps + fills
+            grades = await sweep_pending(
+                sched_db=sched_db, database=database, gateway=gateway, now=now
+            )
+            return maps + fills + grades
 
         async def close() -> None:
             await redis.aclose()
