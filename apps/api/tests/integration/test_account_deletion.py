@@ -136,6 +136,15 @@ def seed(api: Api, user: User) -> None:
             r=role,
         )
     api.owner(
+        "INSERT INTO memory_extractions (id, user_id, thread_id, last_message_id, from_seq,"
+        " to_seq, quiet_since, status, next_attempt_at, created_at)"
+        " VALUES (:id, :u, :t, :m, 0, 2, now(), 'pending', now(), now())",
+        id=uuid4(),
+        u=uid,
+        t=thread,
+        m=message,
+    )
+    api.owner(
         "INSERT INTO episodic_entries (id, user_id, kind, concept_id, thread_id, message_id,"
         " payload, idempotency_key, created_at) VALUES (:id, :u, 'rating', :c, :t, :m,"
         ' \'{"rating": "helpful", "block_id": null}\', :k, now())',

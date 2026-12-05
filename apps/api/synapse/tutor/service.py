@@ -24,6 +24,7 @@ from synapse.learning import service as learning
 from synapse.memory import service as memory
 from synapse.platform.db import Database, SchedDatabase, UnitOfWork
 from synapse.platform.ids import new_id
+from synapse.platform.jobs import REQUEST_ID, TRACEPARENT, trace_headers
 from synapse.tutor import repository
 from synapse.tutor.core import analogy as analogy_core
 from synapse.tutor.core import history as core
@@ -235,7 +236,14 @@ async def begin_reply(
                     now=now,
                 )
             before = await repository.seq_of(session, user_id, assistant_id)
-        await repository.touch_thread(session, thread_id, now)
+        headers = trace_headers()
+        await repository.touch_thread(
+            session,
+            thread_id,
+            now,
+            traceparent=headers.get(TRACEPARENT),
+            request_id=headers.get(REQUEST_ID),
+        )
         turns = await repository.history(
             session, user_id, thread_id, before_seq=before, limit=core.MAX_HISTORY_MESSAGES
         )
@@ -329,3 +337,35 @@ async def sweep_stale(
     if marked:
         log.info("tutor_stale_failed", count=marked)
     return marked
+
+
+@dataclass(frozen=True, slots=True)
+class ThreadSnapshot:
+    """What a background job needs to know about a thread at one of its messages."""
+
+    concept_id: UUID
+    traceparent: str | None  # of the request that last wrote to the thread
+    request_id: str | None
+    message_seq: int  # the position of the message asked about
+
+
+async def thread_snapshot(
+    uow: UnitOfWork, thread_id: UUID, message_id: UUID
+) -> ThreadSnapshot | None:
+    """The caller's thread and where one of its messages sits; None when either is not theirs."""
+    found = await repository.thread_for_extraction(
+        uow.session, uow.scope.user_id, thread_id, message_id
+    )
+    if found is None:
+        return None
+    return ThreadSnapshot(found.concept_id, found.traceparent, found.request_id, found.message_seq)
+
+
+async def finished_turns(
+    uow: UnitOfWork, thread_id: UUID, *, after_seq: int, upto_seq: int
+) -> list[tuple[Literal["user", "assistant"], str]]:
+    """The caller's finished messages with `after_seq < seq <= upto_seq`, oldest first."""
+    rows = await repository.turns_between(
+        uow.session, uow.scope.user_id, thread_id, after_seq=after_seq, upto_seq=upto_seq
+    )
+    return [("user" if role == "user" else "assistant", content) for role, content in rows]

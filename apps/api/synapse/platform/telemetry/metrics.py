@@ -5,7 +5,11 @@
 is a histogram of seconds to resolve a typed topic; `synapse.map.first_node.duration` is a
 histogram of seconds from the API receiving a map stream request to its first `map.node` being
 written (queue wait included); `synapse.tutor.first_token.duration` is a histogram of seconds
-from the API receiving a tutor message to its first `msg.delta` being sent. They are exported
+from the API receiving a tutor message to its first `msg.delta` being sent;
+`synapse.jobs.age` is a gauge of the seconds the oldest waiting memory-extraction row has waited
+(0 when none waits), so a job that keeps failing shows as a rising line;
+`synapse.extraction.lag` is a histogram of seconds from a thread's last message to the end of its
+extraction. They are exported
 over OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Attributes are never added: no user, no text.
 """
 
@@ -25,12 +29,16 @@ LLM_SPEND: Final = "synapse.llm.spend_musd"
 TOPIC_RESOLVE_DURATION: Final = "synapse.topic.resolve.duration"
 MAP_FIRST_NODE_DURATION: Final = "synapse.map.first_node.duration"
 TUTOR_FIRST_TOKEN_DURATION: Final = "synapse.tutor.first_token.duration"  # noqa: S105 - a metric name
+JOBS_AGE: Final = "synapse.jobs.age"
+EXTRACTION_LAG: Final = "synapse.extraction.lag"
 METRIC_NAMES: Final = (
     BREAKER_STATE,
     LLM_SPEND,
     TOPIC_RESOLVE_DURATION,
     MAP_FIRST_NODE_DURATION,
     TUTOR_FIRST_TOKEN_DURATION,
+    JOBS_AGE,
+    EXTRACTION_LAG,
 )
 
 _provider: MeterProvider | None = None
@@ -39,6 +47,8 @@ _spend: Counter | None = None
 _topic_resolve: Histogram | None = None
 _first_node: Histogram | None = None
 _first_token: Histogram | None = None
+_jobs_age: _Gauge | None = None
+_extraction_lag: Histogram | None = None
 
 
 def configure_metrics(settings: Settings) -> MeterProvider:
@@ -56,6 +66,7 @@ def configure_metrics(settings: Settings) -> MeterProvider:
 def install(provider: MeterProvider) -> MeterProvider:
     """Create the fixed instruments on `provider` (tests pass one with an in-memory reader)."""
     global _provider, _state, _spend, _topic_resolve, _first_node, _first_token
+    global _jobs_age, _extraction_lag
     _provider = provider
     meter = provider.get_meter("synapse")
     _state = meter.create_gauge(BREAKER_STATE, description="1 while the breaker is open")
@@ -68,6 +79,12 @@ def install(provider: MeterProvider) -> MeterProvider:
     )
     _first_token = meter.create_histogram(
         TUTOR_FIRST_TOKEN_DURATION, unit="s", description="Seconds from message to first delta"
+    )
+    _jobs_age = meter.create_gauge(
+        JOBS_AGE, unit="s", description="Age of the oldest waiting extraction job"
+    )
+    _extraction_lag = meter.create_histogram(
+        EXTRACTION_LAG, unit="s", description="Seconds from a thread's last message to its notes"
     )
     return provider
 
@@ -95,3 +112,13 @@ def record_first_node(seconds: float) -> None:
 def record_first_token(seconds: float) -> None:
     if _first_token is not None:
         _first_token.record(max(seconds, 0.0))
+
+
+def set_jobs_age(seconds: float) -> None:
+    if _jobs_age is not None:
+        _jobs_age.set(max(seconds, 0.0))
+
+
+def record_extraction_lag(seconds: float) -> None:
+    if _extraction_lag is not None:
+        _extraction_lag.record(max(seconds, 0.0))

@@ -30,6 +30,7 @@ class Entry:
 
 
 ENTRIES: Final[tuple[Entry, ...]] = (
+    Entry("memory_extractions", "user_id", 4, "memory.extractions", reset_clears=True),
     Entry("episodic_entries", "user_id", 5, "memory.episodic", reset_clears=True),
     Entry("messages", "user_id", 10, "tutor.messages", reset_clears=True),
     Entry("tutor_threads", "user_id", 20, "tutor.threads", reset_clears=True),

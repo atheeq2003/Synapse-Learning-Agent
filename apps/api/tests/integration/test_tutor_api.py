@@ -540,3 +540,23 @@ def test_a_stream_cannot_overwrite_a_reply_that_a_retry_took_over(
     assert seen[-1][0] == "msg.error"
     taken = rows(api, user)[1]
     assert (taken.status, taken.content) == ("streaming", "newer stream")
+
+
+def test_a_send_keeps_the_request_id_and_trace_on_the_thread_for_background_jobs(
+    api: Api, learner: tuple[User, UUID]
+) -> None:
+    user, concept_id = learner
+    use(api, Tutor())
+    thread = open_thread(api, user, concept_id)
+    response = api.client.post(
+        f"/v1/threads/{thread['id']}/messages",
+        json={"content": "Explain it"},
+        headers={**user.headers(), "X-Request-ID": "req-last-write-1"},
+    )
+    assert events(response)[-1][0] == "msg.done"
+    (row,) = api.owner(
+        "SELECT last_request_id, last_traceparent FROM tutor_threads WHERE id = :i",
+        i=thread["id"],
+    )
+    assert row.last_request_id == "req-last-write-1"
+    assert row.last_traceparent is None or row.last_traceparent.startswith("00-")

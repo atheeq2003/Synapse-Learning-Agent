@@ -29,6 +29,7 @@ LEARNING_TABLES = {
     "messages",
     "deletion_tombstones",  # account deletion (0019) goes with the same later migrations
     "episodic_entries",  # so does the memory table (0020)
+    "memory_extractions",  # and the extraction rows (0021)
 }
 GRAPH_TABLES = {"concepts", "concept_aliases", "edges", "base_maps", "base_map_nodes"}
 HEAD_TABLES = IDENTITY_TABLES | {
@@ -57,6 +58,7 @@ HEAD_TABLES = IDENTITY_TABLES | {
     "messages",
     "deletion_tombstones",
     "episodic_entries",
+    "memory_extractions",
 }
 
 
