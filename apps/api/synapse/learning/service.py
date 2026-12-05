@@ -74,8 +74,21 @@ class SelfReport:
     kind: Literal["self_report"] = "self_report"
 
 
+@dataclass(frozen=True, slots=True)
+class ChatSignal:
+    """A hint from a finished tutor thread that the learner seemed to follow it (`passed=True`) or
+    to be lost (`passed=False`). The weakest evidence there is: it is logged and never changes a
+    state."""
+
+    concept_id: UUID
+    passed: bool
+    idempotency_key: str
+    occurred_at: datetime
+    kind: Literal["chat_signal"] = "chat_signal"
+
+
 # The other kinds of evidence (explain_back, ...) join this union with the stories that make them.
-EvidenceInput = CheckAnswer | ProbeAnswer | SelfReport | InferredPass
+EvidenceInput = CheckAnswer | ProbeAnswer | SelfReport | InferredPass | ChatSignal
 
 
 @dataclass(frozen=True, slots=True)
