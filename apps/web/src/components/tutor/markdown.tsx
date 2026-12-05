@@ -46,10 +46,15 @@ const ANALOGY_OPEN = /^(?:`{3,}|~{3,})analogy:([a-z0-9][a-z0-9-]{0,23})[ 	]*$/gm
 /** Where the first block of each analogy id starts, so a repeated id gets no second set of controls. */
 const NONE: Set<number> = new Set();
 
+// The API only knows the first MAX_ANALOGIES blocks, each at most MAX_ANALOGY_CHARS long; a block
+// beyond that is drawn but cannot be rated, so it gets no controls.
+const MAX_ANALOGIES = 12;
+const MAX_ANALOGY_CHARS = 3000;
+
 function firstOffsets(source: string): Set<number> {
   const seen = new Set<string>();
   const offsets = new Set<number>();
-  for (const found of source.matchAll(ANALOGY_OPEN)) {
+  for (const found of [...source.matchAll(ANALOGY_OPEN)].slice(0, MAX_ANALOGIES)) {
     if (seen.has(found[1] ?? "")) continue;
     seen.add(found[1] ?? "");
     offsets.add(found.index);
@@ -77,7 +82,9 @@ function components(streaming: boolean, controls: AnalogyControls | undefined, f
     const analogy = ANALOGY_FENCE.exec(classes)?.[1];
     if (analogy !== undefined) {
       const offset = node?.position?.start.offset;
-      const first = offset === undefined || firsts.has(offset);
+      const body = textOf(props.children).replace(/\n$/, "");
+      const first =
+        body.length <= MAX_ANALOGY_CHARS && (offset === undefined || firsts.has(offset));
       return (
         <figure
           data-testid="analogy-block"
@@ -85,7 +92,7 @@ function components(streaming: boolean, controls: AnalogyControls | undefined, f
           className="group/analogy my-3 space-y-2 rounded-md border border-border p-3"
         >
           <figcaption className="text-xs font-medium text-muted-foreground">Analogy</figcaption>
-          <Markdown source={textOf(props.children).replace(/\n$/, "")} streaming={streaming} />
+          <Markdown source={body} streaming={streaming} />
           {first && !streaming && controls?.(analogy)}
         </figure>
       );

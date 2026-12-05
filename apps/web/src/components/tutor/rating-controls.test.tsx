@@ -82,6 +82,23 @@ describe("RatingControls", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  test("a retry after a failure reuses the key, a new choice gets a new one", async () => {
+    fake.rateMessage
+      .mockResolvedValueOnce({ ok: false, code: "network_error", retryAfter: null, status: 0 })
+      .mockResolvedValueOnce(ok("helpful"))
+      .mockResolvedValueOnce(ok("not_helpful"));
+    render(<RatingControls messageId="m1" scope="message" />);
+    await userEvent.click(screen.getByRole("button", { name: "Helpful" }));
+    await screen.findByRole("alert");
+    await userEvent.click(screen.getByRole("button", { name: "Helpful" }));
+    await screen.findByText("Thanks, noted");
+    await userEvent.click(screen.getByRole("button", { name: "Not helpful" }));
+    await waitFor(() => expect(fake.rateMessage).toHaveBeenCalledTimes(3));
+    const keys = fake.rateMessage.mock.calls.map(([, body]) => body.idempotencyKey);
+    expect(keys[0]).toBe(keys[1]);
+    expect(keys[2]).not.toBe(keys[1]);
+  });
+
   test("the controls are reachable by keyboard", async () => {
     fake.rateMessage.mockResolvedValue(ok("not_helpful"));
     render(<RatingControls messageId="m1" scope="message" />);
@@ -143,6 +160,27 @@ describe("Message ratings and analogy blocks", () => {
   test("a marker that is not well formed is an ordinary code block, with no controls", () => {
     show(reply("```analogy:Bad Id\ntext\n```\n\n```analogy\nplain\n```"));
     expect(screen.queryByTestId("analogy-block")).not.toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Rate this analogy" })).not.toBeInTheDocument();
+  });
+
+  test("a failed or pending message draws its analogy without controls", () => {
+    const content = analogy("a1", "One.");
+    for (const message of [reply(content, "failed"), { ...reply(content), id: "pending-1" }]) {
+      const { unmount } = show(message);
+      expect(screen.getByTestId("analogy-block")).toBeInTheDocument();
+      expect(screen.queryByRole("group")).not.toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  test("only the blocks the API knows get controls: the first twelve, none over 3000 characters", () => {
+    const many = Array.from({ length: 13 }, (_, n) => analogy(`b${n}`, `Block ${n}.`)).join("\n\n");
+    const { unmount } = show(reply(many));
+    expect(screen.getAllByTestId("analogy-block")).toHaveLength(13);
+    expect(screen.getAllByRole("group", { name: "Rate this analogy" })).toHaveLength(12);
+    unmount();
+    show(reply(analogy("long", "x".repeat(3001))));
+    expect(screen.getByTestId("analogy-block")).toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "Rate this analogy" })).not.toBeInTheDocument();
   });
 

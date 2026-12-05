@@ -19,6 +19,7 @@ export function Message({
   onRetry: () => void;
 }) {
   const messageId = message.id;
+  const rateable = message.status === "complete" && !message.id.startsWith("pending-");
   const analogyControls = useCallback(
     (blockId: string) => <RatingControls messageId={messageId} blockId={blockId} scope="analogy" />,
     [messageId],
@@ -32,7 +33,6 @@ export function Message({
     );
   }
   const streaming = message.status === "streaming";
-  const rateable = message.status === "complete" && !message.id.startsWith("pending-");
   return (
     <article
       data-testid="tutor-message"
@@ -43,7 +43,7 @@ export function Message({
       {streaming && message.content === "" ? (
         <div aria-hidden className="h-5 w-24 animate-pulse rounded bg-muted" />
       ) : (
-        <Markdown source={message.content} streaming={streaming} analogyControls={analogyControls} />
+        <Markdown source={message.content} streaming={streaming} analogyControls={rateable ? analogyControls : undefined} />
       )}
       {rateable && <RatingControls messageId={message.id} scope="message" />}
       {first && <p className="text-xs text-muted-foreground">AI-generated</p>}
