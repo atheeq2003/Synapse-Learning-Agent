@@ -9,6 +9,8 @@ import {
 } from "@synapse/api-client";
 
 import { API_BASE_URL } from "@/lib/config";
+import { toastFor } from "@/lib/messages";
+import { pushToast } from "@/lib/toast";
 
 export type Instance = components["schemas"]["Instance"];
 export type Me = components["schemas"]["Me"];
@@ -95,12 +97,16 @@ export function createWebApi(options: WebApiOptions = {}) {
         response.headers.get("Retry-After") ?? "",
         10,
       );
-      return {
-        ok: false,
+      const failure = {
+        ok: false as const,
         code: problem?.code ?? "unknown",
         retryAfter: Number.isFinite(wait) ? wait : null,
         status: response.status,
       };
+      // The one place a refusal for rate or budget becomes a toast, for every screen.
+      const toast = toastFor(failure);
+      if (toast !== null) pushToast(toast);
+      return failure;
     } catch {
       return { ok: false, code: "network_error", retryAfter: null, status: 0 };
     }

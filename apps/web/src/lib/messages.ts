@@ -38,13 +38,14 @@ const BY_CODE: Record<string, string> = {
   probe_not_ready: "The check is not ready yet. Try again in a moment.",
 };
 
-/** A short message with optional actions, for the toast host (UX-DR33). */
+/** A short message with optional actions, for the toast host. */
 export type Toast = { message: string; actions: readonly string[] };
 
 export const BUDGET_EXCEEDED_ACTIONS = ["Add your own key", "Self-host"] as const;
 
 /** The toast a failed call shows, or null when the screen words the failure itself. A 429 shows
- *  the wait from `Retry-After`; "budget would be exceeded" offers the two ways out. */
+ *  the wait from `Retry-After`; "budget would be exceeded" offers the two ways out; an open
+ *  breaker or a used-up map allowance gets its plain message. */
 export function toastFor(failure: Failure): Toast | null {
   if (failure.code === "rate_limited") {
     const wait =
@@ -53,6 +54,9 @@ export function toastFor(failure: Failure): Toast | null {
   }
   if (failure.code === "budget_exceeded") {
     return { message: BY_CODE.budget_exceeded ?? "", actions: BUDGET_EXCEEDED_ACTIONS };
+  }
+  if (failure.code === "breaker_open" || failure.code === "map_allowance_exceeded") {
+    return { message: BY_CODE[failure.code] ?? "", actions: [] };
   }
   return null;
 }
