@@ -237,6 +237,13 @@ class LlmGateway:
         self.trace_text = trace_text
         self.budget = budget
 
+    async def flush(self) -> None:
+        """Send what the recorder still holds. Call it as the process ends; it never raises."""
+        try:
+            await asyncio.to_thread(self.recorder.flush)
+        except Exception as error:
+            log.warning("llm_flush_failed", error_type=type(error).__name__)
+
     async def generate(
         self,
         prompt_id: str,

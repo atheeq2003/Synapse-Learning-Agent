@@ -169,6 +169,7 @@ class Runtime:
             return released + maps + fills + grades + replies + resent
 
         async def close() -> None:
+            await gateway.flush()
             await redis.aclose()
             publisher.close()
             for db in (database, content_db, sched_db, maint_db):
@@ -184,6 +185,14 @@ class Runtime:
 
 
 _runtime: Runtime | None = None
+
+
+def shutdown_runtime() -> None:
+    """End the process's runtime, if one was made: send pending LLM traces, close connections."""
+    global _runtime
+    runtime, _runtime = _runtime, None
+    if runtime is not None:
+        runtime.shutdown()
 
 
 def get_runtime() -> Runtime:
