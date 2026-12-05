@@ -1,0 +1,9 @@
+{
+  "system": "baseline", "topic": "sql-joins", "prompt": "map_baseline@v1", "model": "fixture",
+  "recorded_on": "2026-12-05",
+  "origin": "hand-written stand-in for a recorded run of a plain prompt; replace with a live recording when one is made",
+  "map": {
+    "concepts": ["SQL joins", "Inner join", "Left join", "Right join", "Full join", "Cross join", "Self join", "Natural join", "Window functions", "Indexes", "Query optimization", "GROUP BY", "Primary key", "Foreign key", "Database normalization"],
+    "edges": [["Inner join", "Left join"], ["Left join", "Right join"], ["Right join", "Full join"], ["Cross join", "Inner join"], ["Self join", "Natural join"], ["Primary key", "Foreign key"], ["Foreign key", "Inner join"], ["Indexes", "Query optimization"], ["Database normalization", "Primary key"], ["GROUP BY", "Window functions"]]
+  }
+}

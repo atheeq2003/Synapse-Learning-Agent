@@ -1,0 +1,9 @@
+{
+  "system": "baseline", "topic": "rnn", "prompt": "map_baseline@v1", "model": "fixture",
+  "recorded_on": "2026-12-05",
+  "origin": "hand-written stand-in for a recorded run of a plain prompt; replace with a live recording when one is made",
+  "map": {
+    "concepts": ["Recurrent neural network", "LSTM", "GRU", "Backpropagation through time", "Attention mechanism", "Transformers", "Sequence-to-sequence models", "Hidden state", "Vanishing gradients", "Word embeddings", "Language modelling", "Machine translation", "Neural network basics", "Speech recognition"],
+    "edges": [["Recurrent neural network", "LSTM"], ["LSTM", "GRU"], ["Neural network basics", "Recurrent neural network"], ["Hidden state", "Backpropagation through time"], ["Backpropagation through time", "Vanishing gradients"], ["Vanishing gradients", "LSTM"], ["LSTM", "Sequence-to-sequence models"], ["Sequence-to-sequence models", "Attention mechanism"], ["Attention mechanism", "Transformers"], ["Word embeddings", "Language modelling"], ["Sequence-to-sequence models", "Machine translation"], ["Recurrent neural network", "Speech recognition"]]
+  }
+}

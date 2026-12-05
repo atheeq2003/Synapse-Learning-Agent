@@ -1,0 +1,9 @@
+{
+  "system": "synapse", "topic": "rnn", "prompt": "map_prerequisites@v1", "model": "fixture",
+  "recorded_on": "2026-12-05",
+  "origin": "hand-written stand-in for a recorded run, in the shape the map builder produces; replace with a live recording when one is made",
+  "map": {
+    "concepts": ["Recurrent neural network", "Hidden state", "Backpropagation through time", "Long short-term memory", "Gated recurrent unit", "Neural network basics", "Sequence data", "Unfolding in time", "Vanishing gradients", "Exploding gradients", "Gradient clipping", "Gating mechanism", "Backpropagation", "Chain rule", "Activation function", "Word embeddings", "Attention mechanism", "Transformers"],
+    "edges": [["Hidden state", "Recurrent neural network"], ["Backpropagation through time", "Recurrent neural network"], ["Long short-term memory", "Recurrent neural network"], ["Gated recurrent unit", "Recurrent neural network"], ["Neural network basics", "Hidden state"], ["Sequence data", "Hidden state"], ["Hidden state", "Unfolding in time"], ["Unfolding in time", "Backpropagation through time"], ["Backpropagation", "Backpropagation through time"], ["Chain rule", "Backpropagation"], ["Neural network basics", "Backpropagation"], ["Activation function", "Neural network basics"], ["Backpropagation through time", "Vanishing gradients"], ["Backpropagation through time", "Exploding gradients"], ["Exploding gradients", "Gradient clipping"], ["Vanishing gradients", "Gating mechanism"], ["Gating mechanism", "Long short-term memory"], ["Gating mechanism", "Gated recurrent unit"], ["Word embeddings", "Recurrent neural network"], ["Long short-term memory", "Attention mechanism"], ["Attention mechanism", "Transformers"]]
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "system": "synapse", "topic": "sql-joins", "prompt": "map_prerequisites@v1", "model": "fixture",
+  "recorded_on": "2026-12-05",
+  "origin": "hand-written stand-in for a recorded run, in the shape the map builder produces; replace with a live recording when one is made",
+  "map": {
+    "concepts": ["SQL joins", "Inner join", "Left join", "Right join", "Full outer join", "Cross join", "Self join", "Join condition", "Table alias", "Primary key", "Foreign key", "Relational table", "SELECT statement", "WHERE clause", "NULL values", "Cartesian product", "Subquery"],
+    "edges": [["Inner join", "SQL joins"], ["Left join", "SQL joins"], ["Right join", "SQL joins"], ["Full outer join", "SQL joins"], ["Cross join", "SQL joins"], ["Self join", "SQL joins"], ["Join condition", "Inner join"], ["Inner join", "Left join"], ["NULL values", "Left join"], ["Left join", "Right join"], ["Left join", "Full outer join"], ["Cartesian product", "Cross join"], ["Relational table", "Cartesian product"], ["Table alias", "Self join"], ["Inner join", "Self join"], ["Foreign key", "Join condition"], ["WHERE clause", "Join condition"], ["Primary key", "Foreign key"], ["Relational table", "Primary key"], ["Relational table", "SELECT statement"], ["SELECT statement", "WHERE clause"], ["SELECT statement", "Table alias"], ["SELECT statement", "Subquery"]]
+  }
+}
