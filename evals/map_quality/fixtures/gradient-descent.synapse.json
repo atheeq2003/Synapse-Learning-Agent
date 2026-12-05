@@ -1,0 +1,9 @@
+{
+  "system": "synapse", "topic": "gradient-descent", "prompt": "map_prerequisites@v1", "model": "fixture",
+  "recorded_on": "2026-12-05",
+  "origin": "hand-written stand-in for a recorded run, in the shape the map builder produces; replace with a live recording when one is made",
+  "map": {
+    "concepts": ["Gradient descent", "Loss function", "Gradient", "Update rule", "Learning rate", "Convergence", "Convexity", "Partial derivatives", "Derivative", "Function", "Vector", "Local and global minima", "Stochastic gradient descent", "Mini-batch gradient descent", "Momentum", "Feature normalization", "Hessian matrix"],
+    "edges": [["Loss function", "Gradient descent"], ["Update rule", "Gradient descent"], ["Convergence", "Gradient descent"], ["Gradient", "Update rule"], ["Learning rate", "Update rule"], ["Convexity", "Convergence"], ["Learning rate", "Convergence"], ["Feature normalization", "Convergence"], ["Partial derivatives", "Gradient"], ["Vector", "Gradient"], ["Derivative", "Partial derivatives"], ["Function", "Derivative"], ["Function", "Loss function"], ["Function", "Local and global minima"], ["Local and global minima", "Convexity"], ["Update rule", "Stochastic gradient descent"], ["Stochastic gradient descent", "Mini-batch gradient descent"], ["Update rule", "Momentum"], ["Momentum", "Gradient descent"], ["Hessian matrix", "Convexity"]]
+  }
+}

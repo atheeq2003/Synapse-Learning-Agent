@@ -1,0 +1,9 @@
+{
+  "system": "baseline", "topic": "gradient-descent", "prompt": "map_baseline@v1", "model": "fixture",
+  "recorded_on": "2026-12-05",
+  "origin": "hand-written stand-in for a recorded run of a plain prompt; replace with a live recording when one is made",
+  "map": {
+    "concepts": ["Gradient descent", "Adam", "RMSProp", "Learning rate", "Gradient", "Loss function", "Stochastic gradient descent", "Momentum", "Backpropagation", "Neural networks", "Convex optimization", "Newton's method", "Calculus"],
+    "edges": [["Calculus", "Gradient"], ["Gradient", "Gradient descent"], ["Gradient descent", "Learning rate"], ["Loss function", "Gradient descent"], ["Gradient descent", "Stochastic gradient descent"], ["Stochastic gradient descent", "Momentum"], ["Momentum", "Adam"], ["RMSProp", "Adam"], ["Gradient descent", "Backpropagation"], ["Backpropagation", "Neural networks"], ["Convex optimization", "Newton's method"]]
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "rnn": [
+    {"name": "knows neural networks and backpropagation", "known": ["nn-basics", "activation", "chain-rule", "loss", "backprop"]},
+    {"name": "knows only the chain rule", "known": ["chain-rule"]},
+    {"name": "knows the gradient problems but not what leads to them", "known": ["vanishing", "exploding"]}
+  ],
+  "gradient-descent": [
+    {"name": "knows calculus", "known": ["function", "derivative", "partial-derivative", "vector"]},
+    {"name": "knows the gradient step but not its setting", "known": ["gradient", "update-rule"]},
+    {"name": "knows convexity only", "known": ["convexity"]}
+  ],
+  "sql-joins": [
+    {"name": "knows basic queries", "known": ["table", "select", "where"]},
+    {"name": "knows keys", "known": ["primary-key", "foreign-key"]},
+    {"name": "knows inner join only", "known": ["inner"]}
+  ]
+}
