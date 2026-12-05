@@ -56,6 +56,27 @@ def test_the_celery_app_gets_both_tasks_when_it_is_built(env: pytest.MonkeyPatch
     get_app.cache_clear()
 
 
+def test_both_worker_shutdown_signals_end_the_runtime(env: pytest.MonkeyPatch) -> None:
+    from celery.signals import worker_process_shutdown, worker_shutdown
+
+    from synapse.worker import runtime
+    from synapse.worker.app import get_app
+
+    ended: list[str] = []
+    env.setattr(runtime, "shutdown_runtime", lambda: ended.append("end"))
+    saved = {s: list(s.receivers) for s in (worker_shutdown, worker_process_shutdown)}
+    get_app.cache_clear()
+    try:
+        get_app()
+        worker_process_shutdown.send(sender=None)
+        worker_shutdown.send(sender=None)
+        assert ended == ["end", "end"]
+    finally:
+        for signal, receivers in saved.items():
+            signal.receivers[:] = receivers
+        get_app.cache_clear()
+
+
 def test_without_a_trace_there_are_no_trace_headers() -> None:
     assert "traceparent" not in trace_headers()
 

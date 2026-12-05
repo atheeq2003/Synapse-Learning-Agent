@@ -433,6 +433,11 @@ def test_build_gateway_wires_the_adapters_for_the_keys_that_are_set(
     assert isinstance(plain.recorder, NoopRecorder)
     assert plain.trace_text is False
     assert plain.config.spec("large").provider == "anthropic"
+    assert plain.deadline_seconds == 300  # the setting reaches the gateway
+
+    env.setenv("LLM_CALL_DEADLINE_SECONDS", "60")
+    assert build_gateway(load_settings()).deadline_seconds == 60
+    env.delenv("LLM_CALL_DEADLINE_SECONDS")
 
     env.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
     env.setenv("LANGFUSE_PUBLIC_KEY", "pk-lf-1")

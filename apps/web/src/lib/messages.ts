@@ -44,8 +44,7 @@ export type Toast = { message: string; actions: readonly string[] };
 export const BUDGET_EXCEEDED_ACTIONS = ["Add your own key", "Self-host"] as const;
 
 /** The toast a failed call shows, or null when the screen words the failure itself. A 429 shows
- *  the wait from `Retry-After`; "budget would be exceeded" offers the two ways out; an open
- *  breaker or a used-up map allowance gets its plain message. */
+ *  the wait from `Retry-After`; "budget would be exceeded" offers the two ways out. */
 export function toastFor(failure: Failure): Toast | null {
   if (failure.code === "rate_limited") {
     const wait =
@@ -54,9 +53,6 @@ export function toastFor(failure: Failure): Toast | null {
   }
   if (failure.code === "budget_exceeded") {
     return { message: BY_CODE.budget_exceeded ?? "", actions: BUDGET_EXCEEDED_ACTIONS };
-  }
-  if (failure.code === "breaker_open" || failure.code === "map_allowance_exceeded") {
-    return { message: BY_CODE[failure.code] ?? "", actions: [] };
   }
   return null;
 }

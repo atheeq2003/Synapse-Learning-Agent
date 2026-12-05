@@ -37,9 +37,9 @@ test("a budget refusal shows its toast with the two ways out", async ({ page, ap
   await expect(host.getByText("Add your own key · Self-host")).toBeVisible();
 });
 
-test("a request nobody stubbed fails the test", async ({ page, api }) => {
-  test.fail(); // the fixture's check fails this test on purpose: that is what is under test
+test("a request nobody stubbed fails the test", async ({ page }) => {
+  // Only the fixture's end-of-test check can fail this test: that is what is under test.
+  test.fail();
   await page.goto("/");
   await page.evaluate(() => fetch("http://localhost:8000/v1/not-stubbed").catch(() => null));
-  expect(api.unstubbed).toEqual([]);
 });

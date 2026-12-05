@@ -314,7 +314,7 @@ class LlmGateway:
                 except GeneratorExit:
                     # The consumer left early, but the provider bills what it generated: read
                     # on for the final usage so the generation records tokens and cost.
-                    usage = await _drain_usage(chunks, usage)
+                    usage = await _drain_usage(chunks, usage, deadline_at)
                     raise
             if usage is None:
                 raise LlmOutputInvalid("stream ended without usage")
@@ -430,12 +430,16 @@ def _safe_place(loc: tuple[int | str, ...]) -> str:
     return ".".join(kept)
 
 
-async def _drain_usage(chunks: AsyncGenerator[Chunk], usage: Usage | None) -> Usage | None:
-    """Read a provider stream to its end for the usage it reports; a failure keeps what we had."""
+async def _drain_usage(
+    chunks: AsyncGenerator[Chunk], usage: Usage | None, deadline_at: float | None
+) -> Usage | None:
+    """Read a provider stream to its end for the usage it reports, within the call's deadline;
+    a failure or the deadline keeps what we had."""
     try:
-        async for chunk in chunks:
-            if chunk.usage is not None:
-                usage = chunk.usage
+        async with asyncio.timeout_at(deadline_at):
+            async for chunk in chunks:
+                if chunk.usage is not None:
+                    usage = chunk.usage
     except Exception:  # the call is already ending; usage is best effort
         return usage
     return usage

@@ -66,12 +66,9 @@ test("a budget that would be exceeded offers a key or self-hosting", () => {
   });
 });
 
-test("an open breaker or a used-up map allowance gets a plain toast", () => {
-  expect(toastFor(fail("breaker_open"))).toEqual({
-    message: "Synapse has reached its spending limit for today. Cached maps still work.",
-    actions: [],
-  });
-  expect(toastFor(fail("map_allowance_exceeded"))?.message).toMatch(/new maps/);
+test("an open breaker or a used-up map allowance has no toast: the screen words it", () => {
+  expect(toastFor(fail("breaker_open"))).toBeNull();
+  expect(toastFor(fail("map_allowance_exceeded"))).toBeNull();
 });
 
 test("other failures have no toast, and the new codes have screen text", () => {

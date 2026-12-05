@@ -41,14 +41,14 @@ describe("toasts from the shared error path", () => {
     expect(getToasts().map((t) => t.message)).toEqual(["Too many requests. Try again in 7 s."]);
   });
 
-  test("budget and breaker refusals show a toast", async () => {
+  test("a budget refusal shows a toast, an open breaker does not", async () => {
     const { api } = setup(() => problem(402, "budget_exceeded"));
     await api.status();
     expect(getToasts()[0]?.message).toBe("This month's budget would be exceeded.");
     clearToasts();
     const second = setup(() => problem(503, "breaker_open"));
     await second.api.status();
-    expect(getToasts()[0]?.message).toMatch(/spending limit/);
+    expect(getToasts()).toEqual([]);
   });
 
   test("other failures and successes show none", async () => {

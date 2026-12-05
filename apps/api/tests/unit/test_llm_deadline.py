@@ -73,6 +73,16 @@ async def test_a_stream_that_stalls_keeps_its_pieces_then_fails_and_releases(roo
     assert budget.events == [("reserve", None), ("release", None)]
 
 
+async def test_a_consumer_that_leaves_cannot_hold_the_call_past_the_deadline(root: Path) -> None:
+    budget = FakeBudget()
+    gw = gateway(root, FakeRecorder(), Slow(), budget=budget, deadline_seconds=DEADLINE)
+    pieces = gw.stream("plain@v1", user_id=_user())
+    assert (await anext(pieces)).text == "first "
+    # The provider stalls after the consumer is gone: closing must still end within the deadline.
+    await asyncio.wait_for(pieces.aclose(), timeout=DEADLINE * 40)
+    assert budget.events == [("reserve", None), ("release", None)]
+
+
 async def test_calls_inside_the_deadline_are_untouched(root: Path) -> None:
     fixture = FixtureAdapter({"plain@v1": "hello", "facts@v1": GOOD})
     gw = gateway(root, FakeRecorder(), fixture, deadline_seconds=5)
