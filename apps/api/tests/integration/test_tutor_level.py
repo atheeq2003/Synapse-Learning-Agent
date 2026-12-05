@@ -74,7 +74,16 @@ def know(api: Api, user: User, concept_id: UUID) -> None:
     )
 
 
-def graded(api: Api, user: User, concept_id: UUID, misconception: str, words: str) -> None:
+def graded(
+    api: Api,
+    user: User,
+    concept_id: UUID,
+    misconception: str,
+    words: str,
+    question_id: UUID | None = None,
+) -> UUID:
+    """One graded free-text answer with a misconception; returns the question it answered."""
+    question_id = question_id or question(api, concept_id)
     api.owner(
         "INSERT INTO check_answers (id, user_id, question_id, concept_id, kind, answer_text,"
         " grade, rubric_version, passed, idempotency_key, created_at)"
@@ -82,7 +91,7 @@ def graded(api: Api, user: User, concept_id: UUID, misconception: str, words: st
         " false, :key, now())",
         id=uuid4(),
         u=user.id,
-        q=question(api, concept_id),
+        q=question_id,
         c=concept_id,
         words=words,
         grade=(
@@ -90,6 +99,18 @@ def graded(api: Api, user: User, concept_id: UUID, misconception: str, words: st
             f' "misconception_id": "{misconception}"}}]'
         ),
         key=uuid4().hex,
+    )
+    return question_id
+
+
+def merge(api: Api, old: UUID, new: UUID) -> None:
+    """`old` was merged into `new` after the data around it was stored."""
+    api.owner(
+        "INSERT INTO concept_aliases (old_id, new_id, alias_name, created_at)"
+        " VALUES (:o, :n, :a, now())",
+        o=old,
+        n=new,
+        a=unique("merged").lower(),
     )
 
 
@@ -176,6 +197,26 @@ def test_a_closed_misconception_is_not_in_the_prompt(api: Api) -> None:
     user = Harness(api).user(confirm=True)
     target, prerequisite = concept(api, unique("Target")), concept(api, unique("Pre"))
     edge(api, prerequisite, target)
+    same_question = graded(api, user, prerequisite, "old_mistake", "words")
+    api.owner(
+        "INSERT INTO check_answers (id, user_id, question_id, concept_id, kind, answer_text,"
+        " grade, rubric_version, passed, idempotency_key, created_at)"
+        " VALUES (:id, :u, :q, :c, 'free_text', 'better', CAST(:g AS jsonb), 'grade_answer@v1:x',"
+        " true, :key, now() + interval '1 minute')",
+        id=uuid4(),
+        u=user.id,
+        q=same_question,
+        c=prerequisite,
+        g='[{"key_point_id": "kp_probe", "result": "covered", "misconception_id": null}]',
+        key=uuid4().hex,
+    )
+    assert "old_mistake" not in prompt_for(api, user, target)
+
+
+def test_a_grade_on_another_question_leaves_the_misconception_open(api: Api) -> None:
+    user = Harness(api).user(confirm=True)
+    target, prerequisite = concept(api, unique("Target")), concept(api, unique("Pre"))
+    edge(api, prerequisite, target)
     graded(api, user, prerequisite, "old_mistake", "words")
     api.owner(
         "INSERT INTO check_answers (id, user_id, question_id, concept_id, kind, answer_text,"
@@ -184,9 +225,67 @@ def test_a_closed_misconception_is_not_in_the_prompt(api: Api) -> None:
         " true, :key, now() + interval '1 minute')",
         id=uuid4(),
         u=user.id,
-        q=question(api, prerequisite),
+        q=question(api, prerequisite),  # a different question that reuses the key point name
         c=prerequisite,
         g='[{"key_point_id": "kp_probe", "result": "covered", "misconception_id": null}]',
         key=uuid4().hex,
     )
-    assert "old_mistake" not in prompt_for(api, user, target)
+    assert "old_mistake" in prompt_for(api, user, target)
+
+
+def test_a_thread_on_a_merged_concept_still_gets_its_prerequisites(api: Api) -> None:
+    user = Harness(api).user(confirm=True)
+    old, survivor = concept(api, unique("Old name")), concept(api, unique("Survivor"))
+    prerequisite = concept(api, unique("Pre"))
+    edge(api, prerequisite, survivor)
+    adapter = Tutor()
+    use(api, adapter)
+    thread = open_thread(api, user, old)  # stored on the id the learner clicked
+    merge(api, old, survivor)  # merged afterwards
+    name = api.owner("SELECT name FROM concepts WHERE id = :c", c=prerequisite)[0].name
+    response = send(api, user, thread["id"], content="Explain it simply")
+    assert response.status_code == 200 and events(response)[-1][0] == "msg.done"
+    prompt = adapter.requests[-1].messages[0].content
+    assert f"- {name}: unknown" in prompt
+    assert "This concept has no prerequisites." not in prompt
+
+
+def test_calibration_follows_a_merged_concept(api: Api) -> None:
+    user = Harness(api).user(confirm=True)
+    root, held, survivor = (concept(api, unique(n)) for n in ("Root", "Held", "Survivor"))
+    topic_on(api, user, root, [held], '{"goal": "mastery", "background": "new"}')
+    merge(api, held, survivor)  # the stored map node is the old id
+    assert "goal=mastery, background=new" in prompt_for(api, user, survivor)
+
+
+def test_two_prerequisites_merged_into_one_are_listed_once(api: Api) -> None:
+    user = Harness(api).user(confirm=True)
+    target = concept(api, unique("Target"))
+    first, second = concept(api, unique("First")), concept(api, unique("Second"))
+    edge(api, first, target)
+    edge(api, second, target)
+    merge(api, second, first)  # both edges now point at one concept
+    know(api, user, first)
+    name = api.owner("SELECT name FROM concepts WHERE id = :c", c=first)[0].name
+    prompt = prompt_for(api, user, target)
+    assert prompt.count(f"- {name}:") == 1
+    assert f"- {name}: known" in prompt
+
+
+def test_a_malformed_stored_grade_does_not_break_the_send(api: Api) -> None:
+    user = Harness(api).user(confirm=True)
+    target, prerequisite = concept(api, unique("Target")), concept(api, unique("Pre"))
+    edge(api, prerequisite, target)
+    api.owner(
+        "INSERT INTO check_answers (id, user_id, question_id, concept_id, kind, answer_text,"
+        " grade, rubric_version, passed, idempotency_key, created_at)"
+        " VALUES (:id, :u, :q, :c, 'free_text', 'x', CAST(:g AS jsonb), 'grade_answer@v1:x',"
+        " false, :key, now())",
+        id=uuid4(),
+        u=user.id,
+        q=question(api, prerequisite),
+        c=prerequisite,
+        g='[{"unexpected": true}, "not an object"]',
+        key=uuid4().hex,
+    )
+    assert ": unknown" in prompt_for(api, user, target)
