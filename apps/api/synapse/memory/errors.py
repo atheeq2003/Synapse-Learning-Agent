@@ -14,3 +14,8 @@ class TracesRemainError(Exception):
 class DeletionNotConfirmedError(DomainError):
     code = "deletion_not_confirmed"
     detail = "Type delete to confirm."
+
+
+class KeyInUseError(DomainError):
+    code = "idempotency_key_in_use"
+    detail = "That idempotency key was already used for another request."

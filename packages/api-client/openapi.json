@@ -1181,6 +1181,73 @@
         "title": "Problem",
         "type": "object"
       },
+      "RatingOut": {
+        "properties": {
+          "block_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block Id"
+          },
+          "rating": {
+            "enum": [
+              "helpful",
+              "not_helpful"
+            ],
+            "title": "Rating",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rating",
+          "block_id"
+        ],
+        "title": "RatingOut",
+        "type": "object"
+      },
+      "RatingRequest": {
+        "description": "Rate a finished tutor message, or one analogy block in it (`block_id`). The\n`idempotency_key` makes a retry safe: the same key returns the first rating. To change a\nrating, send the other value with a new key; the newest rating counts.",
+        "properties": {
+          "block_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9][a-z0-9-]{0,23}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block Id"
+          },
+          "idempotency_key": {
+            "description": "A new random value per click.",
+            "maxLength": 100,
+            "minLength": 8,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "rating": {
+            "enum": [
+              "helpful",
+              "not_helpful"
+            ],
+            "title": "Rating",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rating",
+          "idempotency_key"
+        ],
+        "title": "RatingRequest",
+        "type": "object"
+      },
       "SelfReportRequest": {
         "description": "The `idempotency_key` makes a retry safe: the same key returns the first result.",
         "properties": {
@@ -2478,6 +2545,74 @@
           }
         ],
         "summary": "Request Deletion",
+        "x-synapse-effects": [
+          "write"
+        ]
+      }
+    },
+    "/v1/messages/{message_id}/rating": {
+      "post": {
+        "description": "Say whether a tutor reply, or one analogy in it, helped. An analogy rated not helpful is\nleft out of the tutor's later prompts for you. 404 for a message that is not your tutor\nreply; 409 `message_not_finished` while it still streams or if it failed; 422\n`unknown_block` for an analogy id the message does not hold.",
+        "operationId": "rate_message",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Message Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RatingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RatingOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Rate Message",
         "x-synapse-effects": [
           "write"
         ]

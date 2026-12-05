@@ -21,8 +21,14 @@ from synapse.identity import service as identity
 from synapse.memory import repository
 from synapse.memory.core import deletion as rules
 from synapse.memory.core.registry import delete_sequence
-from synapse.memory.errors import DeletionNotConfirmedError, DeletionWaitError, TracesRemainError
+from synapse.memory.errors import (
+    DeletionNotConfirmedError,
+    DeletionWaitError,
+    KeyInUseError,
+    TracesRemainError,
+)
 from synapse.platform.db import MaintDatabase, SchedDatabase, UnitOfWork
+from synapse.platform.ids import new_id
 from synapse.platform.llm.langfuse import TraceEraser
 from synapse.platform.telemetry import bind_user
 from synapse.platform.telemetry.logs import user_ref
@@ -169,3 +175,52 @@ async def sweep_deletions(
     if sent:
         log.info("account_deletion_resent", count=sent)
     return sent
+
+
+RatingRow = repository.RatingRow
+
+
+async def record_rating(
+    uow: UnitOfWork,
+    *,
+    concept_id: UUID,
+    thread_id: UUID,
+    message_id: UUID,
+    helpful: bool,
+    block_id: str | None,
+    key: str,
+    now: datetime,
+) -> RatingRow:
+    """Append the caller's rating of a tutor message (or one analogy block of it). The caller has
+    already checked that the message is the caller's own. A repeated `key` with the same rating
+    writes nothing and returns the first one; the same key for anything else is refused. A changed
+    mind is a new key and so a newer row."""
+    with tracer.start_as_current_span("memory.record_rating"):
+        session, user_id = uow.session, uow.scope.user_id
+        await repository.insert_rating(
+            session,
+            entry_id=new_id(),
+            user_id=user_id,
+            concept_id=concept_id,
+            thread_id=thread_id,
+            message_id=message_id,
+            helpful=helpful,
+            block_id=block_id,
+            key=key,
+            now=now,
+        )
+        stored = await repository.rating_by_key(session, user_id, key)
+        if (
+            stored is None
+            or stored.message_id != message_id
+            or stored.helpful != helpful
+            or stored.block_id != block_id
+        ):
+            # The key was used for something else by this learner: refuse to answer with it.
+            raise KeyInUseError
+        return stored
+
+
+async def ratings_of_thread(uow: UnitOfWork, thread_id: UUID) -> list[RatingRow]:
+    """The caller's ratings in one thread, oldest first. Never another user's."""
+    return await repository.ratings_of_thread(uow.session, uow.scope.user_id, thread_id)

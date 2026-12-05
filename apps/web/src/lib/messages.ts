@@ -36,6 +36,9 @@ const BY_CODE: Record<string, string> = {
   map_allowance_exceeded: "You have used today's new maps. Maps already built still open.",
   budget_exceeded: "This month's budget would be exceeded.",
   probe_not_ready: "The check is not ready yet. Try again in a moment.",
+  message_not_finished: "That reply is not finished yet.",
+  unknown_block: "That analogy is no longer in the message.",
+  idempotency_key_in_use: "That rating could not be saved. Try again.",
 };
 
 /** A short message with optional actions, for the toast host. */

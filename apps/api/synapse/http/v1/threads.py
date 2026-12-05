@@ -14,7 +14,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, StringConstraints, field_validator, model_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 from starlette.types import Receive, Scope, Send
 
 from synapse.http.client import Limit, rate_limited
@@ -26,6 +26,7 @@ from synapse.platform.db import Database
 from synapse.platform.llm.gateway import LlmGateway
 from synapse.platform.settings import Settings
 from synapse.tutor import service
+from synapse.tutor.core.analogy import ID_PATTERN
 from synapse.tutor.core.history import MAX_LEARNER_CHARS
 from synapse.tutor.stream import REFUSALS, ReplyStream
 
@@ -109,6 +110,23 @@ def _out(view: service.ThreadView) -> ThreadOut:
     )
 
 
+class RatingRequest(BaseModel):
+    """Rate a finished tutor message, or one analogy block in it (`block_id`). The
+    `idempotency_key` makes a retry safe: the same key returns the first rating. To change a
+    rating, send the other value with a new key; the newest rating counts."""
+
+    rating: Literal["helpful", "not_helpful"]
+    block_id: Annotated[str, StringConstraints(pattern=f"^{ID_PATTERN}$")] | None = None
+    idempotency_key: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=8, max_length=100)
+    ] = Field(description="A new random value per click.")
+
+
+class RatingOut(BaseModel):
+    rating: Literal["helpful", "not_helpful"]
+    block_id: str | None
+
+
 def received() -> float:
     """When the API got the request (a dependency, so it runs before authentication)."""
     return time.perf_counter()
@@ -187,3 +205,27 @@ async def post_message(
     database: Database = request.app.state.database
     gateway: LlmGateway = request.app.state.gateway
     return ReplyResponse(ReplyStream(database, gateway, principal.user_id, reply, started=started))
+
+
+@router.post("/messages/{message_id}/rating", openapi_extra=effects("write") | csrf_header())
+async def rate_message(
+    message_id: UUID,
+    body: RatingRequest,
+    principal: CurrentSession,
+    _limit: Annotated[Limit, Depends(rate_limited("ratings"))],
+) -> RatingOut:
+    """Say whether a tutor reply, or one analogy in it, helped. An analogy rated not helpful is
+    left out of the tutor's later prompts for you. 404 for a message that is not your tutor
+    reply; 409 `message_not_finished` while it still streams or if it failed; 422
+    `unknown_block` for an analogy id the message does not hold."""
+    stored = await service.rate_message(
+        principal.uow,
+        message_id,
+        helpful=body.rating == "helpful",
+        block_id=body.block_id,
+        key=body.idempotency_key,
+        now=datetime.now(UTC),
+    )
+    return RatingOut(
+        rating="helpful" if stored.helpful else "not_helpful", block_id=stored.block_id
+    )

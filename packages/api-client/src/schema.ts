@@ -352,6 +352,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/messages/{message_id}/rating": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rate Message
+         * @description Say whether a tutor reply, or one analogy in it, helped. An analogy rated not helpful is
+         *     left out of the tutor's later prompts for you. 404 for a message that is not your tutor
+         *     reply; 409 `message_not_finished` while it still streams or if it failed; 422
+         *     `unknown_block` for an analogy id the message does not hold.
+         */
+        post: operations["rate_message"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/probes/{probe_id}": {
         parameters: {
             query?: never;
@@ -1316,6 +1339,36 @@ export interface components {
             /** Type */
             type: string;
         };
+        /** RatingOut */
+        RatingOut: {
+            /** Block Id */
+            block_id: string | null;
+            /**
+             * Rating
+             * @enum {string}
+             */
+            rating: "helpful" | "not_helpful";
+        };
+        /**
+         * RatingRequest
+         * @description Rate a finished tutor message, or one analogy block in it (`block_id`). The
+         *     `idempotency_key` makes a retry safe: the same key returns the first rating. To change a
+         *     rating, send the other value with a new key; the newest rating counts.
+         */
+        RatingRequest: {
+            /** Block Id */
+            block_id?: string | null;
+            /**
+             * Idempotency Key
+             * @description A new random value per click.
+             */
+            idempotency_key: string;
+            /**
+             * Rating
+             * @enum {string}
+             */
+            rating: "helpful" | "not_helpful";
+        };
         /**
          * SelfReportRequest
          * @description The `idempotency_key` makes a retry safe: the same key returns the first result.
@@ -2064,6 +2117,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeletionRequested"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    rate_message: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The value of the `synapse_csrf` cookie. */
+                "X-Synapse-CSRF": string;
+            };
+            path: {
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RatingRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RatingOut"];
                 };
             };
             /** @description Problem (RFC 9457 problem+json) */

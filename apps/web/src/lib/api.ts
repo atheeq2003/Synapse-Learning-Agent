@@ -27,6 +27,7 @@ export type ProbeOffer = components["schemas"]["ProbeOffer"];
 export type ProbeOut = components["schemas"]["ProbeOut"];
 export type ThreadOut = components["schemas"]["ThreadOut"];
 export type MessageOut = components["schemas"]["MessageOut"];
+export type RatingOut = components["schemas"]["RatingOut"];
 export type OAuthProvider = Instance["oauth_providers"][number];
 
 export const CSRF_COOKIE = "synapse_csrf";
@@ -339,6 +340,20 @@ export function createWebApi(options: WebApiOptions = {}) {
             signal,
           })
           .then(({ data, ...rest }) => ({ ...rest, data: data ?? undefined })),
+      ),
+    /** Say whether a finished tutor message (or one analogy block in it) helped. */
+    rateMessage: (
+      messageId: string,
+      body: { rating: RatingOut["rating"]; blockId: string | null; idempotencyKey: string },
+    ) =>
+      toResult<RatingOut>(
+        client.POST("/v1/messages/{message_id}/rating", {
+          body: { rating: body.rating, block_id: body.blockId, idempotency_key: body.idempotencyKey },
+          params: {
+            path: { message_id: messageId },
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
+        }),
       ),
     status: () => toResult<Status>(client.GET("/v1/status")),
     usage: () => toResult<Usage>(client.GET("/v1/usage")),
