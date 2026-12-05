@@ -52,6 +52,7 @@ from synapse.graph.errors import (
     TopicRefusedError,
     TopicUnavailableError,
 )
+from synapse.identity import service as identity
 from synapse.platform.db import ContentDatabase, ContentUnitOfWork, UnitOfWork
 from synapse.platform.embedder import Embedder, concept_text
 from synapse.platform.ids import new_id
@@ -347,6 +348,7 @@ async def resolve_topic(
     started = time.perf_counter()
     user_id = uow.scope.user_id
     with tracer.start_as_current_span("graph.resolve_topic"):
+        await identity.require_active(uow)
         text = normalise_text(text)
         await _check_policy(text, gateway, user_id)
         answer = await _name_senses(text, gateway, user_id)
@@ -510,6 +512,7 @@ async def request_map_build(
     instance runs no budgets). The caller sends the job message after its transaction commits.
     """
     with tracer.start_as_current_span("graph.request_map_build"):
+        await identity.require_active(uow)
         concept_id = await resolve_concept(uow.session, concept_id)
         cached = await builds.find_base_map(uow.session, concept_id)
         if cached is not None:

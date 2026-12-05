@@ -10,7 +10,7 @@ from opentelemetry import trace
 
 from synapse.audit import repository
 from synapse.audit.core.events import Actor, EventType, Result
-from synapse.platform.db import UnitOfWork
+from synapse.platform.db import MaintUnitOfWork, UnitOfWork
 from synapse.platform.ids import new_id
 
 # The event vocabulary is part of this module's public surface, so callers import it from here.
@@ -20,7 +20,7 @@ tracer = trace.get_tracer("synapse.audit")
 
 
 async def record(
-    uow: UnitOfWork,
+    uow: UnitOfWork | MaintUnitOfWork,
     event_type: EventType,
     actor: Actor,
     result: Result,

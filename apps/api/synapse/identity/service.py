@@ -24,6 +24,7 @@ from synapse.identity.core import sessions as session_rules
 from synapse.identity.core import tokens as token_rules
 from synapse.identity.core.tokens import TokenPurpose
 from synapse.identity.errors import (
+    AccountDeletingError,
     EmailNotConfirmedError,
     InvalidCredentialsError,
     OAuthAccountInUseError,
@@ -237,6 +238,7 @@ async def sign_in(
         if not await verify_password(user.password_hash, password):
             log.info("sign_in_failed")
             raise InvalidCredentialsError
+        _refuse_deleting(user)
         token = await _open_session(
             uow, user_agent=user_agent, now=now, ip_hash=ip_hash, country=country
         )
@@ -271,6 +273,7 @@ async def oauth_sign_in(
         if user is None:
             raise OAuthFailedError
         bind_user(user.id)
+        _refuse_deleting(user)
         token = await _open_session(
             uow, user_agent=user_agent, now=now, ip_hash=ip_hash, country=country
         )
@@ -453,6 +456,38 @@ async def revoke_session(
             raise NotFoundError
         log.info("session_revoked", reason="revoked_by_user", session_id=str(session_id))
         await _audit(uow, EventType.SESSION_REVOKED, now, ip_hash)
+
+
+def _refuse_deleting(user: UserRow) -> None:
+    """A deleting account signs in nowhere: no session, no row, the same message every time."""
+    if user.status == "deleting":
+        log.info("sign_in_refused_deleting")
+        raise AccountDeletingError
+
+
+async def begin_deletion(uow: UnitOfWork, *, now: datetime, ip_hash: str | None = None) -> None:
+    """Mark the caller's account `deleting` and revoke all its sessions (the row is the job).
+
+    `NotFoundError` when the account is not active (a second request, or an account that is
+    gone). The audit row is anonymised when the deletion job runs.
+    """
+    with tracer.start_as_current_span("identity.begin_deletion"):
+        if not await repository.mark_deleting(uow.session, uow.scope.user_id, now):
+            raise NotFoundError
+        revoked = await repository.revoke_user_sessions(uow.session, uow.scope.user_id, now)
+        log.info("session_revoked", reason="account_deletion", count=revoked)
+        await _audit(uow, EventType.ACCOUNT_DELETION_REQUESTED, now, ip_hash)
+
+
+async def require_active(uow: UnitOfWork) -> None:
+    """Refuse new work for an account that is being deleted (`AccountDeletingError`).
+
+    Call it at the start of every write a learner starts: a topic, an answer, a tutor message.
+    It holds a share lock on the account row until the transaction ends, so a deletion request
+    cannot commit between this check and the writes that follow.
+    """
+    if await repository.status_for_share(uow.session, uow.scope.user_id) == "deleting":
+        raise AccountDeletingError
 
 
 async def me(uow: UnitOfWork) -> Account:

@@ -19,6 +19,7 @@ from opentelemetry import trace
 
 from synapse.errors import NotFoundError
 from synapse.graph import service as graph
+from synapse.identity import service as identity
 from synapse.platform.db import Database, SchedDatabase, UnitOfWork
 from synapse.platform.ids import new_id
 from synapse.tutor import repository
@@ -78,6 +79,7 @@ async def open_thread(uow: UnitOfWork, concept_id: UUID, *, now: datetime) -> Th
     """The caller's thread on a concept: the same one when it exists, else a new one. 404 for a
     concept that does not exist."""
     with tracer.start_as_current_span("tutor.open_thread"):
+        await identity.require_active(uow)
         resolved = await graph.resolve_concept(uow.session, concept_id)
         if await graph.concept_words(uow.session, resolved) is None:
             raise NotFoundError
@@ -113,6 +115,7 @@ async def begin_reply(
     with status `streaming` (or, for a retry, put the failed reply back to `streaming` under its
     own id). Raises `StreamInProgressError` while the thread's reply is still streaming."""
     with tracer.start_as_current_span("tutor.begin_reply"):
+        await identity.require_active(uow)
         session, user_id = uow.session, uow.scope.user_id
         concept_id = await repository.lock_thread(session, user_id, thread_id)
         if concept_id is None:

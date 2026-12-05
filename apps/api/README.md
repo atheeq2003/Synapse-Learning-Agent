@@ -182,7 +182,8 @@ uv run celery -A synapse.worker.app beat -l info                    # exactly on
 ```
 
 - **Roles.** Workers need `CONTENT_DATABASE_URL` (shared graph writes) and `SCHED_DATABASE_URL`
-  (sweepers, role `synapse_sched`, which reads only the id-only `pending_jobs` view).
+  (sweepers, role `synapse_sched`, which reads only the id-only `pending_jobs` view). The
+  account-deletion job also needs `MAINT_DATABASE_URL` (role `synapse_maint`).
 - **A map build** (`graph.service.request_map_build`, then the `synapse.map.build` task): one
   `running` build per topic concept; later requesters attach to it. The worker renews its lease
   every 10 s, sends each accepted node and edge to the Redis Stream `syn:mapbuild:{build_id}`
@@ -222,3 +223,21 @@ job message once the request's transaction has committed.
   `MapStreamEvent` is their union. Nothing emits `map.path` yet.
 - **Metric.** `synapse.map.first_node.duration` (seconds) runs from the API receiving the stream
   request to the first `map.node` written, queue wait included.
+
+## Deleting an account
+
+`POST /v1/me/deletion` (body `{"confirm": "delete"}`) sets `users.status = deleting`, revokes every
+session and queues the `synapse.account.delete` task. Signing in to a deleting account answers 409
+`account_deleting` and creates nothing. The job (`memory.service.run_deletion`, role
+`synapse_maint`, one user at a time through `maint_tx(user_id)`) waits until the user's running
+tutor replies have ended, erases the user's Langfuse traces by `user_ref` and queries again to
+confirm none remain, then in one transaction deletes the rows of every table in `memory.registry`
+in its delete order, anonymises the user's audit entries and records a tombstone (the keyed hash
+of the user id, never the id). It is idempotent, and it retries with backoff; Beat sends the
+message again for an account still `deleting` 15 minutes after the request.
+
+A new table with `user_id` or `owner_user_id` needs an entry in `synapse/memory/core/registry.py`
+(delete order before the tables it points at) and `GRANT SELECT, DELETE` to `synapse_maint` in its
+migration; `tests/integration/test_account_deletion.py` fails otherwise. To delete accounts again
+after restoring a backup, compare `user_ref(user_id)` of the restored users with
+`deletion_tombstones` (a restore command is not built yet).

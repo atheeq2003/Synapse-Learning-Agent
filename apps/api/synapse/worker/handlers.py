@@ -15,6 +15,7 @@ from opentelemetry import trace
 from synapse.graph.mapbuild import MapBuilder, Outcome
 from synapse.learning.questionfill import Outcome as FillOutcome
 from synapse.learning.questionfill import QuestionFiller
+from synapse.memory.service import Outcome as DeletionOutcome
 from synapse.platform.jobs import REQUEST_ID, attach_trace, detach_trace
 
 tracer = trace.get_tracer("synapse.worker")
@@ -48,6 +49,25 @@ async def handle_question_fill(
             tracer.start_as_current_span("worker.question_fill"),
         ):
             return await filler.run(fill_id)
+    finally:
+        detach_trace(token)
+
+
+async def handle_deletion(
+    delete: Callable[[UUID, datetime], Awaitable[DeletionOutcome]],
+    user_id: UUID,
+    now: datetime,
+    headers: Mapping[str, Any] | None,
+) -> DeletionOutcome:
+    token = attach_trace(headers)
+    request_id = (headers or {}).get(REQUEST_ID)
+    bound = {REQUEST_ID: request_id} if isinstance(request_id, str) and request_id else {}
+    try:
+        with (
+            structlog.contextvars.bound_contextvars(**bound),
+            tracer.start_as_current_span("worker.account_deletion"),
+        ):
+            return await delete(user_id, now)
     finally:
         detach_trace(token)
 

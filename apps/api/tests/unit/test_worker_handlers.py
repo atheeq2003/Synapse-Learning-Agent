@@ -1,5 +1,6 @@
 """The worker's plain async handlers and the stream's last write, with no database."""
 
+from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
@@ -65,4 +66,21 @@ async def test_the_request_id_is_bound_while_the_fill_runs_and_cleared_after() -
     outcome = await handlers.handle_question_fill(spy, uuid4(), {REQUEST_ID: "req-7"})  # type: ignore[arg-type]
     assert outcome == "done"
     assert spy.seen[REQUEST_ID] == "req-7"
+    assert REQUEST_ID not in structlog.contextvars.get_contextvars()
+
+
+async def test_the_deletion_handler_binds_the_request_id_and_returns_the_outcome() -> None:
+    seen: dict[str, Any] = {}
+    asked: list[Any] = []
+
+    async def delete(user_id: Any, now: Any) -> str:
+        seen.update(structlog.contextvars.get_contextvars())
+        asked.append((user_id, now))
+        return "deleted"
+
+    user_id, now = uuid4(), datetime(2026, 12, 5, tzinfo=UTC)
+    outcome = await handlers.handle_deletion(delete, user_id, now, {REQUEST_ID: "req-7"})  # type: ignore[arg-type]
+    assert outcome == "deleted"
+    assert asked == [(user_id, now)]
+    assert seen[REQUEST_ID] == "req-7"
     assert REQUEST_ID not in structlog.contextvars.get_contextvars()

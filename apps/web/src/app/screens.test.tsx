@@ -113,6 +113,26 @@ describe("sign in", () => {
     expect(nav.replace).not.toHaveBeenCalled();
   });
 
+  test("an account being deleted shows the deletion message and signs nobody in", async () => {
+    fake.signIn.mockResolvedValue(failure("account_deleting", null, 409));
+    render(<SignInScreen />);
+    await userEvent.type(screen.getByLabelText("Email"), "dana@example.test");
+    await userEvent.type(screen.getByLabelText("Password"), "a long password");
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Your account is being deleted. This finishes within 24 hours.",
+    );
+    expect(nav.replace).not.toHaveBeenCalled();
+  });
+
+  test("a provider sign-in refused for a deleting account shows the same message", async () => {
+    nav.params = new URLSearchParams("error=account_deleting");
+    render(<SignInScreen />);
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Your account is being deleted. This finishes within 24 hours.",
+    );
+  });
+
   test("a rate limit shows the wait and blocks the form until it ends", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
@@ -330,6 +350,23 @@ describe("home", () => {
     expect(screen.getByRole("link", { name: "Create an account" })).toHaveAttribute("href", "/sign-up");
     expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/sign-in");
     expect(screen.getByRole("button", { name: /^Theme:/ })).toBeInTheDocument();
+  });
+
+  test("after a deletion request the landing page says the account is being deleted", async () => {
+    nav.params = new URLSearchParams("reason=account_deleting");
+    fake.me.mockResolvedValue(failure("not_authenticated", null, 401));
+    render(<HomeScreen />);
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Your account is being deleted. This finishes within 24 hours.",
+    );
+    expect(screen.getByRole("link", { name: "Sign in" })).toBeInTheDocument();
+  });
+
+  test("the landing page shows no deletion message by default", async () => {
+    fake.me.mockResolvedValue(failure("not_authenticated", null, 401));
+    render(<HomeScreen />);
+    await screen.findByRole("heading", { level: 1, name: "Synapse" });
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   test("signed in: the app shell with the rail and the dashboard", async () => {

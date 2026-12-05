@@ -158,6 +158,20 @@ export function createWebApi(options: WebApiOptions = {}) {
           },
         }),
       ),
+    /** Delete the account: the API ends every session and removes the data within 24 hours. */
+    async requestDeletion(confirm: string): Promise<Result<unknown>> {
+      const result = await toResult<unknown>(
+        client.POST("/v1/me/deletion", {
+          body: { confirm },
+          params: {
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
+        }),
+      );
+      // The session is gone on purpose: a later 401 must not redirect to "signed out".
+      if (result.ok) signedIn = false;
+      return result;
+    },
     createTopic: (text: string) =>
       toResult<TopicResolved>(
         client.POST("/v1/topics", {

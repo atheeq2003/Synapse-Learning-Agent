@@ -25,16 +25,22 @@ APP_ROLE = "synapse_app"
 MIGRATE_ROLE = "synapse_migrate"
 CONTENT_ROLE = "synapse_content"
 SCHED_ROLE = "synapse_sched"
+MAINT_ROLE = "synapse_maint"
 # The app must log in as the RLS-bound role, and migrations as the schema owner.
 _URL_ROLES = {
     "database_url": APP_ROLE,
     "migrate_database_url": MIGRATE_ROLE,
     "content_database_url": CONTENT_ROLE,
     "sched_database_url": SCHED_ROLE,
+    "maint_database_url": MAINT_ROLE,
 }
 
 OptionalUrl = Literal[
-    "migrate_database_url", "admin_database_url", "content_database_url", "sched_database_url"
+    "migrate_database_url",
+    "admin_database_url",
+    "content_database_url",
+    "sched_database_url",
+    "maint_database_url",
 ]
 InstanceMode = Literal["hosted", "self_host"]
 OAuthProviderName = Literal["github", "google"]
@@ -82,6 +88,9 @@ class Settings(BaseSettings):
     content_database_url: SecretStr | None = None
     # Needed by Beat sweepers, which find work through id-only views (role synapse_sched, AD-22).
     sched_database_url: SecretStr | None = None
+    # Needed by the account-deletion job, the only worker that deletes user rows (role
+    # synapse_maint).
+    maint_database_url: SecretStr | None = None
     # A map build stops at the first of these limits (AD-10).
     map_max_depth: int = Field(default=3, ge=1, le=6)
     map_max_nodes: int = Field(default=40, ge=2, le=200)
@@ -156,6 +165,7 @@ class Settings(BaseSettings):
         "admin_database_url",
         "content_database_url",
         "sched_database_url",
+        "maint_database_url",
     )
     @classmethod
     def _is_asyncpg_url(cls, value: SecretStr | None, info: ValidationInfo) -> SecretStr | None:

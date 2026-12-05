@@ -339,6 +339,7 @@ REGISTRY: Final[dict[Key, Kind]] = {
     ("GET", "/v1/status"): NoUserData("the instance breaker only"),
     ("GET", "/v1/me"): OwnOnly(200),
     ("POST", "/v1/auth/sign-out"): OwnOnly(204),
+    ("POST", "/v1/me/deletion"): OwnOnly(202, {"confirm": "delete"}),
     ("GET", "/v1/sessions"): OwnOnly(200),
     ("GET", "/v1/usage"): OwnOnly(200),
     ("DELETE", "/v1/sessions/{session_id}"): Owned(_second_session_of_a),
