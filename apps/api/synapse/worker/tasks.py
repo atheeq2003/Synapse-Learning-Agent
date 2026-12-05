@@ -10,6 +10,7 @@ from synapse.memory.core import deletion as rules
 from synapse.memory.errors import DeletionWaitError, TracesRemainError
 from synapse.platform.jobs import (
     DELETION_TASK,
+    EXTRACTION_TASK,
     MAP_BUILD_TASK,
     QUESTION_FILL_TASK,
     REQUEST_ID,
@@ -75,6 +76,21 @@ def register(app: Celery) -> None:
             headers = {key: getattr(self.request, key, None) for key in HEADERS}
             return await handlers.handle_deletion(
                 resources.delete, UUID(user_id), datetime.now(UTC), headers
+            )
+
+        return runtime.run(work())
+
+    # Only infrastructure failures retry here. A model that cannot be used is put back on the row
+    # (growing delay, row-driven), and the sweeper sends the row again when it is due.
+    @app.task(bind=True, name=EXTRACTION_TASK, **RETRY)
+    def memory_extract(self: Task, extraction_id: str) -> str:
+        runtime = get_runtime()
+
+        async def work() -> str:
+            resources = await runtime.resources()
+            headers = {key: getattr(self.request, key, None) for key in HEADERS}
+            return await handlers.handle_extraction(
+                resources.extract, UUID(extraction_id), datetime.now(UTC), headers
             )
 
         return runtime.run(work())

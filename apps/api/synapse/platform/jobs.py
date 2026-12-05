@@ -22,6 +22,7 @@ DEFAULT_QUEUE: Final = "default"
 MAP_BUILD_TASK: Final = "synapse.map.build"
 QUESTION_FILL_TASK: Final = "synapse.questions.fill"
 DELETION_TASK: Final = "synapse.account.delete"
+EXTRACTION_TASK: Final = "synapse.memory.extract"
 SWEEP_TASK: Final = "synapse.sweep"
 SWEEP_EVERY_SECONDS: Final = 30.0
 TRACEPARENT: Final = "traceparent"

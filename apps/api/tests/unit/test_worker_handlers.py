@@ -84,3 +84,21 @@ async def test_the_deletion_handler_binds_the_request_id_and_returns_the_outcome
     assert asked == [(user_id, now)]
     assert seen[REQUEST_ID] == "req-7"
     assert REQUEST_ID not in structlog.contextvars.get_contextvars()
+
+
+async def test_an_extraction_runs_with_the_request_id_of_the_last_writer_bound() -> None:
+    seen: dict[str, Any] = {}
+
+    async def extract(extraction_id: Any, now: datetime) -> str:
+        seen.update(structlog.contextvars.get_contextvars())
+        return "done"
+
+    outcome = await handlers.handle_extraction(
+        extract,  # type: ignore[arg-type]
+        uuid4(),
+        datetime(2026, 12, 5, tzinfo=UTC),
+        {REQUEST_ID: "req-writer"},
+    )
+    assert outcome == "done"
+    assert seen[REQUEST_ID] == "req-writer"
+    assert REQUEST_ID not in structlog.contextvars.get_contextvars()

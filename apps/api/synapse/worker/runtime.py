@@ -24,12 +24,14 @@ from synapse.graph.mapbuild import MapBuilder, sweep_expired
 from synapse.graph.service import ConceptWriter
 from synapse.learning.grading import sweep_pending
 from synapse.learning.questionfill import QuestionFiller, after_map_commit, sweep_expired_fills
+from synapse.memory import extraction as extraction
 from synapse.memory import service as memory
 from synapse.platform.db import ContentDatabase, Database, MaintDatabase, SchedDatabase
 from synapse.platform.embedder import FastEmbedder
 from synapse.platform.jobs import (
     DEFAULT_QUEUE,
     DELETION_TASK,
+    EXTRACTION_TASK,
     QUESTION_FILL_TASK,
     build_celery,
     send_async,
@@ -50,6 +52,9 @@ TRANSIENT: tuple[type[Exception], ...] = (
 )
 
 
+EXTRACTION_RESEND_SECONDS = 120
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -60,6 +65,7 @@ class Resources:
     filler: QuestionFiller
     sweep: Callable[[datetime], Awaitable[int]]
     delete: Callable[[UUID, datetime], Awaitable[memory.Outcome]]
+    extract: Callable[[UUID, datetime], Awaitable[extraction.Outcome]]
     close: Callable[[], Coroutine[Any, Any, None]]
 
 
@@ -144,6 +150,46 @@ class Runtime:
                 request_id=None,
             )
 
+        async def claim_extraction(extraction_id: UUID) -> bool:
+            # One message per row per two minutes, whatever the number of sweeping workers.
+            key = f"syn:extraction:send:{extraction_id}"
+            return bool(await redis.set(key, "1", nx=True, ex=EXTRACTION_RESEND_SECONDS))
+
+        async def send_extraction(
+            extraction_id: UUID, traceparent: str | None, request_id: str | None
+        ) -> None:
+            await send_async(
+                publisher,
+                EXTRACTION_TASK,
+                extraction_id,
+                queue=DEFAULT_QUEUE,
+                traceparent=traceparent,
+                request_id=request_id,
+            )
+
+        async def sweep_extractions(now: datetime) -> int:
+            return await extraction.sweep(
+                sched_db=sched_db,
+                database=database,
+                claim=claim_extraction,
+                dispatch=send_extraction,
+                now=now,
+            )
+
+        async def extract(extraction_id: UUID, now: datetime) -> extraction.Outcome:
+            return await extraction.run(
+                sched_db=sched_db,
+                database=database,
+                gateway=gateway,
+                extraction_id=extraction_id,
+                now=now,
+                clock=_now,
+            )
+
+        sweep_memory = every_minute_isolated(
+            sweep_extractions, failed_event="extraction_sweep_failed"
+        )
+
         release_expired: Callable[[datetime], Awaitable[int]] | None = None
         if budget_config is not None:
             config = budget_config
@@ -166,7 +212,8 @@ class Runtime:
             resent = await memory.sweep_deletions(
                 sched_db=sched_db, claim=claim_resend, dispatch=send_deletion, now=now
             )
-            return released + maps + fills + grades + replies + resent
+            queued = await sweep_memory(now)
+            return released + maps + fills + grades + replies + resent + queued
 
         async def close() -> None:
             await gateway.flush()
@@ -175,7 +222,7 @@ class Runtime:
             for db in (database, content_db, sched_db, maint_db):
                 await db.dispose()
 
-        return Resources(builder, filler, sweep, delete, close)
+        return Resources(builder, filler, sweep, delete, extract, close)
 
     def shutdown(self) -> None:
         if self._resources is not None:

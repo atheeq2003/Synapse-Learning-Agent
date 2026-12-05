@@ -367,6 +367,8 @@ async def test_spend_and_breaker_state_are_exported(
         "synapse.topic.resolve.duration",
         "synapse.map.first_node.duration",
         "synapse.tutor.first_token.duration",
+        "synapse.jobs.age",
+        "synapse.extraction.lag",
     }
 
 
