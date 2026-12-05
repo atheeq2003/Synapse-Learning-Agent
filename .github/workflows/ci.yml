@@ -78,6 +78,27 @@ jobs:
       - run: uv sync --locked
       - run: uv run pytest tests/evals -q
 
+  map-eval:
+    # Offline (recorded fixtures, no Docker, no network, no API key). Checks the reference graphs
+    # (schema, sources, cycles), the metric code, the recorded maps for Synapse and the baseline,
+    # the personalisation rules and the prompt-injection set. Any failure fails the PR.
+    name: map-eval
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: apps/api
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+      - run: uv sync --locked
+      - run: uv run pytest tests/unit/test_map_metrics.py tests/evals -q
+      - name: Score the recorded maps and write the report
+        run: uv run python -m tests.evals.map_eval --out "$RUNNER_TEMP/map-eval.md"
+      - name: Show the report
+        if: always()
+        run: cat "$RUNNER_TEMP/map-eval.md" >> "$GITHUB_STEP_SUMMARY" || true
+
   api-client:
     # The committed client must match a fresh generation from the API's OpenAPI document.
     name: api-client
