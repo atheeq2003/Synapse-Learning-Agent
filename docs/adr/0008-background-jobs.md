@@ -17,6 +17,7 @@ send a reminder twice.
 - The message is sent only after the transaction commits, and it carries only the row id.
 - The task checks the row, does its work, and marks the row done in the same transaction.
 - Beat sweepers re-enqueue rows stuck in `pending`. They skip demo users and users being deleted.
+- Agent runs (ADR 0013) are jobs on their own `agent` queue; the `agent_runs` row is the truth, a lost worker's run ends `error`, and a failed run is never retried automatically because it costs money.
 - Queues: `map` (with its own worker) and `default`. Tasks are thin wrappers around async handlers.
 
 ## Consequences

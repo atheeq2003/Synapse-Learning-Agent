@@ -30,6 +30,10 @@
    already learned: *"LSTM is the RNN you learned on Nov 12, plus three gates."*
 5. **Checks understanding and schedules reviews.** Short quizzes and explain-it-back checks update a
    mastery score, and spaced repetition reminds you before you forget.
+6. **Plans with agents (planned for v0.6).** Ask in plain words ("learn Transformers in two weeks").
+   A supervisor routes the request to a map agent, a tutor agent or a planner agent. They only read
+   through fixed tools, inside hard limits on steps, cost and time, and show each step as it happens.
+   They propose; code checks every proposal and writes all state.
 
 ### How "learned" is decided
 
@@ -46,6 +50,7 @@ model never marks a concept as learned on its own, so every score is consistent 
 | v0.3    | Quizzes, explain-back, mastery scores, spaced-repetition reviews, reminders, learning dashboard |
 | v0.4    | Relate engine: explanations built on what you already learned                          |
 | v0.5    | Self-hosting with Docker Compose, full audit log, hardening                            |
+| v0.6    | Agent layer: a supervisor routing to map, tutor and planner agents, with read-only tools, hard limits and their own evals |
 | v1.0    | Load-tested with published SLOs, security review, docs site, public demo account        |
 
 Synapse is built for individual learners: your learning data belongs to you alone, and is never
@@ -59,7 +64,7 @@ shared with or owned by a team or organization.
 | API         | Python 3.13, FastAPI, Pydantic, SQLAlchemy                                    |
 | Data        | PostgreSQL 18 with pgvector, Redis                                            |
 | Jobs        | Celery                                                                        |
-| LLM         | Claude (Anthropic) behind a provider abstraction; LangGraph for the relate planner |
+| LLM         | Claude (Anthropic) behind a provider abstraction; LangGraph for the relate planner; a bounded tool-step loop for the agent layer |
 | Quality     | pytest, Vitest, Playwright, an LLM evaluation suite in CI                     |
 | Observability | OpenTelemetry traces, Sentry errors, Langfuse LLM traces and cost, structured logs |
 | Ops         | Docker, GitHub Actions                                                        |

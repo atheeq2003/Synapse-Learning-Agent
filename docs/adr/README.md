@@ -17,3 +17,4 @@ Each record has the same parts: context, decision, consequences, alternatives co
 | [0010](0010-observability.md) | Observability: structlog, OpenTelemetry, Sentry, Langfuse | Accepted |
 | [0011](0011-deployment.md) | Hosted deployment and Docker Compose self-hosting | Accepted |
 | [0012](0012-langgraph-relate-planner.md) | LangGraph for the relate planner only | Accepted |
+| [0013](0013-agent-layer.md) | An agent layer: supervisor and three read-only specialists on the gateway | Accepted |

@@ -34,6 +34,11 @@ extraction, quiz making) stay short and linear.
 - The graph run is one trace span with a child span per node; each LLM call appears under it in
   Langfuse.
 
+## Related
+
+The agent layer (ADR 0013) does not use LangGraph: its supervisor is one routing call and its
+specialists run a short bounded loop on the gateway. LangGraph stays limited to this planner.
+
 ## Consequences
 
 - The branching and retry logic is explicit, visible as a graph and testable path by path with the
