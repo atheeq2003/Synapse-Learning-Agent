@@ -24,7 +24,30 @@ _INSERT_THREAD: Final = text(
 _LOCK_THREAD: Final = text(
     "SELECT id, concept_id FROM tutor_threads WHERE id = :id AND user_id = :user_id FOR UPDATE"
 )
-_TOUCH_THREAD: Final = text("UPDATE tutor_threads SET updated_at = :now WHERE id = :id")
+# The trace of the request that wrote last is kept, so a background job on the thread joins it.
+_TOUCH_THREAD: Final = text(
+    """
+    UPDATE tutor_threads SET updated_at = :now, last_traceparent = :traceparent,
+        last_request_id = :request_id
+    WHERE id = :id
+    """
+)
+_THREAD_FOR_EXTRACTION: Final = text(
+    """
+    SELECT t.concept_id, t.last_traceparent, t.last_request_id, m.seq
+    FROM tutor_threads t JOIN messages m ON m.thread_id = t.id
+    WHERE t.id = :thread_id AND t.user_id = :user_id AND m.id = :message_id
+        AND m.user_id = :user_id
+    """
+)
+_TURNS_BETWEEN: Final = text(
+    """
+    SELECT role, content FROM messages
+    WHERE thread_id = :thread_id AND user_id = :user_id AND status = 'complete'
+        AND seq > :after_seq AND seq <= :upto_seq
+    ORDER BY seq
+    """
+)
 _MESSAGES: Final = text(
     """
     SELECT id, role, content, status, error_code, reply_to_id, created_at FROM messages
@@ -144,8 +167,53 @@ async def thread_concept(session: AsyncSession, user_id: UUID, thread_id: UUID) 
     return None if row is None else row.concept_id
 
 
-async def touch_thread(session: AsyncSession, thread_id: UUID, now: datetime) -> None:
-    await session.execute(_TOUCH_THREAD, {"id": thread_id, "now": now})
+async def touch_thread(
+    session: AsyncSession,
+    thread_id: UUID,
+    now: datetime,
+    *,
+    traceparent: str | None,
+    request_id: str | None,
+) -> None:
+    await session.execute(
+        _TOUCH_THREAD,
+        {"id": thread_id, "now": now, "traceparent": traceparent, "request_id": request_id},
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ThreadForExtraction:
+    concept_id: UUID
+    traceparent: str | None
+    request_id: str | None
+    message_seq: int
+
+
+async def thread_for_extraction(
+    session: AsyncSession, user_id: UUID, thread_id: UUID, message_id: UUID
+) -> ThreadForExtraction | None:
+    row = (
+        await session.execute(
+            _THREAD_FOR_EXTRACTION,
+            {"thread_id": thread_id, "user_id": user_id, "message_id": message_id},
+        )
+    ).first()
+    if row is None:
+        return None
+    return ThreadForExtraction(
+        row.concept_id, row.last_traceparent, row.last_request_id, int(row.seq)
+    )
+
+
+async def turns_between(
+    session: AsyncSession, user_id: UUID, thread_id: UUID, *, after_seq: int, upto_seq: int
+) -> list[tuple[str, str]]:
+    """Finished messages with `after_seq < seq <= upto_seq`, oldest first, as (role, content)."""
+    result = await session.execute(
+        _TURNS_BETWEEN,
+        {"thread_id": thread_id, "user_id": user_id, "after_seq": after_seq, "upto_seq": upto_seq},
+    )
+    return [(row.role, row.content) for row in result]
 
 
 async def messages(session: AsyncSession, user_id: UUID, thread_id: UUID) -> list[MessageRow]:
