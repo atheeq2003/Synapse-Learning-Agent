@@ -126,8 +126,10 @@ def test_a_repeated_key_returns_the_first_rating_and_writes_nothing(
     user, concept_id = learner
     _, _, reply_id = first_reply(api, user, concept_id)
     first = rate(api, user, reply_id, "helpful", "same-key-1")
-    again = rate(api, user, reply_id, "not_helpful", "same-key-1")
+    again = rate(api, user, reply_id, "helpful", "same-key-1")
     assert first.json() == again.json() == {"rating": "helpful", "block_id": None}
+    other_value = rate(api, user, reply_id, "not_helpful", "same-key-1")
+    assert (other_value.status_code, other_value.json()["code"]) == (409, "idempotency_key_in_use")
     count = api.owner("SELECT count(*) AS n FROM episodic_entries WHERE user_id = :u", u=user.id)
     assert count[0].n == 1
 

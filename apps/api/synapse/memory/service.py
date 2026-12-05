@@ -192,8 +192,9 @@ async def record_rating(
     now: datetime,
 ) -> RatingRow:
     """Append the caller's rating of a tutor message (or one analogy block of it). The caller has
-    already checked that the message is the caller's own. A repeated `key` writes nothing and
-    returns the first rating; a changed mind is a new key and so a newer row."""
+    already checked that the message is the caller's own. A repeated `key` with the same rating
+    writes nothing and returns the first one; the same key for anything else is refused. A changed
+    mind is a new key and so a newer row."""
     with tracer.start_as_current_span("memory.record_rating"):
         session, user_id = uow.session, uow.scope.user_id
         await repository.insert_rating(
@@ -209,7 +210,12 @@ async def record_rating(
             now=now,
         )
         stored = await repository.rating_by_key(session, user_id, key)
-        if stored is None or stored.message_id != message_id:
+        if (
+            stored is None
+            or stored.message_id != message_id
+            or stored.helpful != helpful
+            or stored.block_id != block_id
+        ):
             # The key was used for something else by this learner: refuse to answer with it.
             raise KeyInUseError
         return stored

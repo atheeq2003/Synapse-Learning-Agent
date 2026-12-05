@@ -122,6 +122,14 @@ def test_only_the_rated_message_loses_its_block() -> None:
     assert out[0] == turns[0]
 
 
+def test_a_tutor_message_of_only_hidden_blocks_is_left_out() -> None:
+    m = uuid4()
+    only = "```analogy:record-player\nA record player.\n```"
+    turns = [Turn("user", "hi"), Turn("assistant", only, m)]
+    out = without_unhelpful(turns, {m: frozenset({"record-player"})})
+    assert out == [turns[0]]
+
+
 def test_the_prompt_asks_for_the_marker_the_parser_reads() -> None:
     from pathlib import Path
 

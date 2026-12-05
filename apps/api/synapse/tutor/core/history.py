@@ -53,13 +53,17 @@ def unhelpful_blocks(ratings: Sequence[Rating]) -> dict[UUID, frozenset[str]]:
 
 
 def without_unhelpful(turns: Sequence[Turn], hidden: Mapping[UUID, frozenset[str]]) -> list[Turn]:
-    """The turns with each analogy block in `hidden` removed from its tutor message."""
-    return [
-        replace(turn, content=remove_blocks(turn.content, hidden[turn.message_id]))
-        if turn.role == "assistant" and turn.message_id is not None and turn.message_id in hidden
-        else turn
-        for turn in turns
-    ]
+    """The turns with each analogy block in `hidden` removed from its tutor message. A tutor
+    message that was nothing but hidden blocks is left out."""
+    shown: list[Turn] = []
+    for turn in turns:
+        if turn.role == "assistant" and turn.message_id is not None and turn.message_id in hidden:
+            content = remove_blocks(turn.content, hidden[turn.message_id])
+            if content == "":
+                continue
+            turn = replace(turn, content=content)
+        shown.append(turn)
+    return shown
 
 
 def render_history(turns: Sequence[Turn]) -> str:
