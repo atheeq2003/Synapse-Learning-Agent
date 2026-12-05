@@ -17,6 +17,7 @@ from testcontainers.community.redis import RedisContainer
 from synapse.platform.roles import (
     APP_ROLE,
     CONTENT_ROLE,
+    MAINT_ROLE,
     MIGRATE_ROLE,
     SCHED_ROLE,
     bootstrap_roles,
@@ -30,6 +31,7 @@ APP_PASSWORD = "app-pw-'quoted' $1"
 MIGRATE_PASSWORD = 'migrate-pw-"quoted" %s'
 CONTENT_PASSWORD = "content-pw-'quoted' $2"
 SCHED_PASSWORD = "sched-pw-'quoted' $3"
+MAINT_PASSWORD = "maint-pw-'quoted' $4"
 
 # A user-owned table for tests only: it shows how real tables scope rows to the current user.
 NOTES_TABLE = """
@@ -55,6 +57,7 @@ class Stack:
     redis_url: str
     content_url: str
     sched_url: str
+    maint_url: str
 
     def settings(self, **overrides: str) -> Settings:
         values = {
@@ -64,6 +67,7 @@ class Stack:
             "admin_database_url": self.admin_url,
             "content_database_url": self.content_url,
             "sched_database_url": self.sched_url,
+            "maint_database_url": self.maint_url,
             "redis_url": self.redis_url,
             "user_ref_secret": USER_REF_SECRET,
             "limits_file": str(LENIENT_LIMITS),
@@ -79,6 +83,7 @@ class Stack:
             "ADMIN_DATABASE_URL": self.admin_url,
             "CONTENT_DATABASE_URL": self.content_url,
             "SCHED_DATABASE_URL": self.sched_url,
+            "MAINT_DATABASE_URL": self.maint_url,
             "REDIS_URL": self.redis_url,
             "USER_REF_SECRET": USER_REF_SECRET,
         }.items():
@@ -121,6 +126,7 @@ def stack() -> Iterator[Stack]:
             redis_url=f"redis://{host}:{port}/0",
             content_url=as_role(admin_url, CONTENT_ROLE, CONTENT_PASSWORD),
             sched_url=as_role(admin_url, SCHED_ROLE, SCHED_PASSWORD),
+            maint_url=as_role(admin_url, MAINT_ROLE, MAINT_PASSWORD),
         )
         asyncio.run(bootstrap_roles(stack.settings()))
         command.upgrade(alembic_config(stack.migrate_url), "head")

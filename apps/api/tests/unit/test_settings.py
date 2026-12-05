@@ -161,6 +161,8 @@ def test_unparsable_database_url_is_named_without_value(
         ("CONTENT_DATABASE_URL", "synapse_content", "postgres"),
         ("SCHED_DATABASE_URL", "synapse_sched", "synapse_app"),
         ("SCHED_DATABASE_URL", "synapse_sched", "postgres"),
+        ("MAINT_DATABASE_URL", "synapse_maint", "synapse_app"),
+        ("MAINT_DATABASE_URL", "synapse_maint", "postgres"),
     ],
 )
 def test_database_url_must_use_its_role(
@@ -217,7 +219,13 @@ def test_bad_url_stops_startup_naming_it(
 
 @pytest.mark.parametrize(
     "name",
-    ["migrate_database_url", "admin_database_url", "content_database_url", "sched_database_url"],
+    [
+        "migrate_database_url",
+        "admin_database_url",
+        "content_database_url",
+        "sched_database_url",
+        "maint_database_url",
+    ],
 )
 def test_require_names_the_missing_setting(env: pytest.MonkeyPatch, name: OptionalUrl) -> None:
     settings = load_settings()

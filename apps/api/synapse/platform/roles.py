@@ -22,6 +22,7 @@ from sqlalchemy.pool import NullPool
 from synapse.platform.settings import (
     APP_ROLE,
     CONTENT_ROLE,
+    MAINT_ROLE,
     MIGRATE_ROLE,
     SCHED_ROLE,
     Settings,
@@ -31,6 +32,7 @@ from synapse.platform.settings import (
 __all__ = [
     "APP_ROLE",
     "CONTENT_ROLE",
+    "MAINT_ROLE",
     "MIGRATE_ROLE",
     "SCHED_ROLE",
     "bootstrap_roles",
@@ -54,6 +56,7 @@ _SCHEMA_STATEMENTS = (
     text("SELECT format('GRANT USAGE ON SCHEMA public TO %I', CAST(:app AS text))"),
     text("SELECT format('GRANT USAGE ON SCHEMA public TO %I', CAST(:content AS text))"),
     text("SELECT format('GRANT USAGE ON SCHEMA public TO %I', CAST(:sched AS text))"),
+    text("SELECT format('GRANT USAGE ON SCHEMA public TO %I', CAST(:maint AS text))"),
 )
 
 
@@ -102,17 +105,24 @@ async def bootstrap_roles(settings: Settings) -> None:
         sched = role_login(
             settings.sched_database_url.get_secret_value(), "SCHED_DATABASE_URL", SCHED_ROLE
         )
+    if settings.maint_database_url is None:
+        maint = RoleLogin(name=MAINT_ROLE, password=secrets.token_urlsafe(32))
+    else:
+        maint = role_login(
+            settings.maint_database_url.get_secret_value(), "MAINT_DATABASE_URL", MAINT_ROLE
+        )
     engine = create_async_engine(admin_url, poolclass=NullPool)
     try:
         async with engine.begin() as connection:
             await connection.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS vector")
-            for login in (migrate, app, content, sched):
+            for login in (migrate, app, content, sched, maint):
                 await _upsert_role(connection, login)
             names = {
                 "app": app.name,
                 "migrate": migrate.name,
                 "content": content.name,
                 "sched": sched.name,
+                "maint": maint.name,
             }
             for build in _SCHEMA_STATEMENTS:
                 await _run_built(connection, build, names)

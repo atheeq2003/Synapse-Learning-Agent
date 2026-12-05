@@ -27,6 +27,7 @@ LEARNING_TABLES = {
     "probe_items",
     "tutor_threads",
     "messages",
+    "deletion_tombstones",  # account deletion (0019) goes with the same later migrations
 }
 GRAPH_TABLES = {"concepts", "concept_aliases", "edges", "base_maps", "base_map_nodes"}
 HEAD_TABLES = IDENTITY_TABLES | {
@@ -53,6 +54,7 @@ HEAD_TABLES = IDENTITY_TABLES | {
     "probe_items",
     "tutor_threads",
     "messages",
+    "deletion_tombstones",
 }
 
 
@@ -97,6 +99,7 @@ def test_identity_migration_downgrades_and_upgrades_on_a_fresh_database(stack: S
         redis_url=stack.redis_url,
         content_url=with_database(stack.content_url, name),
         sched_url=with_database(stack.sched_url, name),
+        maint_url=with_database(stack.maint_url, name),
     )
     try:
         asyncio.run(bootstrap_roles(fresh.settings()))

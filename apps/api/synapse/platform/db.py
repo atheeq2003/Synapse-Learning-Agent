@@ -104,6 +104,37 @@ class SchedDatabase:
         await self.engine.dispose()
 
 
+@dataclass(frozen=True, slots=True)
+class MaintUnitOfWork:
+    """One transaction for maintenance on one user's data. Row-level security is scoped to that
+    user exactly as in `user_tx`, so even this role sees no other user's rows."""
+
+    session: AsyncSession
+    scope: UserScope
+
+
+class MaintDatabase:
+    """Connects as `synapse_maint`: deletion, memory reset, export, merge, rescore, seed."""
+
+    def __init__(self, url: str, *, pool_size: int = 2, max_overflow: int = 2) -> None:
+        self.engine: AsyncEngine = create_async_engine(
+            url, pool_size=pool_size, max_overflow=max_overflow, pool_pre_ping=True
+        )
+        self._sessions = async_sessionmaker(self.engine, expire_on_commit=False)
+
+    @asynccontextmanager
+    async def maint_tx(self, user_id: UUID) -> AsyncIterator[MaintUnitOfWork]:
+        """Commit when the body succeeds, roll back and re-raise when it fails."""
+        if not isinstance(user_id, UUID):
+            raise TypeError("maint_tx needs a UUID")
+        async with self._sessions() as session, session.begin():
+            await session.execute(_SCOPE_TO_USER, {"user_id": str(user_id)})
+            yield MaintUnitOfWork(session=session, scope=UserScope(user_id=user_id))
+
+    async def dispose(self) -> None:
+        await self.engine.dispose()
+
+
 class Database:
     def __init__(self, url: str, *, pool_size: int = 5, max_overflow: int = 10) -> None:
         self.engine: AsyncEngine = create_async_engine(
