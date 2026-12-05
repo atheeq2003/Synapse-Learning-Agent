@@ -1,4 +1,6 @@
-import { expect, type Page, type Route, test } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
+
+import { expect, test } from "./fixtures";
 
 // The API is stubbed, stream included: the page's behaviour is under test, not the model. A
 // fixture body is a finished SSE response; the browser reconnects when it ends without map.done,
@@ -49,42 +51,7 @@ function sse(route: Route, text: string, status = 200) {
   });
 }
 
-async function signedInStubs(page: Page) {
-  await page.route("**/v1/me", (route) =>
-    route.fulfill({
-      json: { id: "u1", email: "dana@example.test", email_confirmed: true, created_at: "2026-12-01T00:00:00Z" },
-    }),
-  );
-  await page.route("**/v1/instance", (route) =>
-    route.fulfill({
-      json: {
-        mode: "self_host",
-        oauth_providers: [],
-        flags: {
-          billing: false, budgets: false, byo_keys: false, demo: false, email: false,
-          push: false, reminders: false, require_email_confirmation: false,
-        },
-      },
-    }),
-  );
-  await page.route("**/v1/status", (route) => route.fulfill({ json: { breaker_open: false, resets_at: null } }));
-  await page.route("**/v1/topics/*/probe", (route) => route.fulfill({ json: { status: "preparing", ready_concepts: 0, probe: null } }));
-  // Opening a node or chip opens the tutor: stub its thread too, so a faked session never meets a real 401.
-  await page.route("**/v1/concepts/*/thread", (route) =>
-    route.request().method() === "OPTIONS"
-      ? route.fulfill({ status: 204, headers: { "access-control-allow-origin": route.request().headers().origin ?? "*", "access-control-allow-credentials": "true", "access-control-allow-headers": "content-type, x-synapse-csrf", "access-control-allow-methods": "POST, OPTIONS" } })
-      : route.fulfill({
-          headers: { "access-control-allow-origin": route.request().headers().origin ?? "*", "access-control-allow-credentials": "true" },
-          json: { id: "77777777-7777-4777-8777-777777777777", concept_id: "33333333-3333-4333-8333-333333333333", messages: [{ id: "88888888-8888-4888-8888-888888888888", role: "assistant", content: "Hello", status: "complete", error_code: null, created_at: "2026-12-05T10:00:00Z" }] },
-        }),
-  );
-}
-
 const nodes = (page: Page) => page.getByTestId("concept-node");
-
-test.beforeEach(async ({ page }) => {
-  await signedInStubs(page);
-});
 
 test("a live build grows the map, then settles with Map ready", async ({ page }) => {
   await page.route(STREAM, (route) =>
@@ -122,13 +89,20 @@ test("the toolbar says Building map while nodes arrive and the path rail is a sk
 });
 
 test("a dropped stream shows Reconnecting…, keeps its nodes and adds only the new ones", async ({ page }) => {
+  // The resumed stream is held until the page has been seen reconnecting with its nodes. Without
+  // the hold, the page could finish resuming before an assertion ran: a race on time.
+  let resume!: () => void;
+  const resumeAllowed = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
   let calls = 0;
   await page.route(STREAM, async (route) => {
     calls += 1;
     if (calls === 1) {
-      return sse(route, body([{ id: "1-0", event: node("root", 0) }, { id: "2-0", event: node("a") }], 400));
+      return sse(route, body([{ id: "1-0", event: node("root", 0) }, { id: "2-0", event: node("a") }], 100));
     }
     if (calls === 2) return route.abort("connectionreset");
+    await resumeAllowed;
     // The resume repeats a node it already sent: it must not be added twice.
     return sse(
       route,
@@ -139,6 +113,7 @@ test("a dropped stream shows Reconnecting…, keeps its nodes and adds only the 
 
   await expect(page.getByText("Reconnecting…")).toBeVisible();
   await expect(nodes(page)).toHaveCount(1); // shown nodes stay
+  resume();
   await expect(page.getByTestId("map-toolbar")).toContainText("3 concepts");
   await expect(nodes(page)).toHaveCount(2);
 });

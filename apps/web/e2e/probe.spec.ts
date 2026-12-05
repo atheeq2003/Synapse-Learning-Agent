@@ -1,4 +1,6 @@
-import { expect, type Page, type Route, test } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
+
+import { expect, test } from "./fixtures";
 
 // The API is stubbed: the probe offer, the check card and the map's prune and unfold motion are
 // under test, not the model. The map is a chain a -> b -> c -> root; the probe asks about c first.
@@ -66,19 +68,6 @@ const probe = (items: object[], status = "active") => ({ id: PROBE, topic_id: TO
 
 async function stubs(page: Page) {
   pruned = false;
-  await page.route("**/v1/me", (route) =>
-    route.fulfill({ json: { id: "u1", email: "dana@example.test", email_confirmed: true, created_at: "2026-12-01T00:00:00Z" } }),
-  );
-  await page.route("**/v1/instance", (route) =>
-    route.fulfill({
-      json: {
-        mode: "self_host",
-        oauth_providers: [],
-        flags: { billing: false, budgets: false, byo_keys: false, demo: false, email: false, push: false, reminders: false, require_email_confirmation: false },
-      },
-    }),
-  );
-  await page.route("**/v1/status", (route) => route.fulfill({ json: { breaker_open: false, resets_at: null } }));
   await page.route(STREAM, sse);
 }
 

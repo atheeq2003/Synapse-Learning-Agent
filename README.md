@@ -146,6 +146,8 @@ To run the Playwright specs (`npm run e2e`), set these up first:
   session cookie is scoped to the host name:
   `NEXT_PUBLIC_API_BASE_URL=http://localhost:8000 npm run build`. Then `npm run e2e`.
 
+Specs that fake the API need no real one; [apps/web/e2e/README.md](apps/web/e2e/README.md) explains the shared fixture.
+
 ### Logs, traces and errors
 
 The API writes one JSON object per line to stdout. Every line has `ts` (UTC), `level`, `event`,

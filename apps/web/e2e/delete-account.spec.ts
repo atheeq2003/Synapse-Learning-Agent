@@ -1,28 +1,9 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
-// Every API call the page makes is stubbed, so no account is touched and nothing is deleted.
-const ME = {
-  id: "00000000-0000-7000-8000-000000000001",
-  email: "dana@example.test",
-  email_confirmed: true,
-  created_at: "2026-12-01T10:00:00Z",
-};
-const INSTANCE = {
-  mode: "self_host",
-  oauth_providers: [],
-  flags: {
-    budgets: false,
-    demo: false,
-    byo_keys: false,
-    email: false,
-    require_email_confirmation: false,
-    reminders: false,
-    push: false,
-    billing: false,
-  },
-};
-const STATUS = { breaker_open: false, resets_at: "2026-12-06T00:00:00Z" };
+import { expect, ME, test } from "./fixtures";
+
+// Every API call the page makes is stubbed (see fixtures.ts), so no account is touched and nothing is deleted.
 const MESSAGE = "Your account is being deleted. This finishes within 24 hours.";
 
 type Calls = { deletions: unknown[] };
@@ -34,10 +15,6 @@ async function stubApi(
 ): Promise<Calls> {
   const calls: Calls = { deletions: [] };
   let deleted = false;
-  await page.route("**/v1/instance", (route) =>
-    route.fulfill({ json: INSTANCE }),
-  );
-  await page.route("**/v1/status", (route) => route.fulfill({ json: STATUS }));
   await page.route("**/v1/me", (route) =>
     deleted
       ? route.fulfill({
@@ -129,8 +106,12 @@ test("the settings list links to the page", async ({ page }) => {
 test("signing in during the window shows the same message", async ({
   page,
 }) => {
-  await page.route("**/v1/instance", (route) =>
-    route.fulfill({ json: INSTANCE }),
+  await page.route("**/v1/me", (route) =>
+    route.fulfill({
+      status: 401,
+      contentType: "application/problem+json",
+      json: { type: "about:blank", title: "Unauthorized", status: 401, code: "not_authenticated" },
+    }),
   );
   await page.route("**/v1/auth/sign-in", (route) =>
     route.fulfill({
