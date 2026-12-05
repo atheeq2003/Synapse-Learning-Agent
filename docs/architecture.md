@@ -13,6 +13,10 @@ tested code decides everything else: cycle checks, learning-path order, pruning,
 concept states (Unknown, Learning, Learned, Fading) and spaced-repetition schedules. No LLM output
 schema has a field for a state, a score or a due date. See [ADR 0002](adr/0002-code-decides-mastery.md).
 
+The same rule holds for the agent layer planned for v0.6: agents may choose which read-only tools to
+look at, but they only propose. Code validates every proposal and writes all state.
+See [ADR 0013](adr/0013-agent-layer.md).
+
 ## Shape of the system
 
 The backend is a **modular monolith**: one Python codebase, deployed as an `api` process, `worker`
@@ -33,7 +37,8 @@ mastery logic fully unit- and property-testable. See [ADR 0001](adr/0001-modular
 | Platform | `apps/api/synapse/platform/` | LLM gateway, embedder, database, Redis, telemetry, settings. |
 | Jobs and CLI | `<module>/jobs.py`, `cli/` | Thin Celery tasks and operator commands that call module services. |
 
-Modules: `identity`, `graph`, `learning`, `tutor`, `memory`, `budget`, `audit` and `platform`.
+Modules: `identity`, `graph`, `learning`, `tutor`, `memory`, `budget`, `audit` and `platform`, plus
+`agents` from v0.6.
 A module reads only its own tables; other modules call its service functions. Import rules are
 enforced in CI.
 
@@ -56,7 +61,7 @@ flowchart LR
   subgraph synapse["Synapse instance"]
     web["Web app<br/>Next.js"]
     api["API<br/>FastAPI + SSE"]
-    worker["Workers<br/>Celery: map, default"]
+    worker["Workers<br/>Celery: map, default, agent"]
     beat["Beat<br/>scheduler"]
     pg[("Postgres 18<br/>+ pgvector")]
     redis[("Redis<br/>broker, streams, rate limits")]
@@ -104,6 +109,10 @@ flowchart LR
 - **LangGraph, for one flow only:** the relate planner, whose steps branch and retry, is a
   LangGraph state graph. Its nodes still call the gateway, and code makes the final call. Every
   other LLM flow is a plain async pipeline. [ADR 0012](adr/0012-langgraph-relate-planner.md)
+- **An agent layer (from v0.6):** a supervisor routes a request to a map, tutor or planner agent.
+  Each runs a short bounded loop through the gateway's `step` method, with a closed list of
+  read-only tools and hard limits on steps, cost and time. Agents propose; code validates and
+  writes. No agent framework. [ADR 0013](adr/0013-agent-layer.md)
 - **Prompts** are versioned files in git, and every generated artifact records its prompt version
   and model.
 
@@ -125,6 +134,9 @@ erDiagram
   users ||--o{ check_answers : submits
   users ||--o{ exports : requests
   users ||--o{ relate_plans : has
+  users ||--o{ agent_runs : starts
+  agent_runs ||--o{ agent_steps : records
+  agent_runs ||--o| study_plans : proposes
   users ||--|| budget_accounts : has
   budget_accounts ||--o{ budget_ledger : records
   users ||--o{ audit_events : "actor of"
@@ -245,6 +257,31 @@ flowchart TD
   store --> tutor["Tutor stream reads the plan"]
 ```
 
+## Flow: agent run (from v0.6)
+
+A learner asks in plain words. A supervisor picks a route from a closed list, and each specialist
+runs a bounded loop of read-only tool calls. Code checks every result and writes the state. The run
+is a background job whose steps stream to the browser.
+
+```mermaid
+flowchart TD
+  ask["Learner asks"] --> row["agent_runs row<br/>reserve worst-case cost"]
+  row --> job["Worker job on the agent queue"]
+  job --> sup["Supervisor (small model)<br/>returns a route from a closed list"]
+  sup -->|"not a legal route"| stop["Stopped: unroutable"]
+  sup --> spec["Specialist: map, tutor or planner"]
+  spec --> loop{"Bounded loop<br/>(steps, cost, time, repeats)"}
+  loop -->|"tool call"| tool["Read-only tool<br/>over a module's public service"]
+  tool --> loop
+  loop -->|"final answer"| check["Code validates the proposal<br/>and stores it"]
+  loop -->|"a limit is hit"| partial["Stopped with a reason<br/>and the last valid partial result"]
+  check --> next{"Next specialist in the chain?"}
+  next -->|"yes"| spec
+  next -->|"no"| done["Result shown, cost settled"]
+  partial --> done
+  job -.->|"each step"| stream["Redis Stream and SSE<br/>the learner sees the steps"]
+```
+
 ## Observability
 
 One trace id ties the browser, API, background job, database and LLM call together. No personal
@@ -282,6 +319,8 @@ flowchart LR
 | Non-LLM API requests | p95 < 300 ms |
 | Hosted availability | 99.5% per month |
 | Memory extraction lag | p95 < 2 min |
+| Agent run: route shown (from v0.6) | p95 < 3 s |
+| Agent run complete (from v0.6) | p95 < 60 s |
 
 ## Deployment
 
@@ -391,6 +430,7 @@ synapse/
         learning/           # evidence, mastery, states, FSRS, checks
         tutor/              # threads, messages, relate
         memory/             # learning memory, export, deletion
+        agents/             # supervisor and specialist agents, read-only tools (from v0.6)
         budget/             # LLM budgets and circuit breaker
         audit/              # audit and access log
         platform/           # LLM gateway, embedder, DB, Redis, telemetry, settings
@@ -401,7 +441,7 @@ synapse/
   packages/
     api-client/             # generated from OpenAPI
   evals/                    # LLM evaluation suite
-  config/                   # mastery, budgets, limits, prices
+  config/                   # mastery, budgets, limits, prices, agents
   infra/
     compose/                # Docker Compose and Caddy
     grafana/dashboards/     # SLO dashboard
