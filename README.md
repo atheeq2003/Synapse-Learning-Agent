@@ -89,7 +89,7 @@ Run these in `apps/api`:
 
 ```sh
 docker compose -f ../../infra/compose/compose.dev.yml up -d --wait
-uv run --env-file ../../.env synapse roles bootstrap    # creates synapse_app and synapse_migrate
+uv run --env-file ../../.env synapse roles bootstrap    # creates the database roles
 uv run --env-file ../../.env alembic upgrade head       # runs migrations as synapse_migrate
 ```
 
@@ -108,6 +108,43 @@ uv run --env-file ../../.env python -m synapse
 
 `GET /livez` says the API process is up; `GET /readyz` returns 200 only when Postgres, Redis and the
 database schema (migrated to the latest revision) are all ready, and 503 otherwise.
+
+### First-time local setup, the worker and browser tests
+
+This is the whole path from a fresh clone to a running app and a passing e2e run. Run the `uv`
+commands in `apps/api` and the `npm` commands at the repository root.
+
+1. **Start Postgres and Redis.** `docker compose -f ../../infra/compose/compose.dev.yml up -d --wait`
+2. **Fill in `.env`** (copy `.env.example`). The database roles need five URLs, one per role, each
+   with a password you choose: `DATABASE_URL`, `MIGRATE_DATABASE_URL`, `CONTENT_DATABASE_URL`,
+   `SCHED_DATABASE_URL` and `MAINT_DATABASE_URL`. `ADMIN_DATABASE_URL` (the superuser) is needed
+   only for the next step. Also set `USER_REF_SECRET`, and `COOKIE_SECURE=false` for plain-HTTP
+   local use.
+3. **Create the roles and the schema.**
+   `uv run --env-file ../../.env synapse roles bootstrap`, then remove `ADMIN_DATABASE_URL` from
+   `.env`, then `uv run --env-file ../../.env alembic upgrade head`.
+4. **Start the API:** `uv run --env-file ../../.env python -m synapse`.
+5. **Start the worker.** Map builds, question fills, grading, budget sweeps and account deletion
+   run there. Use three terminals (the `beat` one must be a single process):
+
+   ```sh
+   uv run --env-file ../../.env celery -A synapse.worker.app worker -Q map -c 1 -l info
+   uv run --env-file ../../.env celery -A synapse.worker.app worker -Q default -l info
+   uv run --env-file ../../.env celery -A synapse.worker.app beat -l info
+   ```
+
+6. **Start the web app:** `npm run dev` (http://localhost:3000).
+
+To run the Playwright specs (`npm run e2e`), set these up first:
+
+- Start the API with `LIMITS_FILE=tests/integration/lenient_limits.yaml` so ordinary specs stay
+  clear of the rate limits. If `.env` has a line `LIMITS_FILE=` with nothing after it, that empty
+  value overrides one you exported in your shell; delete the line or put the path in `.env`.
+- Configure no OAuth providers (leave the `GITHUB_*` and `GOOGLE_*` settings empty), turn email
+  off (`FEATURE_EMAIL` empty or false on `self_host`) and set `WEB_BASE_URL=http://localhost:3000`.
+- Build the web app with the API address, using `localhost` and not `127.0.0.1`, because the
+  session cookie is scoped to the host name:
+  `NEXT_PUBLIC_API_BASE_URL=http://localhost:8000 npm run build`. Then `npm run e2e`.
 
 ### Logs, traces and errors
 
