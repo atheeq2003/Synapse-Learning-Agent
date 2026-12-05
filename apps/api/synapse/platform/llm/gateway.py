@@ -153,6 +153,8 @@ class _Call:
 
     def fail(self, error: BaseException, usage: Usage | None = None) -> BaseException:
         """Record the failure; return what to raise: `error`, or a text-free stand-in for it."""
+        if isinstance(error, TimeoutError):
+            error = LlmProviderError("timeout")  # the deadline, or a provider's own timeout
         if usage is None and isinstance(error, LlmProviderError):
             usage = error.usage  # answered and billed, but unusable
         if isinstance(error, LlmError):
@@ -229,13 +231,22 @@ class LlmGateway:
         recorder: Recorder,
         trace_text: bool,
         budget: BudgetPort | None = None,
+        deadline_seconds: float | None = None,
     ) -> None:
+        self.deadline_seconds = deadline_seconds
         self.config = config
         self.prompts = prompts
         self.adapters = adapters
         self.recorder = recorder
         self.trace_text = trace_text
         self.budget = budget
+
+    async def flush(self) -> None:
+        """Send what the recorder still holds. Call it as the process ends; it never raises."""
+        try:
+            await asyncio.to_thread(self.recorder.flush)
+        except Exception as error:
+            log.warning("llm_flush_failed", error_type=type(error).__name__)
 
     async def generate(
         self,
@@ -252,7 +263,8 @@ class LlmGateway:
             prompt_id, variables, messages, role, user_ref, user_id, shared
         )
         try:
-            completion = await adapter.complete(call.request)
+            async with asyncio.timeout(self.deadline_seconds):
+                completion = await adapter.complete(call.request)
         except BaseException as error:
             failure = call.fail(error)
             await call.close_budget()
@@ -278,10 +290,22 @@ class LlmGateway:
         parts: list[str] = []
         usage: Usage | None = None
         try:
+            # One deadline for the whole stream. It guards each wait for the provider, never a
+            # `yield`, so a slow consumer cannot have a timeout land in its own task.
+            deadline_at = (
+                None
+                if self.deadline_seconds is None
+                else asyncio.get_running_loop().time() + self.deadline_seconds
+            )
             # Closed with this generator, so an early exit also closes the provider's stream.
             async with aclosing(adapter.stream(call.request)) as chunks:
                 try:
-                    async for chunk in chunks:
+                    while True:
+                        try:
+                            async with asyncio.timeout_at(deadline_at):
+                                chunk = await anext(chunks)
+                        except StopAsyncIteration:
+                            break
                         if chunk.text:
                             parts.append(chunk.text)
                             yield StreamPiece(text=chunk.text)
@@ -290,7 +314,7 @@ class LlmGateway:
                 except GeneratorExit:
                     # The consumer left early, but the provider bills what it generated: read
                     # on for the final usage so the generation records tokens and cost.
-                    usage = await _drain_usage(chunks, usage)
+                    usage = await _drain_usage(chunks, usage, deadline_at)
                     raise
             if usage is None:
                 raise LlmOutputInvalid("stream ended without usage")
@@ -322,7 +346,8 @@ class LlmGateway:
         try:
             if call.prompt.output_model() is not model:
                 raise LlmPromptError(f"{prompt_id}: output schema is not {model.__name__}")
-            completion = await adapter.complete(call.request)
+            async with asyncio.timeout(self.deadline_seconds):
+                completion = await adapter.complete(call.request)
             usage = completion.usage
             value = _parse(model, completion.text)
         except BaseException as error:
@@ -405,12 +430,16 @@ def _safe_place(loc: tuple[int | str, ...]) -> str:
     return ".".join(kept)
 
 
-async def _drain_usage(chunks: AsyncGenerator[Chunk], usage: Usage | None) -> Usage | None:
-    """Read a provider stream to its end for the usage it reports; a failure keeps what we had."""
+async def _drain_usage(
+    chunks: AsyncGenerator[Chunk], usage: Usage | None, deadline_at: float | None
+) -> Usage | None:
+    """Read a provider stream to its end for the usage it reports, within the call's deadline;
+    a failure or the deadline keeps what we had."""
     try:
-        async for chunk in chunks:
-            if chunk.usage is not None:
-                usage = chunk.usage
+        async with asyncio.timeout_at(deadline_at):
+            async for chunk in chunks:
+                if chunk.usage is not None:
+                    usage = chunk.usage
     except Exception:  # the call is already ending; usage is best effort
         return usage
     return usage
@@ -434,4 +463,5 @@ def build_gateway(
         recorder=build_recorder(settings),
         trace_text=settings.llm_text_traced(),
         budget=budget,
+        deadline_seconds=settings.llm_call_deadline_seconds,
     )

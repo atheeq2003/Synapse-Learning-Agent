@@ -595,6 +595,18 @@ def test_sched_url_is_optional_and_map_limits_have_defaults(env: pytest.MonkeyPa
     assert (settings.map_max_depth, settings.map_max_nodes) == (2, 10)
 
 
+def test_the_llm_call_deadline_has_a_default_and_stays_under_the_reservation_lifetime(
+    env: pytest.MonkeyPatch,
+) -> None:
+    assert load_settings().llm_call_deadline_seconds == 300
+    env.setenv("LLM_CALL_DEADLINE_SECONDS", "60")
+    assert load_settings().llm_call_deadline_seconds == 60
+    for bad in ("900", "5"):  # 900 s is how long a budget reservation lives
+        env.setenv("LLM_CALL_DEADLINE_SECONDS", bad)
+        with pytest.raises(SettingsError):
+            load_settings()
+
+
 @pytest.mark.parametrize(
     ("name", "value"),
     [

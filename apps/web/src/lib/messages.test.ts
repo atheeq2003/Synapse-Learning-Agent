@@ -66,6 +66,11 @@ test("a budget that would be exceeded offers a key or self-hosting", () => {
   });
 });
 
+test("an open breaker or a used-up map allowance has no toast: the screen words it", () => {
+  expect(toastFor(fail("breaker_open"))).toBeNull();
+  expect(toastFor(fail("map_allowance_exceeded"))).toBeNull();
+});
+
 test("other failures have no toast, and the new codes have screen text", () => {
   expect(toastFor(fail("validation_failed"))).toBeNull();
   expect(failureText(fail("breaker_open"))).toMatch(/spending limit/);

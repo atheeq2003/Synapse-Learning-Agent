@@ -92,6 +92,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        await app.state.gateway.flush()
         if mailer is not None:
             await mailer.aclose()
         await redis.aclose()

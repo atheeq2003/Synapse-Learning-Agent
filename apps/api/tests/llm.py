@@ -100,6 +100,8 @@ class FakeRecorder:
     """Keeps every generation in memory."""
 
     generations: list[FakeGeneration] = field(default_factory=list)
+    flushes: int = 0
+    flush_error: Exception | None = None
 
     def start(self, info: CallInfo) -> Generation:
         generation = FakeGeneration(info)
@@ -107,7 +109,9 @@ class FakeRecorder:
         return generation
 
     def flush(self) -> None:
-        return None
+        self.flushes += 1
+        if self.flush_error is not None:
+            raise self.flush_error
 
     @property
     def only(self) -> FakeGeneration:
@@ -124,6 +128,7 @@ def gateway(
     *,
     trace_text: bool = False,
     budget: object | None = None,
+    deadline_seconds: float | None = None,
 ) -> LlmGateway:
     return LlmGateway(
         config=config(),
@@ -132,6 +137,7 @@ def gateway(
         recorder=recorder,
         trace_text=trace_text,
         budget=budget,  # type: ignore[arg-type]
+        deadline_seconds=deadline_seconds,
     )
 
 

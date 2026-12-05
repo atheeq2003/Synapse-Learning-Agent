@@ -96,6 +96,9 @@ class Settings(BaseSettings):
     map_max_nodes: int = Field(default=40, ge=2, le=200)
     # A build that has not finished by then fails (it holds the topic's one build slot).
     map_build_timeout_seconds: int = Field(default=600, ge=10, le=3600)
+    # One deadline for a whole LLM call, retries included. Kept under the 900 s a budget
+    # reservation lives, so a call that times out has released its hold before the sweeper does.
+    llm_call_deadline_seconds: int = Field(default=300, ge=10, le=840)
     # Where the baked-in embedding model files live (set in the image); unset: fastembed default.
     embedding_cache_dir: str | None = None
     redis_url: SecretStr

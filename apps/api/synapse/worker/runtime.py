@@ -17,6 +17,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 from sqlalchemy.exc import OperationalError
 
+from synapse.budget import service as budget_service
 from synapse.budget.config import load_budget_config
 from synapse.budget.service import Budgeter
 from synapse.graph.mapbuild import MapBuilder, sweep_expired
@@ -38,6 +39,7 @@ from synapse.platform.llm.langfuse import build_eraser
 from synapse.platform.settings import Settings, load_settings
 from synapse.platform.telemetry import configure_telemetry, instrument_engine
 from synapse.tutor.service import sweep_stale
+from synapse.worker.sweeps import every_minute_isolated
 
 # Infrastructure that may be back in a moment. Anything else is a bug and goes to Sentry.
 TRANSIENT: tuple[type[Exception], ...] = (
@@ -85,11 +87,10 @@ class Runtime:
         for engine in (database.engine, content_db.engine, sched_db.engine, maint_db.engine):
             instrument_engine(engine.sync_engine)
         redis = Redis.from_url(settings.redis_url.get_secret_value())
-        budget = (
-            Budgeter(database, load_budget_config(settings.budgets_file), _now)
-            if settings.flags().budgets
-            else None
+        budget_config = (
+            load_budget_config(settings.budgets_file) if settings.flags().budgets else None
         )
+        budget = Budgeter(database, budget_config, _now) if budget_config is not None else None
         gateway = build_gateway(settings, budget=budget)
         concepts = ConceptWriter(
             content_db, FastEmbedder(settings.embedding_cache_dir), gateway, _now
@@ -143,7 +144,17 @@ class Runtime:
                 request_id=None,
             )
 
+        release_expired: Callable[[datetime], Awaitable[int]] | None = None
+        if budget_config is not None:
+            config = budget_config
+
+            async def release_expired(now: datetime) -> int:
+                return await budget_service.sweep(database, now=now, config=config)
+
+        sweep_budget = every_minute_isolated(release_expired)
+
         async def sweep(now: datetime) -> int:
+            released = await sweep_budget(now)
             maps = await sweep_expired(
                 sched_db=sched_db, content_db=content_db, redis=redis, now=now
             )
@@ -155,9 +166,10 @@ class Runtime:
             resent = await memory.sweep_deletions(
                 sched_db=sched_db, claim=claim_resend, dispatch=send_deletion, now=now
             )
-            return maps + fills + grades + replies + resent
+            return released + maps + fills + grades + replies + resent
 
         async def close() -> None:
+            await gateway.flush()
             await redis.aclose()
             publisher.close()
             for db in (database, content_db, sched_db, maint_db):
@@ -173,6 +185,14 @@ class Runtime:
 
 
 _runtime: Runtime | None = None
+
+
+def shutdown_runtime() -> None:
+    """End the process's runtime, if one was made: send pending LLM traces, close connections."""
+    global _runtime
+    runtime, _runtime = _runtime, None
+    if runtime is not None:
+        runtime.shutdown()
 
 
 def get_runtime() -> Runtime:

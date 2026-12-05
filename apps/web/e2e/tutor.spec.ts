@@ -1,5 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, type Route, test } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
+
+import { expect, test } from "./fixtures";
 
 // The API is stubbed (every call the page makes, including the probe offer, so a faked session never
 // reaches a real 401): the tutor panel is under test, not the model.
@@ -94,16 +96,6 @@ async function stubs(page: Page) {
   answer = ANSWER;
   const json = (route: Route, body: object) => route.fulfill({ json: body, headers: cors(route) });
   const options = (route: Route) => route.fulfill({ status: 204, headers: cors(route) });
-  await page.route("**/v1/me", (route) => json(route, { id: "u1", email: "dana@example.test", email_confirmed: true, created_at: "2026-12-01T00:00:00Z" }));
-  await page.route("**/v1/instance", (route) =>
-    json(route, {
-      mode: "self_host",
-      oauth_providers: [],
-      flags: { billing: false, budgets: false, byo_keys: false, demo: false, email: false, push: false, reminders: false, require_email_confirmation: false },
-    }),
-  );
-  await page.route("**/v1/status", (route) => json(route, { breaker_open: false, resets_at: null }));
-  await page.route("**/v1/topics/*/probe", (route) => json(route, { status: "preparing", ready_concepts: 0, probe: null }));
   await page.route(STREAM, sse);
   // The Conditionals concept already has a finished thread; Loops starts empty, so opening it asks for the first explanation.
   await page.route("**/v1/concepts/*/thread", (route) => {

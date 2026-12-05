@@ -38,7 +38,7 @@ const BY_CODE: Record<string, string> = {
   probe_not_ready: "The check is not ready yet. Try again in a moment.",
 };
 
-/** A short message with optional actions, for the toast host (UX-DR33). */
+/** A short message with optional actions, for the toast host. */
 export type Toast = { message: string; actions: readonly string[] };
 
 export const BUDGET_EXCEEDED_ACTIONS = ["Add your own key", "Self-host"] as const;

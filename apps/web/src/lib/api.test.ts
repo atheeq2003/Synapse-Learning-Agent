@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { createWebApi, readBrowserCookie } from "./api";
+import { clearToasts, getToasts } from "./toast";
 
 function problem(status: number, code: string, headers: Record<string, string> = {}) {
   return new Response(
@@ -28,7 +29,34 @@ function setup(respond: (request: Request) => Response, cookies: Record<string, 
   return { api, redirect, requests };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  clearToasts();
+});
+
+describe("toasts from the shared error path", () => {
+  test("a 429 shows a toast with the wait", async () => {
+    const { api } = setup(() => problem(429, "rate_limited", { "Retry-After": "7" }));
+    await api.status();
+    expect(getToasts().map((t) => t.message)).toEqual(["Too many requests. Try again in 7 s."]);
+  });
+
+  test("a budget refusal shows a toast, an open breaker does not", async () => {
+    const { api } = setup(() => problem(402, "budget_exceeded"));
+    await api.status();
+    expect(getToasts()[0]?.message).toBe("This month's budget would be exceeded.");
+    clearToasts();
+    const second = setup(() => problem(503, "breaker_open"));
+    await second.api.status();
+    expect(getToasts()).toEqual([]);
+  });
+
+  test("other failures and successes show none", async () => {
+    const { api } = setup(() => problem(404, "not_found"));
+    await api.status();
+    expect(getToasts()).toEqual([]);
+  });
+});
 
 describe("CSRF header", () => {
   test("is sent on unsafe requests", async () => {
