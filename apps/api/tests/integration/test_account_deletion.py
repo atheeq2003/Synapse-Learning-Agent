@@ -126,14 +126,26 @@ def seed(api: Api, user: User) -> None:
         c=concept,
     )
     for role in ("user", "assistant"):
+        message = uuid4()
         api.owner(
             "INSERT INTO messages (id, thread_id, user_id, role, content, status, created_at,"
             " updated_at) VALUES (:id, :t, :u, :r, 'text', 'complete', now(), now())",
-            id=uuid4(),
+            id=message,
             t=thread,
             u=uid,
             r=role,
         )
+    api.owner(
+        "INSERT INTO episodic_entries (id, user_id, kind, concept_id, thread_id, message_id,"
+        " payload, idempotency_key, created_at) VALUES (:id, :u, 'rating', :c, :t, :m,"
+        ' \'{"rating": "helpful", "block_id": null}\', :k, now())',
+        id=uuid4(),
+        u=uid,
+        c=concept,
+        t=thread,
+        m=message,
+        k=uuid4().hex,
+    )
     api.owner(
         "INSERT INTO pending_grades (id, user_id, question_id, concept_id, answer_text,"
         " idempotency_key, status, next_attempt_at, created_at)"

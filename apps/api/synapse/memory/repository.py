@@ -5,6 +5,7 @@ The table and column names come only from the registry (checked to be plain iden
 from input.
 """
 
+import json
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Final
@@ -37,6 +38,28 @@ _PENDING: Final = text(
     """
     SELECT user_id FROM pending_deletions WHERE deletion_requested_at < :cutoff
     ORDER BY deletion_requested_at LIMIT :limit
+    """
+)
+_INSERT_RATING: Final = text(
+    """
+    INSERT INTO episodic_entries
+        (id, user_id, kind, concept_id, thread_id, message_id, payload, idempotency_key, created_at)
+    VALUES (:id, :user_id, 'rating', :concept_id, :thread_id, :message_id,
+            CAST(:payload AS jsonb), :key, :now)
+    ON CONFLICT (user_id, idempotency_key) DO NOTHING
+    """
+)
+_RATING_BY_KEY: Final = text(
+    """
+    SELECT message_id, payload, created_at FROM episodic_entries
+    WHERE user_id = :user_id AND idempotency_key = :key AND kind = 'rating'
+    """
+)
+_RATINGS_OF_THREAD: Final = text(
+    """
+    SELECT message_id, payload, created_at FROM episodic_entries
+    WHERE user_id = :user_id AND thread_id = :thread_id AND kind = 'rating'
+    ORDER BY created_at, id
     """
 )
 _ADVISORY_LOCK: Final = text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))")
@@ -95,3 +118,65 @@ async def pending_ids(session: AsyncSession, cutoff: datetime, limit: int) -> li
     """Ids of accounts `deleting` since before `cutoff` (the sweeper's id-only view)."""
     result = await session.execute(_PENDING, {"cutoff": cutoff, "limit": limit})
     return [row.user_id for row in result]
+
+
+@dataclass(frozen=True, slots=True)
+class RatingRow:
+    message_id: UUID
+    block_id: str | None
+    helpful: bool
+    created_at: datetime
+
+
+def _rating(message_id: UUID, payload: object, created_at: datetime) -> RatingRow | None:
+    """A stored rating, or None when the payload is not one (the table is general)."""
+    if not isinstance(payload, dict):
+        return None
+    block = payload.get("block_id")
+    value = payload.get("rating")
+    if value not in ("helpful", "not_helpful") or not (block is None or isinstance(block, str)):
+        return None
+    return RatingRow(message_id, block, value == "helpful", created_at)
+
+
+async def insert_rating(
+    session: AsyncSession,
+    *,
+    entry_id: UUID,
+    user_id: UUID,
+    concept_id: UUID,
+    thread_id: UUID,
+    message_id: UUID,
+    helpful: bool,
+    block_id: str | None,
+    key: str,
+    now: datetime,
+) -> None:
+    payload = json.dumps({"rating": "helpful" if helpful else "not_helpful", "block_id": block_id})
+    await session.execute(
+        _INSERT_RATING,
+        {
+            "id": entry_id,
+            "user_id": user_id,
+            "concept_id": concept_id,
+            "thread_id": thread_id,
+            "message_id": message_id,
+            "payload": payload,
+            "key": key,
+            "now": now,
+        },
+    )
+
+
+async def rating_by_key(session: AsyncSession, user_id: UUID, key: str) -> RatingRow | None:
+    row = (await session.execute(_RATING_BY_KEY, {"user_id": user_id, "key": key})).one_or_none()
+    return None if row is None else _rating(row.message_id, row.payload, row.created_at)
+
+
+async def ratings_of_thread(
+    session: AsyncSession, user_id: UUID, thread_id: UUID
+) -> list[RatingRow]:
+    """The caller's ratings in a thread, oldest first."""
+    result = await session.execute(_RATINGS_OF_THREAD, {"user_id": user_id, "thread_id": thread_id})
+    rows = (_rating(r.message_id, r.payload, r.created_at) for r in result)
+    return [row for row in rows if row is not None]
