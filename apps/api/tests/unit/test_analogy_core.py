@@ -120,3 +120,13 @@ def test_only_the_rated_message_loses_its_block() -> None:
     assert "washing machine" in out[1].content
     assert out[2].content == MESSAGE
     assert out[0] == turns[0]
+
+
+def test_the_prompt_asks_for_the_marker_the_parser_reads() -> None:
+    from pathlib import Path
+
+    import synapse.prompts
+
+    text = (Path(synapse.prompts.__file__).parent / "tutor_reply" / "v3.md").read_text("utf-8")
+    assert "```analogy:ID" in text
+    assert find_blocks("```analogy:record-player\nx\n```")[0].id == "record-player"

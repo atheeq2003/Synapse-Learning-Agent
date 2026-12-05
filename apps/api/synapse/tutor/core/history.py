@@ -56,7 +56,7 @@ def without_unhelpful(turns: Sequence[Turn], hidden: Mapping[UUID, frozenset[str
     """The turns with each analogy block in `hidden` removed from its tutor message."""
     return [
         replace(turn, content=remove_blocks(turn.content, hidden[turn.message_id]))
-        if turn.role == "assistant" and turn.message_id in hidden
+        if turn.role == "assistant" and turn.message_id is not None and turn.message_id in hidden
         else turn
         for turn in turns
     ]

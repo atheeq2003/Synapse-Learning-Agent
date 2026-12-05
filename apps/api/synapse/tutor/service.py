@@ -31,7 +31,7 @@ from synapse.tutor.errors import RetryNotPossibleError, StreamInProgressError
 log = structlog.get_logger("synapse.tutor")
 tracer = trace.get_tracer("synapse.tutor")
 
-PROMPT_ID: Final = "tutor_reply@v2"
+PROMPT_ID: Final = "tutor_reply@v3"
 SWEEP_BATCH: Final = 50
 _STALE: Final = timedelta(seconds=core.STALE_AFTER_SECONDS)
 
