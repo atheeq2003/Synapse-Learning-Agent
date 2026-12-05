@@ -110,21 +110,25 @@ async def _level(uow: UnitOfWork, concept_id: UUID, name: str, *, now: datetime)
     prerequisite (only through `learning.states_for`) and the open misconceptions on them. Runs
     in `begin_reply`'s short transaction and reads only the caller's own rows."""
     with tracer.start_as_current_span("tutor.build_level"):
-        direct = sorted((await graph.prerequisites_of(uow.session, concept_id)).get(concept_id, ()))
+        # The stored id may be one that was merged into another concept since: work on the
+        # surviving one. The edges may name merged ids too, so resolve and de-duplicate them
+        # before anything is read; the names come in one read, not one per prerequisite.
+        concept_id = await graph.resolve_concept(uow.session, concept_id)
+        edges = await graph.prerequisites_of(uow.session, concept_id)
+        resolved = await graph.resolve_many(uow.session, sorted(edges.get(concept_id, ())))
+        direct = sorted({survivor for survivor in resolved.values() if survivor != concept_id})
+        names = await graph.concept_names(uow.session, direct)
+        direct = [prerequisite_id for prerequisite_id in direct if prerequisite_id in names]
         states = await learning.states_for(uow, direct, now=now) if direct else {}
         flags = await learning.open_misconceptions(uow, direct)
-        prerequisites = []
-        for prerequisite_id in direct:
-            words = await graph.concept_words(uow.session, prerequisite_id)
-            if words is None:  # the concept is gone: nothing to say about it
-                continue
-            prerequisites.append(
-                level_core.Prerequisite(
-                    words[0],
-                    "known" if states[prerequisite_id] == "known" else "unknown",
-                    flags.get(prerequisite_id, ()),
-                )
+        prerequisites = [
+            level_core.Prerequisite(
+                names[prerequisite_id],
+                "known" if states[prerequisite_id] == "known" else "unknown",
+                flags.get(prerequisite_id, ()),
             )
+            for prerequisite_id in direct
+        ]
         calibration = await graph.calibration_for(uow, concept_id)
         return level_core.build_level(name, calibration, prerequisites)
 

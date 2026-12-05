@@ -7,7 +7,7 @@ the plain functions below take the unit of work and never commit.
 """
 
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Final, Literal
@@ -85,6 +85,22 @@ class ConceptRef:
 async def resolve_concept(session: AsyncSession, concept_id: UUID) -> UUID:
     """Follow aliases to the surviving concept id. Every read of a stored id goes through this."""
     return resolve(await repository.alias_chain(session, concept_id), concept_id)
+
+
+async def resolve_many(session: AsyncSession, concept_ids: Sequence[UUID]) -> dict[UUID, UUID]:
+    """Each id mapped to the concept it resolves to, in one read. Every id is in the result."""
+    ids = list(dict.fromkeys(concept_ids))
+    if not ids:
+        return {}
+    chain = await repository.alias_chains(session, ids)
+    return {concept_id: resolve(chain, concept_id) for concept_id in ids}
+
+
+async def concept_names(session: AsyncSession, concept_ids: Sequence[UUID]) -> dict[UUID, str]:
+    """The names of concepts that are already resolved ids, in one read. A missing one is left
+    out."""
+    ids = list(dict.fromkeys(concept_ids))
+    return await repository.concept_names(session, ids) if ids else {}
 
 
 async def concept_words(session: AsyncSession, concept_id: UUID) -> tuple[str, str] | None:

@@ -93,7 +93,7 @@ _DUE: Final = text(
 # costs one bounded read.
 _GRADED_POINTS: Final = text(
     """
-    SELECT concept_id, grade FROM check_answers
+    SELECT concept_id, question_id, grade FROM check_answers
     WHERE user_id = :user_id AND concept_id = ANY(:ids) AND kind = 'free_text'
         AND grade IS NOT NULL
     ORDER BY created_at DESC, id DESC LIMIT :limit
@@ -315,10 +315,10 @@ async def due_ids(session: AsyncSession, now: datetime, limit: int) -> list[tupl
 
 async def graded_points(
     session: AsyncSession, user_id: UUID, concept_ids: Sequence[UUID], limit: int
-) -> list[tuple[UUID, list[dict[str, Any]]]]:
-    """(concept, per-key-point grade) of the user's newest free-text answers on those concepts,
-    oldest first. Only grades: the answer text is not selected."""
+) -> list[tuple[UUID, UUID, list[dict[str, Any]]]]:
+    """(concept, question, per-key-point grade) of the user's newest free-text answers on those
+    concepts, oldest first. Only grades: the answer text is not selected."""
     result = await session.execute(
         _GRADED_POINTS, {"user_id": user_id, "ids": list(concept_ids), "limit": limit}
     )
-    return [(row.concept_id, row.grade) for row in reversed(result.all())]
+    return [(row.concept_id, row.question_id, row.grade) for row in reversed(result.all())]

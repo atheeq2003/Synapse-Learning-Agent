@@ -168,10 +168,17 @@ async def open_misconceptions(
     )
     points = [
         misconceptions.GradedPoint(
-            concept_id, str(p["key_point_id"]), str(p["result"]), p.get("misconception_id")
+            concept_id,
+            question_id,
+            str(point["key_point_id"]),
+            str(point["result"]),
+            point.get("misconception_id"),
         )
-        for concept_id, grade in rows
-        for p in grade
+        for concept_id, question_id, grade in rows
+        for point in grade
+        # A grade is written by validated code; a row that does not look like one is skipped
+        # rather than failing the learner's send.
+        if isinstance(point, dict) and "key_point_id" in point and "result" in point
     ]
     return misconceptions.open_flags(points)
 

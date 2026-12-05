@@ -5,7 +5,9 @@ from datetime import datetime
 from typing import Final
 from uuid import UUID
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from synapse.graph.core.dedup import Neighbour
@@ -45,6 +47,20 @@ _ALIAS_CHAIN: Final = text(
     )
     SELECT old_id, new_id FROM chain
     """
+)
+# The same walk for many ids at once; each `old_id` has one `new_id`, so one map covers them all.
+_ALIAS_CHAINS: Final = text(
+    """
+    WITH RECURSIVE chain(old_id, new_id) AS (
+        SELECT old_id, new_id FROM concept_aliases WHERE old_id = ANY(:ids)
+        UNION
+        SELECT a.old_id, a.new_id FROM concept_aliases a JOIN chain c ON a.old_id = c.new_id
+    )
+    SELECT old_id, new_id FROM chain
+    """
+).bindparams(bindparam("ids", type_=ARRAY(PG_UUID(as_uuid=True))))
+_CONCEPT_NAMES: Final = text("SELECT id, name FROM concepts WHERE id = ANY(:ids)").bindparams(
+    bindparam("ids", type_=ARRAY(PG_UUID(as_uuid=True)))
 )
 _CONCEPT_EXISTS: Final = text("SELECT 1 FROM concepts WHERE id = :id")
 _CONCEPT_TEXT: Final = text("SELECT name, description FROM concepts WHERE id = :id")
@@ -121,6 +137,18 @@ async def alias_chain(session: AsyncSession, concept_id: UUID) -> dict[UUID, UUI
     """`old -> new` links on the way from `concept_id` to its surviving concept."""
     result = await session.execute(_ALIAS_CHAIN, {"id": concept_id})
     return {row.old_id: row.new_id for row in result}
+
+
+async def alias_chains(session: AsyncSession, concept_ids: Sequence[UUID]) -> dict[UUID, UUID]:
+    """`old -> new` links on the way from each of `concept_ids` to its surviving concept."""
+    result = await session.execute(_ALIAS_CHAINS, {"ids": list(concept_ids)})
+    return {row.old_id: row.new_id for row in result}
+
+
+async def concept_names(session: AsyncSession, concept_ids: Sequence[UUID]) -> dict[UUID, str]:
+    """The name of each of `concept_ids` that exists (an id with no concept is left out)."""
+    result = await session.execute(_CONCEPT_NAMES, {"ids": list(concept_ids)})
+    return {row.id: row.name for row in result}
 
 
 async def concept_exists(session: AsyncSession, concept_id: UUID) -> bool:

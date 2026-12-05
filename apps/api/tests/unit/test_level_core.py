@@ -74,10 +74,13 @@ def test_the_block_names_only_the_concept_and_its_prerequisites() -> None:
 
 
 A, B = UUID(int=1), UUID(int=2)
+Q1, Q2 = UUID(int=11), UUID(int=12)
 
 
-def point(concept: UUID, key: str, result: str, mid: str | None = None) -> GradedPoint:
-    return GradedPoint(concept, key, result, mid)
+def point(
+    concept: UUID, key: str, result: str, mid: str | None = None, question: UUID = Q1
+) -> GradedPoint:
+    return GradedPoint(concept, question, key, result, mid)
 
 
 def test_a_misconception_is_open_until_a_later_grade_of_the_same_point() -> None:
@@ -93,6 +96,24 @@ def test_a_misconception_is_open_until_a_later_grade_of_the_same_point() -> None
         ]
     )
     assert flags == {A: ("wrong_two",)}
+
+
+def test_a_grade_on_another_question_does_not_close_a_flag() -> None:
+    # The model names key points per question, so two questions can both say "definition".
+    flags = open_flags(
+        [
+            point(A, "definition", "misconception", "wrong_term", question=Q1),
+            point(A, "definition", "covered", question=Q2),
+        ]
+    )
+    assert flags == {A: ("wrong_term",)}
+    closed = open_flags(
+        [
+            point(A, "definition", "misconception", "wrong_term", question=Q1),
+            point(A, "definition", "covered", question=Q1),
+        ]
+    )
+    assert closed == {}
 
 
 def test_flags_are_sorted_unique_and_capped() -> None:
