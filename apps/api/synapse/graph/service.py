@@ -99,6 +99,14 @@ async def map_concept_ids(session: AsyncSession, base_map_id: UUID) -> list[UUID
     return list(dict.fromkeys(resolved))
 
 
+async def calibration_for(uow: UnitOfWork, concept_id: UUID) -> dict[str, str] | None:
+    """The signed-in user's calibration answers (option ids) for the topic that holds this
+    concept; None when they skipped it or have no such topic."""
+    return await topics.calibration_for_concept(
+        uow.session, uow.scope.user_id, await resolve_concept(uow.session, concept_id)
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class TopicMap:
     """A learner's topic with its stored base map: what the probe needs to build the path."""
