@@ -153,6 +153,8 @@ class _Call:
 
     def fail(self, error: BaseException, usage: Usage | None = None) -> BaseException:
         """Record the failure; return what to raise: `error`, or a text-free stand-in for it."""
+        if isinstance(error, TimeoutError):
+            error = LlmProviderError("timeout")  # the deadline, or a provider's own timeout
         if usage is None and isinstance(error, LlmProviderError):
             usage = error.usage  # answered and billed, but unusable
         if isinstance(error, LlmError):
@@ -229,7 +231,9 @@ class LlmGateway:
         recorder: Recorder,
         trace_text: bool,
         budget: BudgetPort | None = None,
+        deadline_seconds: float | None = None,
     ) -> None:
+        self.deadline_seconds = deadline_seconds
         self.config = config
         self.prompts = prompts
         self.adapters = adapters
@@ -259,7 +263,8 @@ class LlmGateway:
             prompt_id, variables, messages, role, user_ref, user_id, shared
         )
         try:
-            completion = await adapter.complete(call.request)
+            async with asyncio.timeout(self.deadline_seconds):
+                completion = await adapter.complete(call.request)
         except BaseException as error:
             failure = call.fail(error)
             await call.close_budget()
@@ -285,10 +290,22 @@ class LlmGateway:
         parts: list[str] = []
         usage: Usage | None = None
         try:
+            # One deadline for the whole stream. It guards each wait for the provider, never a
+            # `yield`, so a slow consumer cannot have a timeout land in its own task.
+            deadline_at = (
+                None
+                if self.deadline_seconds is None
+                else asyncio.get_running_loop().time() + self.deadline_seconds
+            )
             # Closed with this generator, so an early exit also closes the provider's stream.
             async with aclosing(adapter.stream(call.request)) as chunks:
                 try:
-                    async for chunk in chunks:
+                    while True:
+                        try:
+                            async with asyncio.timeout_at(deadline_at):
+                                chunk = await anext(chunks)
+                        except StopAsyncIteration:
+                            break
                         if chunk.text:
                             parts.append(chunk.text)
                             yield StreamPiece(text=chunk.text)
@@ -329,7 +346,8 @@ class LlmGateway:
         try:
             if call.prompt.output_model() is not model:
                 raise LlmPromptError(f"{prompt_id}: output schema is not {model.__name__}")
-            completion = await adapter.complete(call.request)
+            async with asyncio.timeout(self.deadline_seconds):
+                completion = await adapter.complete(call.request)
             usage = completion.usage
             value = _parse(model, completion.text)
         except BaseException as error:
@@ -441,4 +459,5 @@ def build_gateway(
         recorder=build_recorder(settings),
         trace_text=settings.llm_text_traced(),
         budget=budget,
+        deadline_seconds=settings.llm_call_deadline_seconds,
     )

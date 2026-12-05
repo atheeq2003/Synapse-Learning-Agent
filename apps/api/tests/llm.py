@@ -128,6 +128,7 @@ def gateway(
     *,
     trace_text: bool = False,
     budget: object | None = None,
+    deadline_seconds: float | None = None,
 ) -> LlmGateway:
     return LlmGateway(
         config=config(),
@@ -136,6 +137,7 @@ def gateway(
         recorder=recorder,
         trace_text=trace_text,
         budget=budget,  # type: ignore[arg-type]
+        deadline_seconds=deadline_seconds,
     )
 
 

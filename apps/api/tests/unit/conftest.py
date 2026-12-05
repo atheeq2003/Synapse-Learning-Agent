@@ -51,6 +51,7 @@ OPTIONAL_ENV = (
     "LANGFUSE_SECRET_KEY",
     "LANGFUSE_HOST",
     "LLM_TRACE_CONTENT",
+    "LLM_CALL_DEADLINE_SECONDS",
 )
 # What an instance that sends email needs on top of VALID_ENV.
 EMAIL_ENV = {
