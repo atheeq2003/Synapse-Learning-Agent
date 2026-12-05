@@ -73,3 +73,10 @@ class SessionIsCurrentError(DomainError):
 
     code = "session_is_current"
     detail = "This is the session you are using. Sign out instead."
+
+
+class AccountDeletingError(DomainError):
+    """The account is being deleted: nothing can sign in to it."""
+
+    code = "account_deleting"
+    detail = "Your account is being deleted. This finishes within 24 hours."

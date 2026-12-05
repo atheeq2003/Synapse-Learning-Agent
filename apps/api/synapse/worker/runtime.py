@@ -23,10 +23,18 @@ from synapse.graph.mapbuild import MapBuilder, sweep_expired
 from synapse.graph.service import ConceptWriter
 from synapse.learning.grading import sweep_pending
 from synapse.learning.questionfill import QuestionFiller, after_map_commit, sweep_expired_fills
-from synapse.platform.db import ContentDatabase, Database, SchedDatabase
+from synapse.memory import service as memory
+from synapse.platform.db import ContentDatabase, Database, MaintDatabase, SchedDatabase
 from synapse.platform.embedder import FastEmbedder
-from synapse.platform.jobs import DEFAULT_QUEUE, QUESTION_FILL_TASK, build_celery, send_async
+from synapse.platform.jobs import (
+    DEFAULT_QUEUE,
+    DELETION_TASK,
+    QUESTION_FILL_TASK,
+    build_celery,
+    send_async,
+)
 from synapse.platform.llm.gateway import build_gateway
+from synapse.platform.llm.langfuse import build_eraser
 from synapse.platform.settings import Settings, load_settings
 from synapse.platform.telemetry import configure_telemetry, instrument_engine
 from synapse.tutor.service import sweep_stale
@@ -49,6 +57,7 @@ class Resources:
     builder: MapBuilder
     filler: QuestionFiller
     sweep: Callable[[datetime], Awaitable[int]]
+    delete: Callable[[UUID, datetime], Awaitable[memory.Outcome]]
     close: Callable[[], Coroutine[Any, Any, None]]
 
 
@@ -71,7 +80,9 @@ class Runtime:
         database = Database(settings.database_url.get_secret_value())
         content_db = ContentDatabase(settings.require("content_database_url"))
         sched_db = SchedDatabase(settings.require("sched_database_url"))
-        for engine in (database.engine, content_db.engine, sched_db.engine):
+        maint_db = MaintDatabase(settings.require("maint_database_url"))
+        eraser = build_eraser(settings)
+        for engine in (database.engine, content_db.engine, sched_db.engine, maint_db.engine):
             instrument_engine(engine.sync_engine)
         redis = Redis.from_url(settings.redis_url.get_secret_value())
         budget = (
@@ -112,6 +123,26 @@ class Runtime:
 
         builder.on_commit(after_map_commit(content_db, _now, dispatch))
 
+        async def delete(user_id: UUID, now: datetime) -> memory.Outcome:
+            return await memory.run_deletion(maint_db, eraser, user_id, now=now)
+
+        async def claim_resend(user_id: UUID) -> bool:
+            # One resend per user per quarter hour, whatever the number of sweeping workers.
+            key = f"syn:deletion:resend:{user_id}"
+            return bool(
+                await redis.set(key, "1", nx=True, ex=int(memory.RESEND_AFTER.total_seconds()))
+            )
+
+        async def send_deletion(user_id: UUID) -> None:
+            await send_async(
+                publisher,
+                DELETION_TASK,
+                user_id,
+                queue=DEFAULT_QUEUE,
+                traceparent=None,
+                request_id=None,
+            )
+
         async def sweep(now: datetime) -> int:
             maps = await sweep_expired(
                 sched_db=sched_db, content_db=content_db, redis=redis, now=now
@@ -121,15 +152,18 @@ class Runtime:
                 sched_db=sched_db, database=database, gateway=gateway, now=now
             )
             replies = await sweep_stale(sched_db=sched_db, database=database, now=now)
-            return maps + fills + grades + replies
+            resent = await memory.sweep_deletions(
+                sched_db=sched_db, claim=claim_resend, dispatch=send_deletion, now=now
+            )
+            return maps + fills + grades + replies + resent
 
         async def close() -> None:
             await redis.aclose()
             publisher.close()
-            for db in (database, content_db, sched_db):
+            for db in (database, content_db, sched_db, maint_db):
                 await db.dispose()
 
-        return Resources(builder, filler, sweep, close)
+        return Resources(builder, filler, sweep, delete, close)
 
     def shutdown(self) -> None:
         if self._resources is not None:

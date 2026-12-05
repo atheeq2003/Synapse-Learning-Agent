@@ -159,6 +159,35 @@
         "title": "ConfirmEmail",
         "type": "object"
       },
+      "DeletionRequest": {
+        "properties": {
+          "confirm": {
+            "description": "The word `delete`, as the learner typed it.",
+            "maxLength": 64,
+            "title": "Confirm",
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirm"
+        ],
+        "title": "DeletionRequest",
+        "type": "object"
+      },
+      "DeletionRequested": {
+        "properties": {
+          "status": {
+            "const": "deleting",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "DeletionRequested",
+        "type": "object"
+      },
       "DontKnowOut": {
         "properties": {
           "concept_id": {
@@ -1828,7 +1857,7 @@
     },
     "/v1/auth/oauth/{provider}/callback": {
       "get": {
-        "description": "Finish the flow the provider sent the browser back from.\n\nA refused flow sends the browser to the web app's `/sign-in?error=<code>`, where the code is\n`oauth_failed` (not a clean, fresh, matching answer), `oauth_email_in_use` (the address has an\naccount that has not linked this provider) or `oauth_account_in_use`. An instance with no web\napp answers the same refusals as problems: 400, 409 and 409. 429 `rate_limited` above the\nper-IP limit.",
+        "description": "Finish the flow the provider sent the browser back from.\n\nA refused flow sends the browser to the web app's `/sign-in?error=<code>`, where the code is\n`oauth_failed` (not a clean, fresh, matching answer), `oauth_email_in_use` (the address has an\naccount that has not linked this provider), `oauth_account_in_use`, or `account_deleting` (the\naccount is being deleted; nothing is created). An instance with no web app answers the same\nrefusals as problems: 400, 409, 409 and 409. 429 `rate_limited` above the per-IP limit.",
         "operationId": "oauth_callback",
         "parameters": [
           {
@@ -2393,6 +2422,64 @@
         "summary": "Get Me",
         "x-synapse-effects": [
           "read"
+        ]
+      }
+    },
+    "/v1/me/deletion": {
+      "post": {
+        "description": "Delete the signed-in account and everything in it.\n\nThe account becomes `deleting`, every session ends (the cookies are cleared) and a background\njob removes the data, within 24 hours. 422 `deletion_not_confirmed` unless `confirm` is\n`delete`. Needs the `X-Synapse-CSRF` header.",
+        "operationId": "request_deletion",
+        "parameters": [
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeletionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletionRequested"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Request Deletion",
+        "x-synapse-effects": [
+          "write"
         ]
       }
     },

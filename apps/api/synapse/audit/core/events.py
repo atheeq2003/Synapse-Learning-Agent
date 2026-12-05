@@ -14,6 +14,8 @@ class EventType(StrEnum):
     EMAIL_CHANGED = "email_changed"
     OAUTH_LINKED = "oauth_linked"
     BREAKER_LIMIT_SET = "breaker_limit_set"  # an operator action (AD-27)
+    ACCOUNT_DELETION_REQUESTED = "account_deletion_requested"
+    ACCOUNT_DELETED = "account_deleted"  # written by the deletion job, with no actor
 
 
 class Result(StrEnum):

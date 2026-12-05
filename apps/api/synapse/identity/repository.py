@@ -29,8 +29,20 @@ _INSERT_USER: Final = text(
     """
 )
 _GET_USER: Final = text(
-    "SELECT id, email, password_hash, email_confirmed_at, created_at FROM users WHERE id = :id"
+    "SELECT id, email, password_hash, email_confirmed_at, created_at, status"
+    " FROM users WHERE id = :id"
 )
+# Only an active account can start its deletion; a second request finds nothing to change.
+_MARK_DELETING: Final = text(
+    """
+    UPDATE users SET status = 'deleting', deletion_requested_at = :now, updated_at = :now
+    WHERE id = :id AND status = 'active'
+    RETURNING id
+    """
+)
+# A share lock: a deletion request in flight waits for the writer that holds it, and a writer that
+# starts after the request commits sees `deleting`.
+_STATUS_FOR_SHARE: Final = text("SELECT status FROM users WHERE id = :id FOR SHARE")
 _CONFIRM_EMAIL: Final = text(
     """
     UPDATE users SET email_confirmed_at = coalesce(email_confirmed_at, :now), updated_at = :now
@@ -123,6 +135,7 @@ class UserRow:
     password_hash: str | None  # None: the account signed up with a provider, no password
     email_confirmed_at: datetime | None
     created_at: datetime
+    status: str = "active"  # `active`, or `deleting` while the account's deletion runs
 
 
 @dataclass(frozen=True, slots=True)
@@ -212,7 +225,18 @@ async def get_user(session: AsyncSession, user_id: UUID) -> UserRow | None:
         password_hash=row.password_hash,
         email_confirmed_at=row.email_confirmed_at,
         created_at=row.created_at,
+        status=row.status,
     )
+
+
+async def mark_deleting(session: AsyncSession, user_id: UUID, now: datetime) -> bool:
+    """True when the account was active and is now `deleting`."""
+    return await session.scalar(_MARK_DELETING, {"id": user_id, "now": now}) is not None
+
+
+async def status_for_share(session: AsyncSession, user_id: UUID) -> str | None:
+    value: str | None = await session.scalar(_STATUS_FOR_SHARE, {"id": user_id})
+    return value
 
 
 async def confirm_email(session: AsyncSession, user_id: UUID, now: datetime) -> None:

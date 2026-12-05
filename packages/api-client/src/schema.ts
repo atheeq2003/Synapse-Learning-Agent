@@ -81,9 +81,9 @@ export interface paths {
          *
          *     A refused flow sends the browser to the web app's `/sign-in?error=<code>`, where the code is
          *     `oauth_failed` (not a clean, fresh, matching answer), `oauth_email_in_use` (the address has an
-         *     account that has not linked this provider) or `oauth_account_in_use`. An instance with no web
-         *     app answers the same refusals as problems: 400, 409 and 409. 429 `rate_limited` above the
-         *     per-IP limit.
+         *     account that has not linked this provider), `oauth_account_in_use`, or `account_deleting` (the
+         *     account is being deleted; nothing is created). An instance with no web app answers the same
+         *     refusals as problems: 400, 409, 409 and 409. 429 `rate_limited` above the per-IP limit.
          */
         get: operations["oauth_callback"];
         put?: never;
@@ -322,6 +322,30 @@ export interface paths {
         get: operations["get_me"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/deletion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Deletion
+         * @description Delete the signed-in account and everything in it.
+         *
+         *     The account becomes `deleting`, every session ends (the cookies are cleared) and a background
+         *     job removes the data, within 24 hours. 422 `deletion_not_confirmed` unless `confirm` is
+         *     `delete`. Needs the `X-Synapse-CSRF` header.
+         */
+        post: operations["request_deletion"];
         delete?: never;
         options?: never;
         head?: never;
@@ -749,6 +773,22 @@ export interface components {
         ConfirmEmail: {
             /** Token */
             token: string;
+        };
+        /** DeletionRequest */
+        DeletionRequest: {
+            /**
+             * Confirm
+             * @description The word `delete`, as the learner typed it.
+             */
+            confirm: string;
+        };
+        /** DeletionRequested */
+        DeletionRequested: {
+            /**
+             * Status
+             * @constant
+             */
+            status: "deleting";
         };
         /** DontKnowOut */
         DontKnowOut: {
@@ -1988,6 +2028,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    request_deletion: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The value of the `synapse_csrf` cookie. */
+                "X-Synapse-CSRF": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeletionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletionRequested"];
                 };
             };
             /** @description Problem (RFC 9457 problem+json) */

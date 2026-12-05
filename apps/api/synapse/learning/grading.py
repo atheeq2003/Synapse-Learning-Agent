@@ -21,6 +21,7 @@ from opentelemetry import trace
 from synapse.budget.service import BreakerOpenError, BudgetExceededError
 from synapse.errors import NotFoundError
 from synapse.graph import service as graph
+from synapse.identity import service as identity
 from synapse.learning import grades, service
 from synapse.learning.core import grading
 from synapse.learning.core.grading import GradeMismatchError, GradeResult
@@ -104,6 +105,7 @@ async def submit_mcq(
     `evidence` is "probe", else a `check_answer`). A repeated `key` returns the first result and
     writes nothing."""
     with tracer.start_as_current_span("learning.submit_mcq"):
+        await identity.require_active(uow)
         existing = await _existing(uow, key)
         if isinstance(existing, Graded):
             return existing
@@ -146,6 +148,7 @@ async def submit_free_text(
     """Grade a free-text answer. When grading cannot run, store it as a pending grade and write
     no evidence. A repeated `key` returns the first result."""
     with tracer.start_as_current_span("learning.submit_free_text"):
+        await identity.require_active(uow)
         existing = await _existing(uow, key)
         if existing is not None:
             return existing

@@ -6,13 +6,17 @@ from uuid import UUID
 from celery import Celery, Task
 
 from synapse.learning.questionfill import CheckFailedError
+from synapse.memory.core import deletion as rules
+from synapse.memory.errors import DeletionWaitError, TracesRemainError
 from synapse.platform.jobs import (
+    DELETION_TASK,
     MAP_BUILD_TASK,
     QUESTION_FILL_TASK,
     REQUEST_ID,
     SWEEP_TASK,
     TRACEPARENT,
 )
+from synapse.platform.llm.langfuse import TraceEraseError
 from synapse.worker import handlers
 from synapse.worker.runtime import TRANSIENT, get_runtime
 
@@ -23,6 +27,17 @@ RETRY = {
     "retry_backoff_max": 300,
     "retry_jitter": True,
     "max_retries": 5,
+}
+
+
+# A deletion waits for the user's running jobs and for Langfuse to confirm, so it retries longer
+# and slower; the sweeper sends it again if even these run out.
+DELETION_RETRY = {
+    "autoretry_for": (*TRANSIENT, DeletionWaitError, TracesRemainError, TraceEraseError),
+    "retry_backoff": rules.BACKOFF_BASE_SECONDS,
+    "retry_backoff_max": rules.BACKOFF_MAX_SECONDS,
+    "retry_jitter": True,
+    "max_retries": 12,
 }
 
 
@@ -48,6 +63,19 @@ def register(app: Celery) -> None:
             resources = await runtime.resources()
             headers = {key: getattr(self.request, key, None) for key in HEADERS}
             return await handlers.handle_question_fill(resources.filler, UUID(fill_id), headers)
+
+        return runtime.run(work())
+
+    @app.task(bind=True, name=DELETION_TASK, **DELETION_RETRY)
+    def delete_account(self: Task, user_id: str) -> str:
+        runtime = get_runtime()
+
+        async def work() -> str:
+            resources = await runtime.resources()
+            headers = {key: getattr(self.request, key, None) for key in HEADERS}
+            return await handlers.handle_deletion(
+                resources.delete, UUID(user_id), datetime.now(UTC), headers
+            )
 
         return runtime.run(work())
 

@@ -5,8 +5,10 @@ import importlib
 import pytest
 
 from synapse.learning.questionfill import CheckFailedError
+from synapse.memory.errors import DeletionWaitError, TracesRemainError
 from synapse.platform.jobs import (
     DEFAULT_QUEUE,
+    DELETION_TASK,
     MAP_BUILD_TASK,
     MAP_QUEUE,
     QUESTION_FILL_TASK,
@@ -16,6 +18,7 @@ from synapse.platform.jobs import (
     detach_trace,
     trace_headers,
 )
+from synapse.platform.llm.langfuse import TraceEraseError
 from synapse.platform.settings import Settings, load_settings
 
 
@@ -44,8 +47,11 @@ def test_the_celery_app_gets_both_tasks_when_it_is_built(env: pytest.MonkeyPatch
 
     get_app.cache_clear()
     app = get_app()
-    assert {MAP_BUILD_TASK, QUESTION_FILL_TASK, SWEEP_TASK} <= set(app.tasks)
+    assert {MAP_BUILD_TASK, QUESTION_FILL_TASK, SWEEP_TASK, DELETION_TASK} <= set(app.tasks)
     assert CheckFailedError in app.tasks[QUESTION_FILL_TASK].autoretry_for
+    deletion = app.tasks[DELETION_TASK]
+    assert {DeletionWaitError, TracesRemainError, TraceEraseError} <= set(deletion.autoretry_for)
+    assert deletion.max_retries == 12
     assert load_settings().redis_url.get_secret_value() in str(app.conf.broker_url)
     get_app.cache_clear()
 

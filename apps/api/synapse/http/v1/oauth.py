@@ -27,6 +27,7 @@ from synapse.http.session import now, session_user, set_session_cookies
 from synapse.http.v1.auth import links_for
 from synapse.identity import service
 from synapse.identity.errors import (
+    AccountDeletingError,
     OAuthAccountInUseError,
     OAuthEmailInUseError,
     OAuthFailedError,
@@ -110,15 +111,20 @@ async def oauth_callback(
 
     A refused flow sends the browser to the web app's `/sign-in?error=<code>`, where the code is
     `oauth_failed` (not a clean, fresh, matching answer), `oauth_email_in_use` (the address has an
-    account that has not linked this provider) or `oauth_account_in_use`. An instance with no web
-    app answers the same refusals as problems: 400, 409 and 409. 429 `rate_limited` above the
-    per-IP limit.
+    account that has not linked this provider), `oauth_account_in_use`, or `account_deleting` (the
+    account is being deleted; nothing is created). An instance with no web app answers the same
+    refusals as problems: 400, 409, 409 and 409. 429 `rate_limited` above the per-IP limit.
     """
     parts = _parts(request, provider)
     try:
         return await _finish(request, parts, code=code, state=state, error=error)
-    except (OAuthFailedError, OAuthEmailInUseError, OAuthAccountInUseError) as refused:
-        if not isinstance(refused, OAuthAccountInUseError):
+    except (
+        OAuthFailedError,
+        OAuthEmailInUseError,
+        OAuthAccountInUseError,
+        AccountDeletingError,
+    ) as refused:
+        if not isinstance(refused, OAuthAccountInUseError | AccountDeletingError):
             # The attempt's transaction (if any) has rolled back: audit the refusal on its own.
             await service.record_sign_in_failure(
                 parts.database, None, now=now(), ip_hash=ip_hash(request)

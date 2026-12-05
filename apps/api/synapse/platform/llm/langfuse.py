@@ -5,9 +5,10 @@ Langfuse keys passes `NoopRecorder`. A failure here is logged and swallowed: tra
 a learner's request. Text arrives only when the gateway decided it may be stored.
 """
 
+import asyncio
 import re
 from dataclasses import dataclass
-from typing import Final, Literal, Protocol
+from typing import Any, Final, Literal, Protocol
 
 import structlog
 from langfuse import Langfuse, LangfuseGeneration, propagate_attributes
@@ -167,3 +168,77 @@ def build_recorder(settings: Settings) -> Recorder:
         tracer_provider=TracerProvider(resource=Resource.create({"service.name": SERVICE})),
     )
     return LangfuseRecorder(client)
+
+
+# Account deletion: erase every trace a user's generations left in Langfuse.
+
+ERASE_PAGE: Final = 1000  # observations asked for per page (the API's maximum)
+ERASE_BATCH: Final = 100  # trace ids per delete call
+ERASE_MAX_PAGES: Final = 50  # a bound, so a misbehaving server cannot loop the job forever
+
+
+class TraceEraseError(Exception):
+    """Langfuse could not be asked or did not answer: retry later. Only the error's class name is
+    kept, because an SDK error may quote the request (which names the user's `user_ref`)."""
+
+
+class TraceEraser(Protocol):
+    async def erase(self, user_ref: str) -> int:
+        """Delete the traces of this `user_ref`, query again, and return how many remain.
+
+        Langfuse deletes asynchronously, so a non-zero answer means "not confirmed yet": the
+        caller retries later, it does not treat it as done.
+        """
+        ...
+
+
+class NoopEraser:
+    """Used when Langfuse is not configured: nothing was ever sent, so nothing remains."""
+
+    async def erase(self, user_ref: str) -> int:
+        return 0
+
+
+class LangfuseEraser:
+    def __init__(self, client: Langfuse) -> None:
+        self._api: Any = client.api
+
+    async def erase(self, user_ref: str) -> int:
+        try:
+            return await asyncio.to_thread(self._erase, user_ref)
+        except Exception as error:
+            raise TraceEraseError(type(error).__name__) from None
+
+    def _trace_ids(self, user_ref: str) -> list[str]:
+        found: dict[str, None] = {}
+        cursor: str | None = None
+        for _ in range(ERASE_MAX_PAGES):
+            page = self._api.observations.get_many(
+                user_id=user_ref, fields="core", limit=ERASE_PAGE, cursor=cursor
+            )
+            found.update(dict.fromkeys(item.trace_id for item in page.data if item.trace_id))
+            cursor = page.meta.cursor
+            if not cursor:
+                break
+        return list(found)
+
+    def _erase(self, user_ref: str) -> int:
+        ids = self._trace_ids(user_ref)
+        for start in range(0, len(ids), ERASE_BATCH):
+            self._api.trace.delete_multiple(trace_ids=ids[start : start + ERASE_BATCH])
+        return len(self._trace_ids(user_ref))
+
+
+def build_eraser(settings: Settings) -> TraceEraser:
+    """A Langfuse eraser when both keys are set, otherwise one that has nothing to erase."""
+    if settings.langfuse_public_key is None or settings.langfuse_secret_key is None:
+        return NoopEraser()
+    return LangfuseEraser(
+        Langfuse(
+            public_key=settings.langfuse_public_key,
+            secret_key=settings.langfuse_secret_key.get_secret_value(),
+            host=settings.langfuse_host,
+            release=settings.release,
+            tracer_provider=TracerProvider(resource=Resource.create({"service.name": SERVICE})),
+        )
+    )

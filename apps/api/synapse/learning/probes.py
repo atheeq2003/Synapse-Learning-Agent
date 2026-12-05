@@ -21,6 +21,7 @@ from opentelemetry import trace
 
 from synapse.errors import NotFoundError
 from synapse.graph import service as graph
+from synapse.identity import service as identity
 from synapse.learning import fills, grades, grading, probe_rows, service
 from synapse.learning.core import knowledge, questions
 from synapse.learning.core import probe as rules
@@ -99,6 +100,7 @@ async def start(
     """Pick the concepts and their questions and open the probe. A repeated `key` returns the
     first probe. Raises `ProbeNotReadyError` while fewer than 3 concepts have questions."""
     with tracer.start_as_current_span("learning.probe_start"):
+        await identity.require_active(uow)
         user_id = uow.scope.user_id
         topic_map = await graph.topic_map(uow.session, topic_id, user_id)
         await probe_rows.lock_topic(uow.session, user_id, topic_id)
