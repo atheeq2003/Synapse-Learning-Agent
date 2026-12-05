@@ -36,6 +36,26 @@ _CALIBRATE: Final = text(
     WHERE id = :id AND user_id = :user_id AND status = 'resolved' RETURNING id
     """
 ).bindparams(bindparam("calibration", type_=JSONB))
+# The learner's newest calibrated topic that holds the concept: the topic's own concept, or any
+# concept on the stored base map of it. An empty answer set (calibration skipped) counts as none.
+# `same` is the concept and every older id merged into it (stored ids can still be old ones).
+_CALIBRATION_FOR: Final = text(
+    """
+    WITH RECURSIVE same(id) AS (
+        SELECT CAST(:concept_id AS uuid)
+        UNION
+        SELECT a.old_id FROM concept_aliases a JOIN same s ON a.new_id = s.id
+    )
+    SELECT ut.calibration FROM user_topics ut
+    WHERE ut.user_id = :user_id AND ut.status = 'resolved'
+        AND ut.calibration IS NOT NULL AND ut.calibration <> '{}'::jsonb
+        AND (ut.concept_id IN (SELECT id FROM same) OR EXISTS (
+            SELECT 1 FROM base_maps bm
+            JOIN base_map_nodes n ON n.base_map_id = bm.id
+            WHERE bm.root_concept_id = ut.concept_id AND n.concept_id IN (SELECT id FROM same)))
+    ORDER BY ut.created_at DESC, ut.id DESC LIMIT 1
+    """
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,3 +137,14 @@ async def calibrate(
         {"id": topic_id, "user_id": user_id, "calibration": answers, "shown_depth": shown_depth},
     )
     return result.first() is not None
+
+
+async def calibration_for_concept(
+    session: AsyncSession, user_id: UUID, concept_id: UUID
+) -> dict[str, str] | None:
+    """The calibration answers (option ids) of the user's newest calibrated topic that holds the
+    concept; None when there is none."""
+    row = (
+        await session.execute(_CALIBRATION_FOR, {"user_id": user_id, "concept_id": concept_id})
+    ).first()
+    return None if row is None else {str(k): str(v) for k, v in row.calibration.items()}

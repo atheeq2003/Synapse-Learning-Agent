@@ -14,8 +14,8 @@ import structlog
 from opentelemetry import trace
 
 from synapse.graph import service as graph
-from synapse.learning import fills, repository
-from synapse.learning.core import knowledge, questions
+from synapse.learning import fills, grades, repository
+from synapse.learning.core import knowledge, misconceptions, questions
 from synapse.learning.core.knowledge import State
 from synapse.learning.core.questions import History, Kind, Level
 from synapse.platform.db import UnitOfWork
@@ -150,6 +150,37 @@ async def states_for(
         concept_id: knowledge.effective_state(_as_state(stored.get(concept_id)), now)
         for concept_id in concept_ids
     }
+
+
+GRADED_ANSWER_LIMIT: Final = 200
+
+
+async def open_misconceptions(
+    uow: UnitOfWork, concept_ids: Collection[UUID]
+) -> dict[UUID, tuple[str, ...]]:
+    """The open misconception ids on each concept, from the signed-in user's own graded
+    answers (see `core.misconceptions`). A concept with none is left out. Ids only: no answer
+    text leaves this function."""
+    if not concept_ids:
+        return {}
+    rows = await grades.graded_points(
+        uow.session, uow.scope.user_id, list(concept_ids), GRADED_ANSWER_LIMIT
+    )
+    points = [
+        misconceptions.GradedPoint(
+            concept_id,
+            question_id,
+            str(point["key_point_id"]),
+            str(point["result"]),
+            point.get("misconception_id"),
+        )
+        for concept_id, question_id, grade in rows
+        for point in grade
+        # A grade is written by validated code; a row that does not look like one is skipped
+        # rather than failing the learner's send.
+        if isinstance(point, dict) and "key_point_id" in point and "result" in point
+    ]
+    return misconceptions.open_flags(points)
 
 
 def _as_state(value: str | None) -> State | None:

@@ -7,7 +7,7 @@ the plain functions below take the unit of work and never commit.
 """
 
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Final, Literal
@@ -87,6 +87,22 @@ async def resolve_concept(session: AsyncSession, concept_id: UUID) -> UUID:
     return resolve(await repository.alias_chain(session, concept_id), concept_id)
 
 
+async def resolve_many(session: AsyncSession, concept_ids: Sequence[UUID]) -> dict[UUID, UUID]:
+    """Each id mapped to the concept it resolves to, in one read. Every id is in the result."""
+    ids = list(dict.fromkeys(concept_ids))
+    if not ids:
+        return {}
+    chain = await repository.alias_chains(session, ids)
+    return {concept_id: resolve(chain, concept_id) for concept_id in ids}
+
+
+async def concept_names(session: AsyncSession, concept_ids: Sequence[UUID]) -> dict[UUID, str]:
+    """The names of concepts that are already resolved ids, in one read. A missing one is left
+    out."""
+    ids = list(dict.fromkeys(concept_ids))
+    return await repository.concept_names(session, ids) if ids else {}
+
+
 async def concept_words(session: AsyncSession, concept_id: UUID) -> tuple[str, str] | None:
     """The name and description of the concept an id resolves to (None when it is gone)."""
     return await repository.concept_text(session, await resolve_concept(session, concept_id))
@@ -97,6 +113,14 @@ async def map_concept_ids(session: AsyncSession, base_map_id: UUID) -> list[UUID
     nodes = await builds.snapshot_nodes(session, base_map_id)
     resolved = [await resolve_concept(session, node.id) for node in nodes]
     return list(dict.fromkeys(resolved))
+
+
+async def calibration_for(uow: UnitOfWork, concept_id: UUID) -> dict[str, str] | None:
+    """The signed-in user's calibration answers (option ids) for the topic that holds this
+    concept; None when they skipped it or have no such topic."""
+    return await topics.calibration_for_concept(
+        uow.session, uow.scope.user_id, await resolve_concept(uow.session, concept_id)
+    )
 
 
 @dataclass(frozen=True, slots=True)

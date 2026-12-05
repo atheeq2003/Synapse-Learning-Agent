@@ -20,16 +20,18 @@ from opentelemetry import trace
 from synapse.errors import NotFoundError
 from synapse.graph import service as graph
 from synapse.identity import service as identity
+from synapse.learning import service as learning
 from synapse.platform.db import Database, SchedDatabase, UnitOfWork
 from synapse.platform.ids import new_id
 from synapse.tutor import repository
 from synapse.tutor.core import history as core
+from synapse.tutor.core import level as level_core
 from synapse.tutor.errors import RetryNotPossibleError, StreamInProgressError
 
 log = structlog.get_logger("synapse.tutor")
 tracer = trace.get_tracer("synapse.tutor")
 
-PROMPT_ID: Final = "tutor_reply@v1"
+PROMPT_ID: Final = "tutor_reply@v2"
 SWEEP_BATCH: Final = 50
 _STALE: Final = timedelta(seconds=core.STALE_AFTER_SECONDS)
 
@@ -103,6 +105,34 @@ async def read_thread(uow: UnitOfWork, thread_id: UUID) -> ThreadView:
     return await _view(uow, thread_id, concept_id)
 
 
+async def _level(uow: UnitOfWork, concept_id: UUID, name: str, *, now: datetime) -> str:
+    """The level block for one concept: the caller's calibration, the state of each direct
+    prerequisite (only through `learning.states_for`) and the open misconceptions on them. Runs
+    in `begin_reply`'s short transaction and reads only the caller's own rows."""
+    with tracer.start_as_current_span("tutor.build_level"):
+        # The stored id may be one that was merged into another concept since: work on the
+        # surviving one. The edges may name merged ids too, so resolve and de-duplicate them
+        # before anything is read; the names come in one read, not one per prerequisite.
+        concept_id = await graph.resolve_concept(uow.session, concept_id)
+        edges = await graph.prerequisites_of(uow.session, concept_id)
+        resolved = await graph.resolve_many(uow.session, sorted(edges.get(concept_id, ())))
+        direct = sorted({survivor for survivor in resolved.values() if survivor != concept_id})
+        names = await graph.concept_names(uow.session, direct)
+        direct = [prerequisite_id for prerequisite_id in direct if prerequisite_id in names]
+        states = await learning.states_for(uow, direct, now=now) if direct else {}
+        flags = await learning.open_misconceptions(uow, direct)
+        prerequisites = [
+            level_core.Prerequisite(
+                names[prerequisite_id],
+                "known" if states[prerequisite_id] == "known" else "unknown",
+                flags.get(prerequisite_id, ()),
+            )
+            for prerequisite_id in direct
+        ]
+        calibration = await graph.calibration_for(uow, concept_id)
+        return level_core.build_level(name, calibration, prerequisites)
+
+
 async def begin_reply(
     uow: UnitOfWork,
     thread_id: UUID,
@@ -166,11 +196,17 @@ async def begin_reply(
             session, user_id, thread_id, before_seq=before, limit=core.MAX_HISTORY_MESSAGES
         )
         conversation = core.render_history([core.Turn(role, text) for role, text in turns])  # type: ignore[arg-type]
+        level = await _level(uow, concept_id, words[0], now=now)
         return Reply(
             thread_id,
             assistant_id,
             learner_id,
-            {"concept": words[0], "description": words[1], "conversation": conversation},
+            {
+                "concept": words[0],
+                "description": words[1],
+                "level": level,
+                "conversation": conversation,
+            },
             now,
         )
 
