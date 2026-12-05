@@ -28,6 +28,10 @@ providers.
 - LangGraph is used only for the relate planner, whose steps branch and retry (ADR 0012). Its
   nodes still call this gateway. Map building, tutoring, extraction and quiz making are plain
   async pipelines. No LangChain models, chains or tools are used.
+- The agent layer (ADR 0013) adds a fourth gateway method, `step`: one request with a closed list
+  of tools that returns either a tool call or a final answer. Only the `agents` module calls it, so
+  budgets, the breaker, pricing and tracing apply to every step, and the `fixture` adapter replays
+  recorded tool-call sequences.
 
 ## Consequences
 

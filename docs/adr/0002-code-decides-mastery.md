@@ -26,6 +26,7 @@ results are inconsistent, hard to explain and open to prompt injection.
 
 - Every score can be explained ("why is RNN at 0.68?") and re-tuned by replaying the log.
 - A grader that is tricked can only produce a wrong rubric result, never a state change.
+- The same holds for agents (ADR 0013): they choose which read-only tools to call and return proposals, and code validates and writes everything.
 - Parallel jobs for one user wait for each other briefly, which is fine at this volume.
 
 ## Alternatives considered

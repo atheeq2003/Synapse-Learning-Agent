@@ -12,7 +12,7 @@ repetition) must be easy to test and must never depend on an LLM.
 ## Decision
 
 - One Python backend codebase, deployed as `api`, `worker` and `beat` processes.
-- Domain modules: `identity`, `graph`, `learning`, `tutor`, `memory`, `budget`, `audit`, plus `platform`.
+- Domain modules: `identity`, `graph`, `learning`, `tutor`, `memory`, `budget`, `audit`, plus `platform`. From v0.6 an `agents` module joins them (ADR 0013).
 - Each module has a pure `core/` (no I/O, no clock, no randomness) and a `service.py` shell.
 - A module reads only its own tables; other modules call its service functions.
 - The caller (route, task or CLI command) owns the database transaction and passes it down.
