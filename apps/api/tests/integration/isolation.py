@@ -174,6 +174,7 @@ def purge_concepts(api: Api, ids: list[UUID]) -> None:
     if not ids:
         return
     for table in (
+        "episodic_entries",
         "tutor_threads",  # its messages go with it
         "probe_items",
         "verifications",
@@ -300,6 +301,15 @@ def _thread_of_a(api: Api, a: User) -> dict[str, Any]:
     return {"thread_id": str(thread_id)}
 
 
+def _reply_of_a(api: Api, a: User) -> dict[str, Any]:
+    """The finished tutor reply in A's thread."""
+    thread_id = _thread_of_a(api, a)["thread_id"]
+    rows = api.owner(
+        "SELECT id FROM messages WHERE thread_id = :t AND role = 'assistant'", t=UUID(thread_id)
+    )
+    return {"message_id": str(rows[0].id)}
+
+
 def _open_thread_as_b(api: Api, a: User, b: User) -> Any:
     return api.client.post(
         f"/v1/concepts/{_concept_with_questions(api)}/thread", headers=b.headers()
@@ -382,6 +392,9 @@ REGISTRY: Final[dict[Key, Kind]] = {
     ),
     ("GET", "/v1/threads/{thread_id}"): Owned(_thread_of_a),
     ("POST", "/v1/threads/{thread_id}/messages"): Owned(_thread_of_a, {"content": "Hello"}),
+    ("POST", "/v1/messages/{message_id}/rating"): Owned(
+        _reply_of_a, {"rating": "not_helpful", "idempotency_key": "isolation-rating-1"}
+    ),
     ("POST", "/v1/auth/sign-up"): PreAuth(
         lambda api, a, b: _post(api, b, "sign-up", {"email": b.email, "password": PASSWORD}),
         202,

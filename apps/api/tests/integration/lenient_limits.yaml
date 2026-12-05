@@ -27,3 +27,5 @@ answers:
   ip: { limit: 100000, window_seconds: 60 }
 tutor:
   ip: { limit: 100000, window_seconds: 60 }
+ratings:
+  ip: { limit: 100000, window_seconds: 60 }

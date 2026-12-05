@@ -52,10 +52,17 @@ _LAST_ASSISTANT: Final = text(
 # The newest finished turns before `before_seq`, newest first (the caller reverses them).
 _HISTORY: Final = text(
     """
-    SELECT role, content FROM messages
+    SELECT id, role, content FROM messages
     WHERE thread_id = :thread_id AND user_id = :user_id AND status = 'complete'
         AND seq < :before_seq
     ORDER BY seq DESC LIMIT :limit
+    """
+)
+_RATABLE: Final = text(
+    """
+    SELECT m.thread_id, t.concept_id, m.role, m.status, m.content
+    FROM messages m JOIN tutor_threads t ON t.id = m.thread_id
+    WHERE m.id = :id AND m.user_id = :user_id AND t.user_id = :user_id
     """
 )
 _SEQ_OF: Final = text("SELECT seq FROM messages WHERE id = :id AND user_id = :user_id")
@@ -201,13 +208,13 @@ async def seq_of(session: AsyncSession, user_id: UUID, message_id: UUID) -> int:
 
 async def history(
     session: AsyncSession, user_id: UUID, thread_id: UUID, *, before_seq: int, limit: int
-) -> list[tuple[str, str]]:
-    """The newest finished turns before `before_seq`, oldest first."""
+) -> list[tuple[UUID, str, str]]:
+    """The newest finished turns (id, role, text) before `before_seq`, oldest first."""
     result = await session.execute(
         _HISTORY,
         {"thread_id": thread_id, "user_id": user_id, "before_seq": before_seq, "limit": limit},
     )
-    return [(row.role, row.content) for row in reversed(result.all())]
+    return [(row.id, row.role, row.content) for row in reversed(result.all())]
 
 
 async def restart(session: AsyncSession, user_id: UUID, message_id: UUID, now: datetime) -> bool:
@@ -267,3 +274,20 @@ async def fail_stale(
 async def stale_ids(session: AsyncSession, cutoff: datetime, limit: int) -> list[tuple[UUID, UUID]]:
     result = await session.execute(_STALE_IDS, {"cutoff": cutoff, "limit": limit})
     return [(row.id, row.user_id) for row in result]
+
+
+@dataclass(frozen=True, slots=True)
+class Ratable:
+    thread_id: UUID
+    concept_id: UUID
+    role: str
+    status: str
+    content: str
+
+
+async def ratable(session: AsyncSession, user_id: UUID, message_id: UUID) -> Ratable | None:
+    """The caller's message with what a rating needs to know; None when it is not theirs."""
+    row = (await session.execute(_RATABLE, {"id": message_id, "user_id": user_id})).one_or_none()
+    if row is None:
+        return None
+    return Ratable(row.thread_id, row.concept_id, row.role, row.status, row.content)

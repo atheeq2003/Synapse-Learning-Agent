@@ -15,3 +15,17 @@ class RetryNotPossibleError(DomainError):
 
     code = "retry_not_possible"
     detail = "That reply cannot be retried."
+
+
+class MessageNotFinishedError(DomainError):
+    """Only a finished tutor reply can be rated."""
+
+    code = "message_not_finished"
+    detail = "That reply is not finished yet."
+
+
+class UnknownBlockError(DomainError):
+    """The message holds no analogy with that id."""
+
+    code = "unknown_block"
+    detail = "That message has no analogy with that id."

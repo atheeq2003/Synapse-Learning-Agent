@@ -35,3 +35,6 @@ answers:
 # A tutor message costs one large-model call; the monthly budget is the real limit.
 tutor:
   ip: { limit: 600, window_seconds: 3600 }
+# A rating is one small insert; the limit only stops a script.
+ratings:
+  ip: { limit: 600, window_seconds: 3600 }

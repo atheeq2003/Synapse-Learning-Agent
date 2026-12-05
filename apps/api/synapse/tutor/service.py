@@ -21,12 +21,19 @@ from synapse.errors import NotFoundError
 from synapse.graph import service as graph
 from synapse.identity import service as identity
 from synapse.learning import service as learning
+from synapse.memory import service as memory
 from synapse.platform.db import Database, SchedDatabase, UnitOfWork
 from synapse.platform.ids import new_id
 from synapse.tutor import repository
+from synapse.tutor.core import analogy as analogy_core
 from synapse.tutor.core import history as core
 from synapse.tutor.core import level as level_core
-from synapse.tutor.errors import RetryNotPossibleError, StreamInProgressError
+from synapse.tutor.errors import (
+    MessageNotFinishedError,
+    RetryNotPossibleError,
+    StreamInProgressError,
+    UnknownBlockError,
+)
 
 log = structlog.get_logger("synapse.tutor")
 tracer = trace.get_tracer("synapse.tutor")
@@ -103,6 +110,43 @@ async def read_thread(uow: UnitOfWork, thread_id: UUID) -> ThreadView:
     if concept_id is None:
         raise NotFoundError
     return await _view(uow, thread_id, concept_id)
+
+
+async def rate_message(
+    uow: UnitOfWork,
+    message_id: UUID,
+    *,
+    helpful: bool,
+    block_id: str | None,
+    key: str,
+    now: datetime,
+) -> memory.RatingRow:
+    """Rate a finished tutor reply of the caller's, or one analogy block in it (`block_id`).
+    404 for a message that is not theirs or not a tutor reply; 409 while it is not finished;
+    422 for a block the message does not hold."""
+    with tracer.start_as_current_span("tutor.rate_message"):
+        await identity.require_active(uow)
+        found = await repository.ratable(uow.session, uow.scope.user_id, message_id)
+        if found is None or found.role != "assistant":
+            raise NotFoundError
+        if found.status != "complete":
+            raise MessageNotFinishedError
+        if block_id is not None and block_id not in {
+            block.id for block in analogy_core.find_blocks(found.content)
+        }:
+            raise UnknownBlockError
+        stored = await memory.record_rating(
+            uow,
+            concept_id=found.concept_id,
+            thread_id=found.thread_id,
+            message_id=message_id,
+            helpful=helpful,
+            block_id=block_id,
+            key=key,
+            now=now,
+        )
+        log.info("message_rated", helpful=helpful, analogy=block_id is not None)
+        return stored
 
 
 async def _level(uow: UnitOfWork, concept_id: UUID, name: str, *, now: datetime) -> str:
@@ -195,7 +239,19 @@ async def begin_reply(
         turns = await repository.history(
             session, user_id, thread_id, before_seq=before, limit=core.MAX_HISTORY_MESSAGES
         )
-        conversation = core.render_history([core.Turn(role, text) for role, text in turns])  # type: ignore[arg-type]
+        # What the learner called not helpful stays out of what the tutor sees next. Only the
+        # caller's own ratings of this thread are read, in this same short transaction.
+        hidden = core.unhelpful_blocks(
+            [
+                core.Rating(r.message_id, r.block_id, r.helpful, r.created_at)
+                for r in await memory.ratings_of_thread(uow, thread_id)
+            ]
+        )
+        shown = core.without_unhelpful(
+            [core.Turn(role, text, message_id) for message_id, role, text in turns],  # type: ignore[arg-type]
+            hidden,
+        )
+        conversation = core.render_history(shown)
         level = await _level(uow, concept_id, words[0], now=now)
         return Reply(
             thread_id,
