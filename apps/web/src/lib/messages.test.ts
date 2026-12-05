@@ -1,6 +1,12 @@
 import { expect, test } from "vitest";
 
-import { failureText, toastFor, waitText } from "./messages";
+import {
+  ACCOUNT_DELETING_MESSAGE,
+  failureText,
+  oauthRefusalText,
+  toastFor,
+  waitText,
+} from "./messages";
 
 const fail = (code: string, retryAfter: number | null = null) => ({
   ok: false as const,
@@ -64,4 +70,12 @@ test("other failures have no toast, and the new codes have screen text", () => {
   expect(toastFor(fail("validation_failed"))).toBeNull();
   expect(failureText(fail("breaker_open"))).toMatch(/spending limit/);
   expect(failureText(fail("map_allowance_exceeded"))).toMatch(/new maps/);
+});
+
+test("the sign-in refusal and the landing page say the same thing", () => {
+  expect(failureText(fail("account_deleting"))).toBe(ACCOUNT_DELETING_MESSAGE);
+  expect(oauthRefusalText("account_deleting")).toBe(ACCOUNT_DELETING_MESSAGE);
+  expect(ACCOUNT_DELETING_MESSAGE).toBe(
+    "Your account is being deleted. This finishes within 24 hours.",
+  );
 });

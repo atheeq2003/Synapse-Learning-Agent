@@ -29,6 +29,11 @@ export function SettingsScreen() {
             Sessions
           </Link>
         </li>
+        <li>
+          <Link href="/settings/delete-account" className="text-primary underline-offset-4 hover:underline">
+            Delete account
+          </Link>
+        </li>
       </ul>
     </SignedInPage>
   );

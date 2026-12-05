@@ -1,13 +1,16 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { AppShell } from "@/components/app-shell";
 import { useNewTopic } from "@/components/new-topic-provider";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
+import { Notice } from "@/components/auth-card";
 import { api } from "@/lib/api";
+import { ACCOUNT_DELETING_MESSAGE, ACCOUNT_DELETING_REASON } from "@/lib/messages";
 
 type State =
   | { kind: "loading" }
@@ -19,6 +22,7 @@ type State =
 export function HomeScreen() {
   const [state, setState] = useState<State>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
+  const deleting = useSearchParams().get("reason") === ACCOUNT_DELETING_REASON;
 
   useEffect(() => {
     let live = true;
@@ -80,6 +84,7 @@ export function HomeScreen() {
       </div>
       <div className="max-w-xl space-y-6">
         <h1 className="font-display text-display">Synapse</h1>
+        {deleting ? <Notice>{ACCOUNT_DELETING_MESSAGE}</Notice> : null}
         <p className="text-chat-body">
           Type a topic. Get a map of what you need to know first, a tutor for
           the gaps and reviews scheduled by code. Open source.

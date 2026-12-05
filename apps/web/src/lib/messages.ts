@@ -3,6 +3,11 @@
 import type { Result } from "@/lib/api";
 
 export const SIGNED_OUT_MESSAGE = "You were signed out from another session.";
+/** Shown on the landing page after a deletion request, and on sign-in during the window. */
+export const ACCOUNT_DELETING_MESSAGE =
+  "Your account is being deleted. This finishes within 24 hours.";
+/** The `reason` on `/` that makes the landing page show the message above. */
+export const ACCOUNT_DELETING_REASON = "account_deleting";
 export const OAUTH_IN_USE_MESSAGE =
   "An account with this email exists. Sign in with your existing method to link this provider.";
 
@@ -23,6 +28,8 @@ const BY_CODE: Record<string, string> = {
   oauth_failed: "Sign-in with the provider didn't finish. Try again.",
   oauth_email_in_use: OAUTH_IN_USE_MESSAGE,
   oauth_account_in_use: "That account is linked to another Synapse account.",
+  account_deleting: ACCOUNT_DELETING_MESSAGE,
+  deletion_not_confirmed: "Type delete to confirm.",
   session_is_current: "This is the session you are using. Sign out instead.",
   network_error: "Can't reach Synapse. Check your connection and try again.",
   breaker_open: "Synapse has reached its spending limit for today. Cached maps still work.",
@@ -50,7 +57,12 @@ export function toastFor(failure: Failure): Toast | null {
   return null;
 }
 
-const OAUTH_REFUSALS = new Set(["oauth_failed", "oauth_email_in_use", "oauth_account_in_use"]);
+const OAUTH_REFUSALS = new Set([
+  "oauth_failed",
+  "oauth_email_in_use",
+  "oauth_account_in_use",
+  "account_deleting",
+]);
 
 /** The message for the `error` the API puts on `/sign-in` after a refused provider sign-in. */
 export function oauthRefusalText(code: string | null): string | null {
