@@ -16,6 +16,9 @@ export type Instance = components["schemas"]["Instance"];
 export type Me = components["schemas"]["Me"];
 export type SessionItem = components["schemas"]["SessionItem"];
 export type SessionList = components["schemas"]["SessionList"];
+export type TopicList = components["schemas"]["TopicList"];
+export type TopicListItem = components["schemas"]["TopicListItem"];
+export type StateCounts = components["schemas"]["StateCountsOut"];
 export type Usage = components["schemas"]["Usage"];
 export type Status = components["schemas"]["Status"];
 export type TopicResolved = components["schemas"]["TopicResolved"];
@@ -357,6 +360,7 @@ export function createWebApi(options: WebApiOptions = {}) {
       ),
     status: () => toResult<Status>(client.GET("/v1/status")),
     usage: () => toResult<Usage>(client.GET("/v1/usage")),
+    topics: () => toResult<TopicList>(client.GET("/v1/topics")),
     confirmEmail: (token: string) =>
       toResult<unknown>(
         client.POST("/v1/auth/confirm-email", { body: { token } }),

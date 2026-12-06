@@ -59,6 +59,17 @@ _ALIAS_CHAINS: Final = text(
     SELECT old_id, new_id FROM chain
     """
 ).bindparams(bindparam("ids", type_=ARRAY(PG_UUID(as_uuid=True))))
+# Every older id merged into one of :ids, with the id it was merged into (through any chain).
+_ALIAS_SOURCES: Final = text(
+    """
+    WITH RECURSIVE sources(old_id, target_id) AS (
+        SELECT old_id, new_id FROM concept_aliases WHERE new_id = ANY(:ids)
+        UNION
+        SELECT a.old_id, s.target_id FROM concept_aliases a JOIN sources s ON a.new_id = s.old_id
+    )
+    SELECT old_id, target_id FROM sources
+    """
+).bindparams(bindparam("ids", type_=ARRAY(PG_UUID(as_uuid=True))))
 _CONCEPT_NAMES: Final = text("SELECT id, name FROM concepts WHERE id = ANY(:ids)").bindparams(
     bindparam("ids", type_=ARRAY(PG_UUID(as_uuid=True)))
 )
@@ -137,6 +148,14 @@ async def alias_chain(session: AsyncSession, concept_id: UUID) -> dict[UUID, UUI
     """`old -> new` links on the way from `concept_id` to its surviving concept."""
     result = await session.execute(_ALIAS_CHAIN, {"id": concept_id})
     return {row.old_id: row.new_id for row in result}
+
+
+async def alias_sources(
+    session: AsyncSession, concept_ids: Sequence[UUID]
+) -> list[tuple[UUID, UUID]]:
+    """`(old id, surviving id)` for every id merged into one of `concept_ids`."""
+    result = await session.execute(_ALIAS_SOURCES, {"ids": list(concept_ids)})
+    return [(r.old_id, r.target_id) for r in result]
 
 
 async def alias_chains(session: AsyncSession, concept_ids: Sequence[UUID]) -> dict[UUID, UUID]:

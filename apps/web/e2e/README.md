@@ -14,7 +14,7 @@ the whole API so a page's behaviour is tested without a model, an account or a d
 The fixture runs for every test in those specs, with no setup:
 
 - **Safe defaults.** Every `/v1` call a signed-in page makes on load has an answer: `me`,
-  `instance`, `status`, `usage`, `sessions`, the probe offer, a concept's tutor thread, a thread, and
+  `instance`, `status`, `usage`, `sessions`, the topic list, the probe offer, a concept's tutor thread, a thread, and
   a map stream that holds one topic node and finishes. Browser preflight requests are answered too.
 - **Overrides.** A spec replaces any route with `api.route("/topics/*/probe", handler)` or
   `api.json("/status", body, status)`; paths are relative to `/v1` and may use `*`. Plain

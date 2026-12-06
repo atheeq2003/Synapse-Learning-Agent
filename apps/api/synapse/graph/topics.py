@@ -148,3 +148,27 @@ async def calibration_for_concept(
         await session.execute(_CALIBRATION_FOR, {"user_id": user_id, "concept_id": concept_id})
     ).first()
     return None if row is None else {str(k): str(v) for k, v in row.calibration.items()}
+
+
+_RESOLVED_LIST: Final = text(
+    "SELECT id, concept_id, created_at FROM ("
+    " SELECT DISTINCT ON (concept_id) id, concept_id, created_at FROM user_topics"
+    " WHERE user_id = :user_id AND status = 'resolved'"
+    " ORDER BY concept_id, created_at DESC, id DESC) newest"
+    " ORDER BY created_at DESC, id DESC LIMIT :limit"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedTopic:
+    id: UUID
+    concept_id: UUID
+    created_at: datetime
+
+
+async def resolved_newest_first(
+    session: AsyncSession, user_id: UUID, limit: int
+) -> list[ResolvedTopic]:
+    """The user's topics that have a meaning, newest first, one per concept (the newest wins)."""
+    result = await session.execute(_RESOLVED_LIST, {"user_id": user_id, "limit": limit})
+    return [ResolvedTopic(r.id, r.concept_id, r.created_at) for r in result]

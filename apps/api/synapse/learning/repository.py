@@ -57,7 +57,7 @@ _MARK_UNKNOWN: Final = text(
     """
 ).bindparams(bindparam("ids", type_=ARRAY(PG_UUID(as_uuid=True))))
 _STATES: Final = text(
-    "SELECT concept_id, state FROM knowledge_states"
+    "SELECT concept_id, state, updated_seq FROM knowledge_states"
     " WHERE user_id = :user_id AND concept_id = ANY(:ids)"
 ).bindparams(bindparam("ids", type_=ARRAY(PG_UUID(as_uuid=True))))
 _KNOWN: Final = text(
@@ -170,9 +170,10 @@ async def mark_unknown(
 
 async def stored_states(
     session: AsyncSession, user_id: UUID, concept_ids: Collection[UUID]
-) -> dict[UUID, str]:
+) -> dict[UUID, tuple[str, int]]:
+    """`(state, updated_seq)` of each stored row; a concept with no row is left out."""
     result = await session.execute(_STATES, {"user_id": user_id, "ids": list(concept_ids)})
-    return {r.concept_id: r.state for r in result}
+    return {r.concept_id: (r.state, r.updated_seq) for r in result}
 
 
 async def known_ids(session: AsyncSession, user_id: UUID) -> set[UUID]:

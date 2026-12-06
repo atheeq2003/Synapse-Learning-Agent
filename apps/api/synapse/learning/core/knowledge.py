@@ -83,6 +83,16 @@ def replay(events: Iterable[Evidence], prerequisites: Prerequisites) -> frozense
     return known
 
 
+def merged_stored(own: tuple[str, int] | None, older: Iterable[tuple[str, int]]) -> str | None:
+    """The stored state of a concept that older ids were merged into. Each row is
+    `(state, updated_seq)`. The surviving id's own row wins; otherwise the newest older row does
+    (so a later clear beats an earlier Known); with no rows there is nothing stored."""
+    if own is not None:
+        return own[0]
+    newest = max(older, key=lambda row: row[1], default=None)
+    return None if newest is None else newest[0]
+
+
 def effective_state(stored: State | None, now: datetime) -> State:
     """The state to show at `now`. Under config 0 nothing fades, so it is the stored state, and a
     concept with no row is Unknown. Later configs use the clock here (Fading)."""

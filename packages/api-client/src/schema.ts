@@ -539,7 +539,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Get Topics
+         * @description The topics the signed-in learner started, newest first (at most 100), each with its
+         *     concepts counted by state. States and counts are computed by the server from the learner's
+         *     evidence; the same concept has the same state on every topic that holds it.
+         */
+        get: operations["get_topics"];
         put?: never;
         /**
          * Post Topic
@@ -1462,6 +1468,23 @@ export interface components {
             password: string;
         };
         /**
+         * StateCountsOut
+         * @description Concepts on the topic's map by state, in the order the progress bar shows them. They
+         *     add up to `total`.
+         */
+        StateCountsOut: {
+            /** Fading */
+            fading: number;
+            /** Learned */
+            learned: number;
+            /** Learning */
+            learning: number;
+            /** Total */
+            total: number;
+            /** Unknown */
+            unknown: number;
+        };
+        /**
          * Status
          * @description `breaker_open` is true while uncached LLM calls on the instance key are stopped.
          *     `resets_at` is when the day's spend starts again from zero (the next UTC midnight).
@@ -1489,6 +1512,38 @@ export interface components {
             id: string;
             /** Messages */
             messages: components["schemas"]["MessageOut"][];
+        };
+        /** TopicList */
+        TopicList: {
+            /** Items */
+            items: components["schemas"]["TopicListItem"][];
+        };
+        /**
+         * TopicListItem
+         * @description `topic_id` opens the map (`/topics/{topic_id}/map/stream`). `map_ready` is false while
+         *     the map is still being built, and the counts are then zero.
+         */
+        TopicListItem: {
+            /**
+             * Concept Id
+             * Format: uuid
+             */
+            concept_id: string;
+            counts: components["schemas"]["StateCountsOut"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Map Ready */
+            map_ready: boolean;
+            /** Name */
+            name: string;
+            /**
+             * Topic Id
+             * Format: uuid
+             */
+            topic_id: string;
         };
         /** TopicRequest */
         TopicRequest: {
@@ -2420,6 +2475,35 @@ export interface operations {
                 };
                 content: {
                     "text/event-stream": components["schemas"]["TutorStreamEvent"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_topics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopicList"];
                 };
             };
             /** @description Problem (RFC 9457 problem+json) */

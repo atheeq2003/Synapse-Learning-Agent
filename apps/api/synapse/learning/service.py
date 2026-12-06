@@ -157,12 +157,27 @@ async def states_for(
     uow: UnitOfWork, concept_ids: Collection[UUID], *, now: datetime
 ) -> dict[UUID, State]:
     """The effective state of each concept for the signed-in user at `now`. Every id is in the
-    result; a concept with no evidence is Unknown."""
-    stored = await repository.stored_states(uow.session, uow.scope.user_id, concept_ids)
-    return {
-        concept_id: knowledge.effective_state(_as_state(stored.get(concept_id)), now)
-        for concept_id in concept_ids
-    }
+    result; a concept with no evidence is Unknown.
+
+    A concept has one state wherever it appears: an id merged into another is read as the
+    surviving concept, and a row stored under an older merged id still counts. The surviving
+    id's own row wins; otherwise the newest older row does.
+    """
+    if not concept_ids:
+        return {}
+    same = await graph.same_concepts(uow.session, list(concept_ids))
+    wanted = {survivor for survivor, _ in same.values()}.union(
+        *(older for _, older in same.values())
+    )
+    stored = await repository.stored_states(uow.session, uow.scope.user_id, wanted)
+    result: dict[UUID, State] = {}
+    for concept_id in concept_ids:
+        survivor, older = same[concept_id]
+        value = knowledge.merged_stored(
+            stored.get(survivor), [stored[o] for o in older if o in stored]
+        )
+        result[concept_id] = knowledge.effective_state(_as_state(value), now)
+    return result
 
 
 GRADED_ANSWER_LIMIT: Final = 200
