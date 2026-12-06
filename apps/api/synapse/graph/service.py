@@ -96,6 +96,23 @@ async def resolve_many(session: AsyncSession, concept_ids: Sequence[UUID]) -> di
     return {concept_id: resolve(chain, concept_id) for concept_id in ids}
 
 
+async def same_concepts(
+    session: AsyncSession, concept_ids: Sequence[UUID]
+) -> dict[UUID, tuple[UUID, frozenset[UUID]]]:
+    """Each id mapped to `(surviving id, older ids merged into it)`, in two reads. Stored rows can
+    sit under an id that was merged later, so a reader of stored rows asks for all of them."""
+    resolved = await resolve_many(session, concept_ids)
+    survivors = list(dict.fromkeys(resolved.values()))
+    older: dict[UUID, set[UUID]] = {survivor: set() for survivor in survivors}
+    if survivors:
+        for old_id, target_id in await repository.alias_sources(session, survivors):
+            older[target_id].add(old_id)
+    return {
+        concept_id: (survivor, frozenset(older[survivor]))
+        for concept_id, survivor in resolved.items()
+    }
+
+
 async def concept_names(session: AsyncSession, concept_ids: Sequence[UUID]) -> dict[UUID, str]:
     """The names of concepts that are already resolved ids, in one read. A missing one is left
     out."""

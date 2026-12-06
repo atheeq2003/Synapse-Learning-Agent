@@ -353,6 +353,7 @@ REGISTRY: Final[dict[Key, Kind]] = {
     ("POST", "/v1/me/deletion"): OwnOnly(202, {"confirm": "delete"}),
     ("GET", "/v1/sessions"): OwnOnly(200),
     ("GET", "/v1/usage"): OwnOnly(200),
+    ("GET", "/v1/topics"): OwnOnly(200),
     ("DELETE", "/v1/sessions/{session_id}"): Owned(_second_session_of_a),
     ("POST", "/v1/topics"): OwnOnly(200, {"text": "transformers"}),
     ("POST", "/v1/topics/{topic_id}/sense"): Owned(_topic_of_a, {"index": 0}),

@@ -9,12 +9,22 @@ from datetime import datetime
 from typing import Final
 from uuid import UUID
 
-from sqlalchemy import text
+from sqlalchemy import ARRAY, bindparam, text
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 _BASE_MAP: Final = text(
     "SELECT id FROM base_maps WHERE root_concept_id = :concept ORDER BY created_at DESC LIMIT 1"
 )
+# The newest stored map of each of several root concepts, and the concepts on several maps.
+_BASE_MAPS_OF: Final = text(
+    "SELECT DISTINCT ON (root_concept_id) root_concept_id, id FROM base_maps"
+    " WHERE root_concept_id = ANY(:ids) ORDER BY root_concept_id, created_at DESC"
+).bindparams(bindparam("ids", type_=ARRAY(PG_UUID(as_uuid=True))))
+_MAP_CONCEPTS: Final = text(
+    "SELECT base_map_id, concept_id FROM base_map_nodes WHERE base_map_id = ANY(:ids)"
+    " ORDER BY base_map_id, position"
+).bindparams(bindparam("ids", type_=ARRAY(PG_UUID(as_uuid=True))))
 _ACTIVE: Final = text(
     "SELECT id FROM map_builds WHERE topic_concept_id = :concept AND status = 'running'"
 )
@@ -170,6 +180,23 @@ async def snapshot_edges(session: AsyncSession, base_map_id: UUID) -> list[tuple
 
 async def find_base_map(session: AsyncSession, concept_id: UUID) -> UUID | None:
     return await session.scalar(_BASE_MAP, {"concept": concept_id})  # type: ignore[no-any-return]
+
+
+async def find_base_maps(session: AsyncSession, concept_ids: list[UUID]) -> dict[UUID, UUID]:
+    """`find_base_map` for many concepts in one read; a concept without a map is left out."""
+    result = await session.execute(_BASE_MAPS_OF, {"ids": concept_ids})
+    return {r.root_concept_id: r.id for r in result}
+
+
+async def map_concept_ids(
+    session: AsyncSession, base_map_ids: list[UUID]
+) -> dict[UUID, list[UUID]]:
+    """The concept ids on each stored map, in map order, in one read."""
+    held: dict[UUID, list[UUID]] = {map_id: [] for map_id in base_map_ids}
+    result = await session.execute(_MAP_CONCEPTS, {"ids": base_map_ids})
+    for r in result:
+        held[r.base_map_id].append(r.concept_id)
+    return held
 
 
 async def active_build(session: AsyncSession, concept_id: UUID) -> UUID | None:

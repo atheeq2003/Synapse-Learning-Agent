@@ -9,7 +9,7 @@ from celery import Celery
 from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from pydantic import BaseModel, Field, StringConstraints
 
-from synapse.graph import service
+from synapse.graph import service, topiclist
 from synapse.graph.core.policy import MAX_TOPIC_CHARS
 from synapse.graph.core.senses import MAX_SENSES
 from synapse.graph.errors import TopicUnavailableError
@@ -69,6 +69,33 @@ class CalibrationSaved(BaseModel):
     topic_id: UUID
     shown_depth: int = Field(ge=1, description="How many levels of the map to show.")
     skipped: bool
+
+
+class StateCountsOut(BaseModel):
+    """Concepts on the topic's map by state, in the order the progress bar shows them. They
+    add up to `total`."""
+
+    learned: int
+    fading: int
+    learning: int
+    unknown: int
+    total: int
+
+
+class TopicListItem(BaseModel):
+    """`topic_id` opens the map (`/topics/{topic_id}/map/stream`). `map_ready` is false while
+    the map is still being built, and the counts are then zero."""
+
+    topic_id: UUID
+    concept_id: UUID
+    name: str
+    created_at: datetime
+    map_ready: bool
+    counts: StateCountsOut
+
+
+class TopicList(BaseModel):
+    items: list[TopicListItem]
 
 
 def _body(
@@ -136,6 +163,33 @@ def _parts(request: Request) -> tuple[ConceptWriter, LlmGateway]:
     if concepts is None or gateway is None:
         raise TopicUnavailableError
     return concepts, gateway
+
+
+@router.get("/topics", openapi_extra=effects("read"))
+async def get_topics(principal: CurrentSession) -> TopicList:
+    """The topics the signed-in learner started, newest first (at most 100), each with its
+    concepts counted by state. States and counts are computed by the server from the learner's
+    evidence; the same concept has the same state on every topic that holds it."""
+    found = await topiclist.topic_progress(principal.uow, now=datetime.now(UTC))
+    return TopicList(
+        items=[
+            TopicListItem(
+                topic_id=t.topic_id,
+                concept_id=t.concept_id,
+                name=t.name,
+                created_at=t.created_at,
+                map_ready=t.map_ready,
+                counts=StateCountsOut(
+                    learned=t.counts.learned,
+                    fading=t.counts.fading,
+                    learning=t.counts.learning,
+                    unknown=t.counts.unknown,
+                    total=t.counts.total,
+                ),
+            )
+            for t in found
+        ]
+    )
 
 
 @router.post("/topics", openapi_extra=effects("write", "llm") | csrf_header())
