@@ -1459,6 +1459,40 @@
         "title": "SignUp",
         "type": "object"
       },
+      "StateCountsOut": {
+        "description": "Concepts on the topic's map by state, in the order the progress bar shows them. They\nadd up to `total`.",
+        "properties": {
+          "fading": {
+            "title": "Fading",
+            "type": "integer"
+          },
+          "learned": {
+            "title": "Learned",
+            "type": "integer"
+          },
+          "learning": {
+            "title": "Learning",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "unknown": {
+            "title": "Unknown",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "learned",
+          "fading",
+          "learning",
+          "unknown",
+          "total"
+        ],
+        "title": "StateCountsOut",
+        "type": "object"
+      },
       "Status": {
         "description": "`breaker_open` is true while uncached LLM calls on the instance key are stopped.\n`resets_at` is when the day's spend starts again from zero (the next UTC midnight).",
         "properties": {
@@ -1505,6 +1539,63 @@
           "messages"
         ],
         "title": "ThreadOut",
+        "type": "object"
+      },
+      "TopicList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TopicListItem"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "TopicList",
+        "type": "object"
+      },
+      "TopicListItem": {
+        "description": "`topic_id` opens the map (`/topics/{topic_id}/map/stream`). `map_ready` is false while\nthe map is still being built, and the counts are then zero.",
+        "properties": {
+          "concept_id": {
+            "format": "uuid",
+            "title": "Concept Id",
+            "type": "string"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/StateCountsOut"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "map_ready": {
+            "title": "Map Ready",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "topic_id": {
+            "format": "uuid",
+            "title": "Topic Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "topic_id",
+          "concept_id",
+          "name",
+          "created_at",
+          "map_ready",
+          "counts"
+        ],
+        "title": "TopicListItem",
         "type": "object"
       },
       "TopicRequest": {
@@ -3062,6 +3153,41 @@
       }
     },
     "/v1/topics": {
+      "get": {
+        "description": "The topics the signed-in learner started, newest first (at most 100), each with its\nconcepts counted by state. States and counts are computed by the server from the learner's\nevidence; the same concept has the same state on every topic that holds it.",
+        "operationId": "get_topics",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopicList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Topics",
+        "x-synapse-effects": [
+          "read"
+        ]
+      },
       "post": {
         "description": "Resolve a typed topic to a canonical concept, or list 2 to 4 meanings to choose from.\n\nA resolved topic without a map also starts its build (`map_status`). 422 `topic_refused`\nwhen the content policy says no (nothing is stored); 403 `email_not_confirmed`; 503\n`topic_unavailable` when the check cannot run; 429 `map_allowance_exceeded` and 503\n`breaker_open` when no new map may start (the topic is not stored).",
         "operationId": "post_topic",
