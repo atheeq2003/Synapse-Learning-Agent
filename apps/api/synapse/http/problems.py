@@ -62,6 +62,7 @@ STATUS_BY_CODE: Final[Mapping[str, int]] = {
     "oauth_account_in_use": 409,
     "account_deleting": 409,
     "deletion_not_confirmed": 422,
+    "invalid_cursor": 422,
     "rate_limited": 429,
     VALIDATION_FAILED: 422,
     INTERNAL_ERROR: 500,

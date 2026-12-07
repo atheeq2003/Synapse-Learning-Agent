@@ -38,7 +38,7 @@ class Tutor(FixtureAdapter):
     """Streams `REPLY`; `fail_after` chunks in, it raises a provider error instead."""
 
     def __init__(self, fail_after: int | None = None) -> None:
-        super().__init__({"tutor_reply@v3": REPLY})
+        super().__init__({"tutor_reply@v4": REPLY})
         self.fail_after = fail_after
         self.requests: list[LlmRequest] = []
 
@@ -140,7 +140,7 @@ def test_a_reply_streams_then_is_stored_complete(
     stored = rows(api, user)
     assert [(r.role, r.status) for r in stored] == [("user", "complete"), ("assistant", "complete")]
     assert stored[1].content == REPLY and str(stored[1].id) == seen[0][1]["message_id"]
-    assert stored[1].prompt_id == "tutor_reply@v3" and stored[1].error_code is None
+    assert stored[1].prompt_id == "tutor_reply@v4" and stored[1].error_code is None
     # the learner's words reach the prompt only inside a quoted data block, escaped
     prompt = adapter.requests[0].messages[0].content
     assert '<data name="conversation">' in prompt and "&lt;system>" in prompt

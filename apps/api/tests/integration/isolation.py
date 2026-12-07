@@ -9,10 +9,14 @@
 - `PreAuth`: no session needed. Run with B's cookies and B's own address or token (sign-in
   with A's address and a wrong password).
 - `NoUserData`: reads no user data at all.
+- `SharedId`: a session route keyed by a shared id (a concept), not by a resource of one user.
+  A has data under that id; B asks with it and gets `status` and B's own (empty) view: nothing
+  of A's in the response, A's data unchanged.
 
 Fields: `Owned(factory, body=None)`, where `factory(api, a)` returns the path params of A's new
 resource; `OwnOnly(status, body=None)`; `PreAuth(call, status, reason)`, where `call(api, a, b)`
-makes the request; `NoUserData(reason, status=200)`. For example:
+makes the request; `NoUserData(reason, status=200)`; `SharedId(factory, status, hidden, body=None)`,
+where `hidden` is text of A's that B's response must not hold. For example:
 
     ("GET", "/v1/topics/{topic_id}"): Owned(lambda api, a: {"topic_id": new_topic(api, a)}),
 
@@ -101,7 +105,17 @@ class NoUserData:
     status: int = 200
 
 
-Kind = Owned | OwnOnly | PreAuth | NoUserData
+@dataclass(frozen=True)
+class SharedId:
+    """`factory(api, a)` gives A data under a shared id and returns the path params."""
+
+    factory: Callable[[Api, User], dict[str, Any]]
+    status: int
+    hidden: str
+    body: Mapping[str, Any] | None = None
+
+
+Kind = Owned | OwnOnly | PreAuth | NoUserData | SharedId
 
 
 def _topic_of_a(api: Api, a: User) -> dict[str, Any]:
@@ -343,6 +357,25 @@ def _answer_as_b(api: Api, a: User, b: User) -> Any:
     )
 
 
+A_NOTE: Final = "A-PRIVATE-NOTE adds the slopes"
+
+
+def _note_of_a(api: Api, a: User) -> dict[str, Any]:
+    """A memory note of A on a concept (written by the owner role: only ownership counts)."""
+    concept = _concept_with_questions(api)
+    note_id = uuid4()
+    api.owner(
+        "INSERT INTO episodic_entries (id, user_id, kind, concept_id, payload, idempotency_key,"
+        " created_at) VALUES (:id, :u, 'misconception', :c, CAST(:p AS jsonb), :k, now())",
+        id=note_id,
+        u=a.id,
+        c=concept,
+        p=f'{{"text": "{A_NOTE}"}}',
+        k=f"isolation:{note_id}",
+    )
+    return {"note_id": str(note_id), "concept_id": str(concept)}
+
+
 REGISTRY: Final[dict[Key, Kind]] = {
     ("GET", "/livez"): NoUserData("process check only"),
     ("GET", "/readyz"): NoUserData("dependency checks only"),
@@ -354,6 +387,10 @@ REGISTRY: Final[dict[Key, Kind]] = {
     ("GET", "/v1/sessions"): OwnOnly(200),
     ("GET", "/v1/usage"): OwnOnly(200),
     ("GET", "/v1/topics"): OwnOnly(200),
+    ("GET", "/v1/memory"): OwnOnly(200),
+    ("GET", "/v1/memory/concepts/{concept_id}/notes"): SharedId(_note_of_a, 200, A_NOTE),
+    ("DELETE", "/v1/memory/concepts/{concept_id}/notes"): SharedId(_note_of_a, 200, A_NOTE),
+    ("DELETE", "/v1/memory/notes/{note_id}"): Owned(_note_of_a),
     ("DELETE", "/v1/sessions/{session_id}"): Owned(_second_session_of_a),
     ("POST", "/v1/topics"): OwnOnly(200, {"text": "transformers"}),
     ("POST", "/v1/topics/{topic_id}/sense"): Owned(_topic_of_a, {"index": 0}),
@@ -622,7 +659,7 @@ class Harness:
         # pre-auth cases get an unconfirmed B, whose own confirmation token they can use.
         b = self.user(confirm=not isinstance(kind, PreAuth))
         params: dict[str, Any] = {}
-        if isinstance(kind, Owned):
+        if isinstance(kind, Owned | SharedId):
             empty = snapshot(self.api.stack, a.id)
             params = kind.factory(self.api, a)
             if snapshot(self.api.stack, a.id) == empty:
@@ -645,6 +682,8 @@ class Harness:
                 return f"{name}: B got {got} for A's resource, not 404 not_found"
         elif response.status_code != kind.status:
             return f"{name}: B got {response.status_code}, expected {kind.status}"
+        if isinstance(kind, SharedId) and kind.hidden in response.text:
+            return f"{name}: the response to B holds A's data"
         if str(a.id) in response.text or a.email in response.text:
             return f"{name}: the response to B holds A's id or email"
         if snapshot(self.api.stack, a.id) != before:

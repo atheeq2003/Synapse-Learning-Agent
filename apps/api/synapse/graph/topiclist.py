@@ -11,11 +11,10 @@ from uuid import UUID
 
 import structlog
 from opentelemetry import trace
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from synapse.graph import builds, topics
+from synapse.graph import topics
 from synapse.graph.core.progress import StateCounts, count_states
-from synapse.graph.service import concept_names, resolve_many
+from synapse.graph.service import concept_names, maps_of, resolve_many
 from synapse.learning import service as learning
 from synapse.platform.db import UnitOfWork
 
@@ -33,19 +32,6 @@ class TopicProgress:
     created_at: datetime
     map_ready: bool  # False while the base map is not stored: the counts are then all zero
     counts: StateCounts
-
-
-async def _map_concepts(session: AsyncSession, concept_ids: list[UUID]) -> dict[UUID, list[UUID]]:
-    """Each topic concept's stored map as surviving concept ids, each once. A concept without a
-    stored map is left out."""
-    base_maps = await builds.find_base_maps(session, concept_ids)
-    on_map = await builds.map_concept_ids(session, list(set(base_maps.values())))
-    held = {concept_id: on_map[map_id] for concept_id, map_id in base_maps.items()}
-    resolved = await resolve_many(session, [i for ids in held.values() for i in ids])
-    return {
-        concept_id: list(dict.fromkeys(resolved[i] for i in ids))
-        for concept_id, ids in held.items()
-    }
 
 
 async def topic_progress(
@@ -71,7 +57,7 @@ async def _topic_progress(uow: UnitOfWork, *, now: datetime, limit: int) -> list
         if survivor not in seen:
             seen.add(survivor)
             chosen.append((row, survivor))
-    concepts = await _map_concepts(session, [survivor for _, survivor in chosen])
+    concepts = await maps_of(session, [survivor for _, survivor in chosen])
     states = await learning.states_for(uow, {i for ids in concepts.values() for i in ids}, now=now)
     names = await concept_names(session, [survivor for _, survivor in chosen])
     return [

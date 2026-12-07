@@ -132,6 +132,54 @@ async def map_concept_ids(session: AsyncSession, base_map_id: UUID) -> list[UUID
     return list(dict.fromkeys(resolved))
 
 
+async def maps_of(session: AsyncSession, concept_ids: list[UUID]) -> dict[UUID, list[UUID]]:
+    """Each topic concept's stored map as surviving concept ids, each once. A concept without a
+    stored map is left out."""
+    base_maps = await builds.find_base_maps(session, concept_ids)
+    on_map = await builds.map_concept_ids(session, list(set(base_maps.values())))
+    held = {concept_id: on_map[map_id] for concept_id, map_id in base_maps.items()}
+    resolved = await resolve_many(session, [i for ids in held.values() for i in ids])
+    return {
+        concept_id: list(dict.fromkeys(resolved[i] for i in ids))
+        for concept_id, ids in held.items()
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class TopicRef:
+    topic_id: UUID
+    name: str
+
+
+# The topics read for "which topics hold this concept": the newest this many of the learner's.
+TOPICS_SCANNED: Final = 100
+
+
+async def topics_holding(
+    uow: UnitOfWork, concept_ids: Sequence[UUID]
+) -> dict[UUID, list[TopicRef]]:
+    """For each (surviving) concept id, the signed-in learner's topics whose stored map holds it,
+    newest topic first. A concept on no map of theirs maps to an empty list."""
+    wanted = list(dict.fromkeys(concept_ids))
+    result: dict[UUID, list[TopicRef]] = {concept_id: [] for concept_id in wanted}
+    if not wanted:
+        return result
+    session = uow.session
+    rows = await topics.resolved_newest_first(session, uow.scope.user_id, TOPICS_SCANNED)
+    survivors = await resolve_many(session, [r.concept_id for r in rows])
+    chosen: dict[UUID, UUID] = {}  # surviving topic concept -> topic id (newest wins)
+    for row in rows:
+        chosen.setdefault(survivors[row.concept_id], row.id)
+    maps = await maps_of(session, list(chosen))
+    names = await concept_names(session, list(chosen))
+    for topic_concept, topic_id in chosen.items():
+        on_map = set(maps.get(topic_concept, ()))
+        for concept_id in wanted:
+            if concept_id in on_map:
+                result[concept_id].append(TopicRef(topic_id, names.get(topic_concept, "")))
+    return result
+
+
 async def calibration_for(uow: UnitOfWork, concept_id: UUID) -> dict[str, str] | None:
     """The signed-in user's calibration answers (option ids) for the topic that holds this
     concept; None when they skipped it or have no such topic."""
