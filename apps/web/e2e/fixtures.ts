@@ -89,6 +89,7 @@ const GET_DEFAULTS: [string, unknown][] = [
   ["/usage", USAGE],
   ["/topics", { items: [] }],
   ["/sessions", { items: [], next_cursor: null }],
+  ["/memory*", { items: [], next_cursor: null }],
   ["/topics/*/probe", PROBE_OFFER],
 ];
 

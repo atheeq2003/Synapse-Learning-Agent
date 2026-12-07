@@ -8,13 +8,13 @@ local setup, the worker and browser tests". Run everything with `npm run e2e`, o
 
 Some specs sign in for real (`auth`, `sessions`, `usage`, `banner`, `new-topic`). The others fake
 the whole API so a page's behaviour is tested without a model, an account or a database:
-`map`, `check`, `probe`, `tutor`, `delete-account` and `toast`. They all import `test` and
+`map`, `check`, `probe`, `tutor`, `topics`, `memory`, `delete-account` and `toast`. They all import `test` and
 `expect` from [fixtures.ts](fixtures.ts) instead of `@playwright/test`.
 
 The fixture runs for every test in those specs, with no setup:
 
 - **Safe defaults.** Every `/v1` call a signed-in page makes on load has an answer: `me`,
-  `instance`, `status`, `usage`, `sessions`, the topic list, the probe offer, a concept's tutor thread, a thread, and
+  `instance`, `status`, `usage`, `sessions`, the topic list, the memory list, the probe offer, a concept's tutor thread, a thread, and
   a map stream that holds one topic node and finishes. Browser preflight requests are answered too.
 - **Overrides.** A spec replaces any route with `api.route("/topics/*/probe", handler)` or
   `api.json("/status", body, status)`; paths are relative to `/v1` and may use `*`. Plain
