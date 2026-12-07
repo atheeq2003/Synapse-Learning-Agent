@@ -1,0 +1,276 @@
+"use client";
+
+import { ChevronDown, ChevronRight, CircleCheck, CircleDashed } from "lucide-react";
+import { type FormEvent, Fragment, useCallback, useEffect, useRef, useState } from "react";
+
+import { MemoryNotes } from "@/components/memory/memory-notes";
+import { SignedInPage } from "@/components/signed-in-page";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { api, type MemoryItem } from "@/lib/api";
+import { failureText } from "@/lib/messages";
+import { cn } from "@/lib/utils";
+
+export const EMPTY_TEXT = "Nothing here yet. Your memory fills in as you learn.";
+export const PAGE_SIZE = 20;
+
+const dateFormat = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
+
+/** `/memory`: what Synapse has noted about how you learn. It only renders what the API sends. */
+export function MemoryScreen() {
+  return (
+    <SignedInPage>
+      <MemoryList />
+    </SignedInPage>
+  );
+}
+
+/** The state chip: the state the API computed, as an icon and the word from the state table. */
+export function StateChip({ state }: { state: MemoryItem["state"] }) {
+  const known = state === "known";
+  const Icon = known ? CircleCheck : CircleDashed;
+  return (
+    <span
+      data-testid="state-chip"
+      className={cn(
+        "inline-flex items-center gap-1 rounded-full border-[1.5px] px-2 py-0.5 text-xs font-medium text-foreground",
+        known ? "border-state-learned" : "border-dashed border-state-unknown",
+      )}
+    >
+      <Icon
+        className={cn("size-3.5", known ? "text-state-learned" : "text-state-unknown")}
+        aria-hidden
+      />
+      {known ? "Learned" : "Unknown"}
+    </span>
+  );
+}
+
+function topicsText(item: MemoryItem): string {
+  return item.topics.length ? item.topics.map((t) => t.name).join(", ") : "No topic";
+}
+
+type Page = { items: MemoryItem[]; nextCursor: string | null };
+
+export function MemoryList() {
+  const [typed, setTyped] = useState("");
+  const [query, setQuery] = useState("");
+  // The cursors of the pages before this one (the first page has none).
+  const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
+  const [page, setPage] = useState<Page | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const [open, setOpen] = useState<string | null>(null);
+  const toggles = useRef(new Map<string, HTMLButtonElement>());
+  const cursor = cursors[cursors.length - 1];
+
+  useEffect(() => {
+    let live = true;
+    void api()
+      .memory({ q: query || undefined, cursor, limit: PAGE_SIZE })
+      .then((result) => {
+        if (!live) return;
+        if (result.ok) {
+          setError(null);
+          setPage({ items: result.data.items, nextCursor: result.data.next_cursor });
+        } else {
+          setError(failureText(result));
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, [query, cursor, attempt]);
+
+  const reload = useCallback(() => setAttempt((n) => n + 1), []);
+
+  function search(event: FormEvent) {
+    event.preventDefault();
+    const next = typed.trim();
+    setOpen(null);
+    setCursors([undefined]);
+    setQuery(next);
+    setAttempt((n) => n + 1);
+    setStatus(next ? `Searching for ${next}.` : "Showing all concepts.");
+  }
+
+  function move(direction: "next" | "previous") {
+    setOpen(null);
+    if (direction === "next" && page?.nextCursor) {
+      setCursors((list) => [...list, page.nextCursor ?? undefined]);
+      setStatus(`Page ${cursors.length + 1}.`);
+    } else if (direction === "previous" && cursors.length > 1) {
+      setCursors((list) => list.slice(0, -1));
+      setStatus(`Page ${cursors.length - 1}.`);
+    }
+  }
+
+  const collapse = useCallback((conceptId: string) => {
+    setOpen(null);
+    toggles.current.get(conceptId)?.focus();
+  }, []);
+
+  const noteDeleted = useCallback(
+    (conceptId: string, remaining: number, message: string) => {
+      setStatus(message);
+      setPage((current) =>
+        current && {
+          ...current,
+          items: current.items.map((item) =>
+            item.concept_id === conceptId ? { ...item, notes: remaining } : item,
+          ),
+        },
+      );
+    },
+    [],
+  );
+
+  const items = page?.items ?? [];
+  return (
+    <section aria-labelledby="memory-title" className="max-w-3xl space-y-4">
+      <h1 id="memory-title" className="font-display text-display">
+        Memory
+      </h1>
+      <p className="text-muted-foreground">
+        What Synapse has noted about how you learn. Delete a note that is wrong, or tell it
+        what you know.
+      </p>
+      <form role="search" onSubmit={search} className="flex items-end gap-2">
+        <div className="flex-1 space-y-1">
+          <Label htmlFor="memory-search">Search concepts</Label>
+          <Input
+            id="memory-search"
+            type="search"
+            value={typed}
+            maxLength={100}
+            onChange={(event) => setTyped(event.target.value)}
+          />
+        </div>
+        <Button type="submit" variant="outline">
+          Search
+        </Button>
+      </form>
+      <p role="status" aria-live="polite" data-testid="memory-status" className="sr-only">
+        {status}
+      </p>
+      {error ? (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      ) : null}
+      {page === null && error ? (
+        <Button variant="outline" onClick={reload}>
+          Try again
+        </Button>
+      ) : page === null ? (
+        <p aria-busy="true">Loading your memory…</p>
+      ) : items.length === 0 ? (
+        <p className="text-muted-foreground" data-testid="memory-empty">
+          {query ? `No concepts match “${query}”.` : EMPTY_TEXT}
+        </p>
+      ) : (
+        <table className="w-full border-collapse text-left text-sm">
+          <caption className="sr-only">Concepts in your memory, newest activity first</caption>
+          <thead>
+            <tr className="border-b border-border text-muted-foreground">
+              <th scope="col" className="py-2 pr-2 font-medium">
+                Concept
+              </th>
+              <th scope="col" className="hidden py-2 pr-2 font-medium sm:table-cell">
+                Topics
+              </th>
+              <th scope="col" className="py-2 pr-2 font-medium">
+                State
+              </th>
+              <th scope="col" className="hidden py-2 font-medium sm:table-cell">
+                Last activity
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((item) => {
+              const expanded = open === item.concept_id;
+              const panelId = `memory-row-${item.concept_id}`;
+              const when = dateFormat.format(new Date(item.last_activity));
+              return (
+                <Fragment key={item.concept_id}>
+                  <tr className="border-b border-border align-top" data-testid="memory-row">
+                    <td className="py-2 pr-2">
+                      <button
+                        type="button"
+                        ref={(node) => {
+                          if (node) toggles.current.set(item.concept_id, node);
+                          else toggles.current.delete(item.concept_id);
+                        }}
+                        aria-expanded={expanded}
+                        aria-controls={panelId}
+                        onClick={() => setOpen(expanded ? null : item.concept_id)}
+                        className="flex items-start gap-1 rounded-sm text-left font-medium hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                      >
+                        {expanded ? (
+                          <ChevronDown className="mt-0.5 size-4 shrink-0" aria-hidden />
+                        ) : (
+                          <ChevronRight className="mt-0.5 size-4 shrink-0" aria-hidden />
+                        )}
+                        <span>
+                          {item.name}
+                          <span className="sr-only">
+                            , {item.notes} {item.notes === 1 ? "note" : "notes"}
+                          </span>
+                        </span>
+                      </button>
+                      <span className="mt-1 block text-xs text-muted-foreground sm:hidden">
+                        {topicsText(item)} · {when}
+                      </span>
+                    </td>
+                    <td className="hidden py-2 pr-2 text-muted-foreground sm:table-cell">
+                      {topicsText(item)}
+                    </td>
+                    <td className="py-2 pr-2">
+                      <StateChip state={item.state} />
+                    </td>
+                    <td className="hidden py-2 text-muted-foreground sm:table-cell">
+                      <time dateTime={item.last_activity}>{when}</time>
+                    </td>
+                  </tr>
+                  {expanded && (
+                    <tr id={panelId}>
+                      <td colSpan={4} className="pb-4 pt-2">
+                        <MemoryNotes
+                          concept={item}
+                          onDeleted={(remaining, message) =>
+                            noteDeleted(item.concept_id, remaining, message)
+                          }
+                          onStatus={setStatus}
+                          onChanged={reload}
+                          onClose={() => collapse(item.concept_id)}
+                        />
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+      {page !== null && (cursors.length > 1 || page.nextCursor) ? (
+        <nav aria-label="Memory pages" className="flex items-center justify-between gap-2">
+          <Button
+            variant="outline"
+            disabled={cursors.length <= 1}
+            onClick={() => move("previous")}
+          >
+            Previous page
+          </Button>
+          <span className="text-sm text-muted-foreground">Page {cursors.length}</span>
+          <Button variant="outline" disabled={!page.nextCursor} onClick={() => move("next")}>
+            Next page
+          </Button>
+        </nav>
+      ) : null}
+    </section>
+  );
+}

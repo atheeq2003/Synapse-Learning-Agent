@@ -31,6 +31,11 @@ export type ProbeOut = components["schemas"]["ProbeOut"];
 export type ThreadOut = components["schemas"]["ThreadOut"];
 export type MessageOut = components["schemas"]["MessageOut"];
 export type RatingOut = components["schemas"]["RatingOut"];
+export type MemoryList = components["schemas"]["MemoryList"];
+export type MemoryItem = components["schemas"]["MemoryItem"];
+export type MemoryNote = components["schemas"]["MemoryNote"];
+export type MemoryNotes = components["schemas"]["MemoryNotes"];
+export type NotesDeleted = components["schemas"]["NotesDeleted"];
 export type OAuthProvider = Instance["oauth_providers"][number];
 
 export const CSRF_COOKIE = "synapse_csrf";
@@ -361,6 +366,35 @@ export function createWebApi(options: WebApiOptions = {}) {
     status: () => toResult<Status>(client.GET("/v1/status")),
     usage: () => toResult<Usage>(client.GET("/v1/usage")),
     topics: () => toResult<TopicList>(client.GET("/v1/topics")),
+    /** One page of the Memory list, newest activity first; `q` searches concept names. */
+    memory: (query: { q?: string; cursor?: string; limit?: number } = {}) =>
+      toResult<MemoryList>(client.GET("/v1/memory", { params: { query } })),
+    memoryNotes: (conceptId: string) =>
+      toResult<MemoryNotes>(
+        client.GET("/v1/memory/concepts/{concept_id}/notes", {
+          params: { path: { concept_id: conceptId } },
+        }),
+      ),
+    /** Delete one memory note: the tutor no longer uses it. A repeat changes nothing. */
+    deleteMemoryNote: (noteId: string) =>
+      toResult<unknown>(
+        client.DELETE("/v1/memory/notes/{note_id}", {
+          params: {
+            path: { note_id: noteId },
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
+        }),
+      ),
+    /** Delete every memory note on one concept, as one edit. */
+    deleteMemoryNotes: (conceptId: string) =>
+      toResult<NotesDeleted>(
+        client.DELETE("/v1/memory/concepts/{concept_id}/notes", {
+          params: {
+            path: { concept_id: conceptId },
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
+        }),
+      ),
     confirmEmail: (token: string) =>
       toResult<unknown>(
         client.POST("/v1/auth/confirm-email", { body: { token } }),
