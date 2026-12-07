@@ -30,7 +30,7 @@ jobs:
         with:
           # The prompt check compares with the base branch.
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
@@ -55,7 +55,7 @@ jobs:
         working-directory: apps/api
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
       - run: uv sync --locked
       - name: Download the embedding model for the real-embedder tests
         run: uv run python -c "from synapse.platform.embedder import warm_up; warm_up('${{ runner.temp }}/models')"
@@ -74,7 +74,7 @@ jobs:
         working-directory: apps/api
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
       - run: uv sync --locked
       - run: uv run pytest tests/evals -q
 
@@ -90,7 +90,7 @@ jobs:
         working-directory: apps/api
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
       - run: uv sync --locked
       - run: uv run pytest tests/unit/test_map_metrics.py tests/evals -q
       - name: Score the recorded maps and write the report
@@ -106,7 +106,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -192,7 +192,7 @@ jobs:
       NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -216,7 +216,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
         working-directory: apps/web
       - run: npm run e2e
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: playwright-report
