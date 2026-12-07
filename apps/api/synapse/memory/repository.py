@@ -6,6 +6,7 @@ from input.
 """
 
 import json
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Final
@@ -180,3 +181,116 @@ async def ratings_of_thread(
     result = await session.execute(_RATINGS_OF_THREAD, {"user_id": user_id, "thread_id": thread_id})
     rows = (_rating(r.message_id, r.payload, r.created_at) for r in result)
     return [row for row in rows if row is not None]
+
+
+# The kinds of memory note a learner sees and can delete (ratings and markers are not notes).
+NOTE_KINDS: Final = ("learned_where", "analogy_worked", "misconception")
+# A note is live unless a marker row names it. Every read of notes uses this one condition, so a
+# deleted note is left out of the Memory page, the tutor's context and the export alike.
+_LIVE: Final = (
+    "NOT EXISTS (SELECT 1 FROM episodic_entries d WHERE d.deletes_entry_id = e.id"
+    " AND d.user_id = e.user_id)"
+)
+_NOTE_ACTIVITY: Final = text(
+    f"""
+    SELECT e.concept_id, max(e.created_at) AS last_at, count(*) AS notes FROM episodic_entries e
+    WHERE e.user_id = :user_id AND e.kind = ANY(:kinds) AND e.concept_id IS NOT NULL AND {_LIVE}
+    GROUP BY e.concept_id
+    """  # noqa: S608 - constant text only
+)
+_NOTES_OF: Final = text(
+    f"""
+    SELECT e.id, e.kind, e.concept_id, e.payload, e.created_at FROM episodic_entries e
+    WHERE e.user_id = :user_id AND e.kind = ANY(:kinds) AND e.concept_id = ANY(:concept_ids)
+        AND {_LIVE}
+    ORDER BY e.created_at DESC, e.id DESC
+    LIMIT :limit
+    """  # noqa: S608 - constant text only
+)
+_NOTE: Final = text(
+    f"""
+    SELECT e.id, e.kind, e.concept_id, e.payload, e.created_at, NOT ({_LIVE}) AS deleted
+    FROM episodic_entries e
+    WHERE e.user_id = :user_id AND e.id = :id AND e.kind = ANY(:kinds)
+    """  # noqa: S608 - constant text only
+)
+_INSERT_MARKER: Final = text(
+    """
+    INSERT INTO episodic_entries
+        (id, user_id, kind, concept_id, deletes_entry_id, idempotency_key, created_at)
+    VALUES (:id, :user_id, 'deleted', :concept_id, :entry_id, :key, :now)
+    ON CONFLICT DO NOTHING
+    """
+)
+
+
+@dataclass(frozen=True, slots=True)
+class NoteRow:
+    id: UUID
+    kind: str
+    concept_id: UUID
+    text: str
+    created_at: datetime
+    deleted: bool = False
+
+
+def _text(payload: object) -> str:
+    if isinstance(payload, dict):
+        value = payload.get("text")
+        if isinstance(value, str):
+            return value
+    return ""
+
+
+async def note_activity(session: AsyncSession, user_id: UUID) -> dict[UUID, tuple[datetime, int]]:
+    """When each concept last got a live note, and how many it has (stored ids, not resolved)."""
+    result = await session.execute(_NOTE_ACTIVITY, {"user_id": user_id, "kinds": list(NOTE_KINDS)})
+    return {r.concept_id: (r.last_at, int(r.notes)) for r in result}
+
+
+async def notes_of(
+    session: AsyncSession, user_id: UUID, concept_ids: Collection[UUID], limit: int
+) -> list[NoteRow]:
+    """The live notes stored under any of `concept_ids`, newest first."""
+    result = await session.execute(
+        _NOTES_OF,
+        {
+            "user_id": user_id,
+            "kinds": list(NOTE_KINDS),
+            "concept_ids": list(concept_ids),
+            "limit": limit,
+        },
+    )
+    return [NoteRow(r.id, r.kind, r.concept_id, _text(r.payload), r.created_at) for r in result]
+
+
+async def note(session: AsyncSession, user_id: UUID, entry_id: UUID) -> NoteRow | None:
+    """One of the user's notes, live or deleted; None when it is not theirs or not a note."""
+    row = (
+        await session.execute(
+            _NOTE, {"user_id": user_id, "id": entry_id, "kinds": list(NOTE_KINDS)}
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    return NoteRow(
+        row.id, row.kind, row.concept_id, _text(row.payload), row.created_at, bool(row.deleted)
+    )
+
+
+async def insert_marker(
+    session: AsyncSession, *, marker_id: UUID, user_id: UUID, note: NoteRow, now: datetime
+) -> bool:
+    """Mark a note deleted; False when it already was (nothing written)."""
+    result = await session.execute(
+        _INSERT_MARKER,
+        {
+            "id": marker_id,
+            "user_id": user_id,
+            "concept_id": note.concept_id,
+            "entry_id": note.id,
+            "key": f"deleted:{note.id}",
+            "now": now,
+        },
+    )
+    return bool(result.rowcount)  # type: ignore[attr-defined]

@@ -1,4 +1,5 @@
-"""Service functions of the memory module: deleting an account and everything in it.
+"""Service functions of the memory module: deleting an account and everything in it, ratings,
+and the Memory page (rows, notes, deleting a note).
 
 Memory is the one module that reaches every user-owned table, through `memory.registry`, and only
 under `maint_tx` for one user. `request_deletion` runs under the user's own `user_tx`; the
@@ -6,7 +7,7 @@ deletion job (`run_deletion`) opens its own transactions and never one across a 
 """
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Literal
 from uuid import UUID
@@ -17,13 +18,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from synapse.audit import service as audit
 from synapse.audit.service import Actor, EventType, Result
+from synapse.errors import NotFoundError
+from synapse.graph import service as graph
 from synapse.identity import service as identity
+from synapse.learning import service as learning
 from synapse.memory import repository
 from synapse.memory.core import deletion as rules
+from synapse.memory.core import listing
 from synapse.memory.core.registry import delete_sequence
 from synapse.memory.errors import (
     DeletionNotConfirmedError,
     DeletionWaitError,
+    InvalidCursorError,
     KeyInUseError,
     TracesRemainError,
 )
@@ -224,3 +230,167 @@ async def record_rating(
 async def ratings_of_thread(uow: UnitOfWork, thread_id: UUID) -> list[RatingRow]:
     """The caller's ratings in one thread, oldest first. Never another user's."""
     return await repository.ratings_of_thread(uow.session, uow.scope.user_id, thread_id)
+
+
+# The Memory page: the concepts a learner has evidence or notes on, their notes, and deleting a
+# note. States come only from `learning.states_for`, topics from `graph.topics_holding`; notes are
+# read only here, and every read leaves out a deleted note.
+
+NoteRow = repository.NoteRow
+
+
+@dataclass(frozen=True, slots=True)
+class MemoryRow:
+    concept_id: UUID
+    name: str
+    topics: list[graph.TopicRef]
+    state: learning.State
+    last_activity: datetime
+    notes: int
+
+
+@dataclass(frozen=True, slots=True)
+class MemoryPage:
+    items: list[MemoryRow]
+    next_cursor: str | None
+
+
+async def _note_activity(uow: UnitOfWork) -> tuple[dict[UUID, datetime], dict[UUID, int]]:
+    """Newest live note time and live note count per surviving concept id."""
+    session, user_id = uow.session, uow.scope.user_id
+    stored = await repository.note_activity(session, user_id)
+    if not stored:
+        return {}, {}
+    survivors = await graph.resolve_many(session, list(stored))
+    newest: dict[UUID, datetime] = {}
+    counts: dict[UUID, int] = {}
+    for concept_id, (at, count) in stored.items():
+        survivor = survivors[concept_id]
+        if survivor not in newest or at > newest[survivor]:
+            newest[survivor] = at
+        counts[survivor] = counts.get(survivor, 0) + count
+    return newest, counts
+
+
+async def memory_page(
+    uow: UnitOfWork,
+    *,
+    query: str | None,
+    cursor: str | None,
+    limit: int,
+    now: datetime,
+) -> MemoryPage:
+    """One page of the signed-in learner's memory rows, newest activity first.
+    `InvalidCursorError` when `cursor` was not made by an earlier page."""
+    with tracer.start_as_current_span("memory.page"):
+        try:
+            after = None if cursor is None else listing.decode_cursor(cursor)
+        except listing.BadCursorError as error:
+            raise InvalidCursorError from error
+        session = uow.session
+        note_times, counts = await _note_activity(uow)
+        rows = listing.merge_activity(await learning.activity(uow), note_times)
+        names = await graph.concept_names(session, [r.concept_id for r in rows])
+        wanted = listing.clean_query(query)
+        rows = [
+            r
+            for r in rows
+            if r.concept_id in names and listing.matches(names[r.concept_id], wanted)
+        ]
+        chosen, last = listing.page(rows, after=after, limit=limit)
+        ids = [r.concept_id for r in chosen]
+        states = await learning.states_for(uow, ids, now=now)
+        topics = await graph.topics_holding(uow, ids)
+        items = [
+            MemoryRow(
+                concept_id=r.concept_id,
+                name=names[r.concept_id],
+                topics=topics[r.concept_id],
+                state=states[r.concept_id],
+                last_activity=r.last_at,
+                notes=counts.get(r.concept_id, 0),
+            )
+            for r in chosen
+        ]
+    log.info("memory_page_read", rows=len(items), searched=bool(wanted), more=last is not None)
+    return MemoryPage(items, None if last is None else listing.encode_cursor(last))
+
+
+async def _notes(uow: UnitOfWork, concept_ids: list[UUID], limit: int) -> list[NoteRow]:
+    """Live notes on these concepts, also those stored under an id merged into one of them."""
+    if not concept_ids:
+        return []
+    same = await graph.same_concepts(uow.session, concept_ids)
+    stored_ids = {i for survivor, older in same.values() for i in (survivor, *older)}
+    found = await repository.notes_of(uow.session, uow.scope.user_id, stored_ids, limit)
+    owner = {i: survivor for survivor, older in same.values() for i in (survivor, *older)}
+    return [replace(n, concept_id=owner.get(n.concept_id, n.concept_id)) for n in found]
+
+
+async def notes_for(uow: UnitOfWork, concept_id: UUID) -> list[NoteRow]:
+    """The signed-in learner's live notes on one concept, newest first (deleted ones left out).
+    A concept they have no notes on gives an empty list."""
+    with tracer.start_as_current_span("memory.notes_for"):
+        survivor = await graph.resolve_concept(uow.session, concept_id)
+        return await _notes(uow, [survivor], listing.MAX_NOTES)
+
+
+async def _delete(uow: UnitOfWork, entry_id: UUID, *, now: datetime) -> bool:
+    session, user_id = uow.session, uow.scope.user_id
+    found = await repository.note(session, user_id, entry_id)
+    if found is None:
+        raise NotFoundError
+    if found.deleted:
+        return False
+    if not await repository.insert_marker(
+        session, marker_id=new_id(), user_id=user_id, note=found, now=now
+    ):
+        # The marker's key was already used by another row of this learner.
+        refreshed = await repository.note(session, user_id, entry_id)
+        if refreshed is None or not refreshed.deleted:
+            raise KeyInUseError
+        return False
+    await learning.record_evidence(
+        uow,
+        learning.MemoryEdit(
+            concept_id=found.concept_id,
+            idempotency_key=f"memory_edit:{entry_id}",
+            occurred_at=now,
+        ),
+        now=now,
+    )
+    return True
+
+
+async def delete_note(uow: UnitOfWork, entry_id: UUID, *, now: datetime) -> bool:
+    """Delete one of the signed-in learner's notes: it is no longer read anywhere, and a
+    `memory_edit` evidence event records the edit. False when it was already deleted (nothing is
+    written). `NotFoundError` when it is not their note."""
+    with tracer.start_as_current_span("memory.delete_note"):
+        deleted = await _delete(uow, entry_id, now=now)
+    log.info("memory_note_deleted", entry_id=str(entry_id), new=deleted)
+    return deleted
+
+
+async def delete_notes(
+    uow: UnitOfWork, concept_id: UUID, *, now: datetime, ip_hash: str | None = None
+) -> int:
+    """Delete every live note of the signed-in learner on one concept (one `memory_edit` each)
+    and, when any was deleted, write one `memory_bulk_edit` audit event. Returns how many (0, and
+    nothing written, when they have no notes on it)."""
+    with tracer.start_as_current_span("memory.delete_notes"):
+        notes = await notes_for(uow, concept_id)
+        deleted = 0
+        for note in notes:
+            deleted += await _delete(uow, note.id, now=now)
+        if deleted:
+            await audit.record(
+                uow,
+                EventType.MEMORY_BULK_EDIT,
+                Actor.user(uow.scope.user_id),
+                Result.SUCCESS,
+                ip_hash,
+                now=now,
+            )
+    log.info("memory_notes_deleted", count=deleted)
+    return deleted

@@ -179,3 +179,17 @@ async def stored_states(
 async def known_ids(session: AsyncSession, user_id: UUID) -> set[UUID]:
     result = await session.execute(_KNOWN, {"user_id": user_id})
     return {r.concept_id for r in result}
+
+
+_ACTIVITY: Final = text(
+    """
+    SELECT concept_id, max(created_at) AS last_at FROM evidence_events
+    WHERE user_id = :user_id GROUP BY concept_id
+    """
+)
+
+
+async def activity(session: AsyncSession, user_id: UUID) -> dict[UUID, datetime]:
+    """When each concept the user has evidence on last got an event (stored ids, not resolved)."""
+    result = await session.execute(_ACTIVITY, {"user_id": user_id})
+    return {r.concept_id: r.last_at for r in result}
