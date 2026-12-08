@@ -251,6 +251,62 @@
         "title": "EmailAddress",
         "type": "object"
       },
+      "ExportStatus": {
+        "description": "One archive request. `expires_at` is set once it is ready (24 hours after).",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "ready_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ready At"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "ready",
+              "failed",
+              "expired"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "created_at"
+        ],
+        "title": "ExportStatus",
+        "type": "object"
+      },
       "Instance": {
         "properties": {
           "flags": {
@@ -2670,6 +2726,145 @@
           }
         ],
         "summary": "Open Thread",
+        "x-synapse-effects": [
+          "write"
+        ]
+      }
+    },
+    "/v1/exports": {
+      "post": {
+        "description": "Start an archive of everything the learner's memory holds: knowledge states, notes, the\nevidence log, tutor threads and misconception flags. If one is already being prepared, that\none is returned. Poll `GET /v1/exports/{id}` until it is `ready`, then open its download.\nNeeds the `X-Synapse-CSRF` header.",
+        "operationId": "request_export",
+        "parameters": [
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Request Export",
+        "x-synapse-effects": [
+          "write"
+        ]
+      }
+    },
+    "/v1/exports/{export_id}": {
+      "get": {
+        "description": "The status of one of the learner's archives. 404 when it is not theirs.",
+        "operationId": "get_export",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "export_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Export Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Export",
+        "x-synapse-effects": [
+          "read"
+        ]
+      }
+    },
+    "/v1/exports/{export_id}/download": {
+      "get": {
+        "description": "Audit the download and redirect to a link to the JSON archive, valid for five minutes.\n409 `export_not_ready` while it is being prepared or has failed; 410 `export_expired` after\n24 hours. 404 when it is not the learner's.",
+        "operationId": "download_export",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "export_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Export Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Redirect to the archive, valid for five minutes"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Download Export",
         "x-synapse-effects": [
           "write"
         ]
