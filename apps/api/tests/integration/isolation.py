@@ -46,7 +46,7 @@ from synapse.platform.email import FakeMailer
 from synapse.platform.embedder import EMBEDDING_DIM
 from synapse.platform.settings import APP_ROLE
 from tests.integration import fake_oauth, topic_fakes
-from tests.integration.conftest import Stack
+from tests.integration.conftest import EXPORT_DIR, Stack
 from tests.integration.test_identity import EMAIL_SETTINGS, PASSWORD, Api, unique_email
 
 # Secure cookies are sent back only over HTTPS.
@@ -82,6 +82,8 @@ class Owned:
 
     factory: Callable[[Api, User], dict[str, Any]]
     body: Mapping[str, Any] | None = None
+    # True for a route that answers A with a redirect (a download link) instead of a body.
+    redirects: bool = False
 
 
 @dataclass(frozen=True)
@@ -376,6 +378,31 @@ def _note_of_a(api: Api, a: User) -> dict[str, Any]:
     return {"note_id": str(note_id), "concept_id": str(concept)}
 
 
+def _export_of_a(api: Api, a: User) -> dict[str, Any]:
+    """A ready memory export of A (written by the owner role; its archive is not needed to
+    answer the status and download routes, which only sign a link)."""
+    export_id = uuid4()
+    api.owner(
+        "INSERT INTO exports (id, user_id, status, attempts, next_attempt_at, storage_key,"
+        " size_bytes, created_at, ready_at, expires_at, ended_at) VALUES (:id, :u, 'ready', 1,"
+        " now(), :k, 10, now(), now(), now() + interval '1 day', now())",
+        id=export_id,
+        u=a.id,
+        k=f"{export_id}.json",
+    )
+    # The download's redirect target is served by the file route, which needs the file.
+    (EXPORT_DIR / f"{export_id}.json").write_text("{}", encoding="utf-8")
+    return {"export_id": str(export_id)}
+
+
+def _forged_file_link(api: Api, a: User, b: User) -> Any:
+    """An archive file exists on disk; B asks for it with a made-up signature. The file route
+    answers 404: the signature, not the file's presence, is the check."""
+    key = f"{uuid4()}.json"
+    (EXPORT_DIR / key).write_text("{}", encoding="utf-8")
+    return api.client.get(f"/v1/exports/files/{key}?expires=4102444800&sig=forged")
+
+
 REGISTRY: Final[dict[Key, Kind]] = {
     ("GET", "/livez"): NoUserData("process check only"),
     ("GET", "/readyz"): NoUserData("dependency checks only"),
@@ -391,6 +418,12 @@ REGISTRY: Final[dict[Key, Kind]] = {
     ("GET", "/v1/memory/concepts/{concept_id}/notes"): SharedId(_note_of_a, 200, A_NOTE),
     ("DELETE", "/v1/memory/concepts/{concept_id}/notes"): SharedId(_note_of_a, 200, A_NOTE),
     ("DELETE", "/v1/memory/notes/{note_id}"): Owned(_note_of_a),
+    ("POST", "/v1/exports"): OwnOnly(202),
+    ("GET", "/v1/exports/{export_id}"): Owned(_export_of_a),
+    ("GET", "/v1/exports/{export_id}/download"): Owned(_export_of_a, redirects=True),
+    ("GET", "/v1/exports/files/{key}"): PreAuth(
+        _forged_file_link, 404, "the signed link is the access check; a forged one is not served"
+    ),
     ("DELETE", "/v1/sessions/{session_id}"): Owned(_second_session_of_a),
     ("POST", "/v1/topics"): OwnOnly(200, {"text": "transformers"}),
     ("POST", "/v1/topics/{topic_id}/sense"): Owned(_topic_of_a, {"index": 0}),
@@ -693,7 +726,10 @@ class Harness:
             own = self.api.client.request(
                 method, path.format(**params), json=kind.body, headers=a.headers()
             )
-            if not 200 <= own.status_code < 300:
+            served = 200 <= own.status_code < 300 or (
+                kind.redirects and 300 <= own.status_code < 400
+            )
+            if not served:
                 return f"{name}: A got {own.status_code} for A's own resource"
         return None
 

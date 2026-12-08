@@ -1,6 +1,7 @@
 """Session-scoped Postgres and Redis containers, bootstrapped and migrated to head once."""
 
 import asyncio
+import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,6 +28,10 @@ from synapse.platform.settings import Settings
 API = Path(__file__).resolve().parents[2]
 LENIENT_LIMITS = Path(__file__).resolve().parent / "lenient_limits.yaml"
 USER_REF_SECRET = "integration-test-user-ref-secret-0123456789"
+EXPORT_LINK_SECRET = "integration-test-export-link-secret-0123456789"
+# Archives of the integration runs go to a folder of their own, never into the source tree.
+EXPORT_DIR = Path(tempfile.mkdtemp(prefix="synapse-exports-"))
+API_BASE_URL = "https://testserver"
 APP_PASSWORD = "app-pw-'quoted' $1"
 MIGRATE_PASSWORD = 'migrate-pw-"quoted" %s'
 CONTENT_PASSWORD = "content-pw-'quoted' $2"
@@ -70,6 +75,9 @@ class Stack:
             "maint_database_url": self.maint_url,
             "redis_url": self.redis_url,
             "user_ref_secret": USER_REF_SECRET,
+            "export_link_secret": EXPORT_LINK_SECRET,
+            "export_local_dir": str(EXPORT_DIR),
+            "api_base_url": API_BASE_URL,
             "limits_file": str(LENIENT_LIMITS),
             **overrides,
         }
@@ -86,6 +94,9 @@ class Stack:
             "MAINT_DATABASE_URL": self.maint_url,
             "REDIS_URL": self.redis_url,
             "USER_REF_SECRET": USER_REF_SECRET,
+            "EXPORT_LINK_SECRET": EXPORT_LINK_SECRET,
+            "EXPORT_LOCAL_DIR": str(EXPORT_DIR),
+            "API_BASE_URL": API_BASE_URL,
         }.items():
             monkeypatch.setenv(name, value)
 

@@ -16,9 +16,10 @@ from synapse.http.session import SESSION_COOKIE
 from synapse.memory import service as memory
 from synapse.memory.core.registry import ENTRIES, delete_sequence, duplicate_orders, unregistered
 from synapse.memory.errors import DeletionWaitError, TracesRemainError
+from synapse.memory.storage import LocalStore
 from synapse.platform.db import Database, MaintDatabase, SchedDatabase
 from synapse.platform.telemetry.logs import user_ref
-from tests.integration.conftest import Stack
+from tests.integration.conftest import EXPORT_DIR, Stack
 from tests.integration.isolation import (
     Harness,
     User,
@@ -64,10 +65,14 @@ class FakeEraser:
 
 
 def run_job(stack: Stack, eraser: FakeEraser, user_id: UUID, *, now: datetime | None = None) -> str:
+    store = LocalStore(EXPORT_DIR, base_url="http://test.invalid", secret=b"test-secret")
+
     async def go() -> str:
         maint = MaintDatabase(stack.maint_url)
         try:
-            return await memory.run_deletion(maint, eraser, user_id, now=now or datetime.now(UTC))
+            return await memory.run_deletion(
+                maint, eraser, store, user_id, now=now or datetime.now(UTC)
+            )
         finally:
             await maint.dispose()
 
@@ -248,6 +253,16 @@ def seed(api: Api, user: User) -> None:
         "INSERT INTO budget_map_allowance (user_id, day, used) VALUES (:u, current_date, 1)",
         u=uid,
     )
+    export_id = uuid4()
+    api.owner(
+        "INSERT INTO exports (id, user_id, status, attempts, next_attempt_at, storage_key,"
+        " size_bytes, created_at, ready_at, expires_at, ended_at) VALUES (:id, :u, 'ready', 1,"
+        " now(), :k, 10, now(), now(), now() + interval '1 day', now())",
+        id=export_id,
+        u=uid,
+        k=f"{export_id}.json",
+    )
+    (EXPORT_DIR / f"{export_id}.json").write_text("{}", encoding="utf-8")
 
 
 def seeded_user(api: Api) -> User:
@@ -472,6 +487,16 @@ def test_new_jobs_are_refused_while_the_account_is_deleting(api: Api) -> None:
     # A queued grade of a deleting user is not listed for the sweeper.
     sched = asyncio.run(_due_grades(api.stack, user.id))
     assert sched == []
+
+
+def test_the_archive_files_of_a_deleted_account_are_removed(api: Api) -> None:
+    user = seeded_user(api)
+    (row,) = api.owner("SELECT storage_key FROM exports WHERE user_id = :u", u=user.id)
+    key = row.storage_key
+    assert (EXPORT_DIR / key).is_file()
+    request_deletion(api, user)
+    assert run_job(api.stack, FakeEraser(), user.id) == "deleted"
+    assert not (EXPORT_DIR / key).exists()
 
 
 def test_a_write_that_starts_before_the_sessions_are_revoked_is_still_refused(api: Api) -> None:
