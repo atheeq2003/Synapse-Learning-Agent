@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import type { Route } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 
 import { type Api, cors, expect, test } from "./fixtures";
 
@@ -30,6 +30,10 @@ const ITEMS = [
     notes: 0,
   },
 ];
+/** The page's own alerts; Next.js adds an empty route announcer that also has the alert role. */
+const alert = (page: Page) =>
+  page.getByRole("alert").filter({ hasText: /\S/ });
+
 const NOTES = [
   {
     id: NOTE_A,
@@ -284,4 +288,213 @@ test("on a narrow screen the rows fit the width and stay usable", async ({ page,
   const box = await remove.boundingBox();
   expect(box).not.toBeNull();
   expect(box!.x + box!.width).toBeLessThanOrEqual(360);
+});
+
+test("I know this starts the two-question check and leaves the state to the API", async ({
+  page,
+  api,
+}) => {
+  const VERIFICATION = "44444444-4444-4444-8444-444444444444";
+  const check = (status: string) => ({
+    id: VERIFICATION,
+    concept_id: EIGEN,
+    status,
+    chip: status === "dropped" ? null : "Verifying",
+    questions: [
+      {
+        id: "q1",
+        level: "recall",
+        kind: "mcq",
+        stem: "What does an eigenvector keep?",
+        options: ["Its direction", "Its length", "Its origin"],
+        answered: false,
+      },
+    ],
+  });
+  await stubList(api);
+  await stubNotes(api);
+  const asked: string[] = [];
+  await api.route(`/concepts/${EIGEN}/know`, (route: Route) => {
+    asked.push(route.request().method());
+    return route.fulfill({ json: check("verifying"), headers: cors(route) });
+  });
+  let dropped = 0;
+  await api.route(`/verifications/${VERIFICATION}`, (route: Route) => {
+    dropped += route.request().method() === "DELETE" ? 1 : 0;
+    return route.fulfill({ json: check("dropped"), headers: cors(route) });
+  });
+  await page.goto("/memory");
+  await page.getByRole("button", { name: /Eigenvectors/ }).click();
+  await page.getByRole("button", { name: /I know this/ }).click();
+  await expect(page.getByTestId("check-card")).toBeVisible();
+  await expect(page.getByText("What does an eigenvector keep?")).toBeVisible();
+  expect(asked).toEqual(["POST"]);
+  // Claiming to know it changes nothing until the check is graded.
+  await expect(page.getByTestId("state-chip").first()).toHaveText("Learned");
+
+  await page.getByRole("button", { name: "Skip check" }).first().click();
+  await expect(page.getByText("Check skipped. Nothing changed.")).toBeVisible();
+  expect(dropped).toBe(1);
+});
+
+test.describe("when the API fails", () => {
+  test("a 500 on the list shows a plain error, and Try again loads it", async ({ page, api }) => {
+    let fail = true;
+    await api.route("/memory*", (route: Route) =>
+      fail
+        ? route.fulfill({
+            status: 500,
+            contentType: "application/problem+json",
+            headers: cors(route),
+            body: JSON.stringify({ code: "internal_error", title: "Internal error", status: 500 }),
+          })
+        : route.fulfill({ json: { items: ITEMS, next_cursor: null }, headers: cors(route) }),
+    );
+    await page.goto("/memory");
+    await expect(alert(page)).toHaveText("Something went wrong. Try again.");
+    await expect(page.getByTestId("memory-row")).toHaveCount(0);
+    await expect(page.getByText("Nothing here yet.")).toHaveCount(0);
+
+    fail = false;
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByTestId("memory-row")).toHaveCount(2);
+    await expect(alert(page)).toHaveCount(0);
+  });
+
+  test("a 429 says how long to wait", async ({ page, api }) => {
+    await api.route("/memory*", (route: Route) =>
+      route.fulfill({
+        status: 429,
+        contentType: "application/problem+json",
+        headers: cors(route, { "retry-after": "30" }),
+        body: JSON.stringify({ code: "rate_limited", title: "Too many requests", status: 429 }),
+      }),
+    );
+    await page.goto("/memory");
+    await expect(page.getByText("Too many attempts. Try again in 30 seconds.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  });
+
+  test("a 404 on delete keeps the note and shows a message", async ({ page, api }) => {
+    await stubList(api);
+    await stubNotes(api);
+    await api.route("/memory/notes/*", (route: Route) =>
+      route.fulfill({
+        status: 404,
+        contentType: "application/problem+json",
+        headers: cors(route),
+        body: JSON.stringify({ code: "not_found", title: "Not found", status: 404 }),
+      }),
+    );
+    await page.goto("/memory");
+    await page.getByRole("button", { name: /Eigenvectors/ }).click();
+    await page.getByRole("button", { name: /Delete note: A misconception/ }).click();
+    const notes = page.getByTestId("memory-notes");
+    await expect(alert(page)).toHaveText("Something went wrong. Try again.");
+    await expect(notes.getByRole("listitem")).toHaveCount(2);
+    await expect(page.getByText("Thought eigenvalues are always positive")).toBeVisible();
+    await expect(page.getByTestId("memory-status")).toHaveText("");
+    // The controls are usable again after the failure.
+    await expect(page.getByRole("button", { name: /Delete note: A misconception/ })).toBeEnabled();
+  });
+
+  test("a failed notes load shows the error inside the row", async ({ page, api }) => {
+    await stubList(api);
+    await api.json(
+      "/memory/concepts/*/notes",
+      { code: "internal_error", title: "Internal error", status: 500 },
+      500,
+    );
+    await page.goto("/memory");
+    await page.getByRole("button", { name: /Eigenvectors/ }).click();
+    await expect(alert(page)).toHaveText("Something went wrong. Try again.");
+    await expect(page.getByTestId("memory-notes")).toHaveCount(0);
+    await expect(page.getByText("Loading notes…")).toHaveCount(0);
+  });
+});
+
+test("Esc closes the Delete all dialog without deleting, and focus goes back", async ({
+  page,
+  api,
+}) => {
+  await stubList(api);
+  await stubNotes(api);
+  let deletedAll = false;
+  await api.route(`/memory/concepts/*/notes`, (route: Route) => {
+    if (route.request().method() === "DELETE") deletedAll = true;
+    return route.fallback();
+  });
+  await page.goto("/memory");
+  await page.getByRole("button", { name: /Eigenvectors/ }).click();
+  const deleteAll = page.getByRole("button", { name: "Delete all notes" });
+  await deleteAll.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(deleteAll).toBeFocused();
+  await expect(page.getByTestId("memory-notes").getByRole("listitem")).toHaveCount(2);
+  expect(deletedAll).toBe(false);
+});
+
+test("Close collapses the row and puts focus back on its toggle", async ({ page, api }) => {
+  await stubList(api);
+  await stubNotes(api);
+  await page.goto("/memory");
+  const toggle = page.getByRole("button", { name: /Eigenvectors/ });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await page.getByRole("button", { name: "Close" }).click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByTestId("memory-notes")).toHaveCount(0);
+  await expect(toggle).toBeFocused();
+});
+
+test("deleting the last note moves focus to the notes heading", async ({ page, api }) => {
+  await stubList(api);
+  await stubNotes(api);
+  await page.goto("/memory");
+  await page.getByRole("button", { name: /Eigenvectors/ }).click();
+  await page.getByRole("button", { name: /Delete note: A misconception/ }).click();
+  await page.getByRole("button", { name: /Delete note: An analogy/ }).click();
+  await expect(page.getByText("No notes on this concept.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Notes on Eigenvectors" })).toBeFocused();
+  await expect(page.getByRole("button", { name: /Eigenvectors\s*, 0 notes/ })).toBeVisible();
+});
+
+test.describe("with reduced motion", () => {
+  test.use({ reducedMotion: "reduce" });
+
+  test("expanding a row, deleting and the dialog run with no animation", async ({
+    page,
+    api,
+  }) => {
+    await stubList(api);
+    await stubNotes(api);
+    await page.goto("/memory");
+    expect(await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches)).toBe(
+      true,
+    );
+    // Colour fades on hover are fine; nothing may move, grow or slide.
+    const running = () =>
+      page.evaluate(() => {
+        const moving = /transform|translate|scale|rotate|height|width|top|left|right|bottom|margin|all/;
+        return document.getAnimations().filter((a) => {
+          if ("transitionProperty" in a) return moving.test(String(a.transitionProperty));
+          const frames = a.effect instanceof KeyframeEffect ? a.effect.getKeyframes() : [];
+          return frames.some((f) => Object.keys(f).some((k) => moving.test(k)));
+        }).length;
+      });
+    await page.getByRole("button", { name: /Eigenvectors/ }).click();
+    await expect(page.getByTestId("memory-notes").getByRole("listitem")).toHaveCount(2);
+    expect(await running()).toBe(0);
+    await page.getByRole("button", { name: "Delete all notes" }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    expect(await running()).toBe(0);
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.getByRole("button", { name: /Delete note: A misconception/ }).click();
+    await expect(page.getByTestId("memory-notes").getByRole("listitem")).toHaveCount(1);
+    expect(await running()).toBe(0);
+  });
 });
