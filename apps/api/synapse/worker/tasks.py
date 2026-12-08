@@ -7,9 +7,12 @@ from celery import Celery, Task
 
 from synapse.learning.questionfill import CheckFailedError
 from synapse.memory.core import deletion as rules
+from synapse.memory.core.exports import RETRY_COUNTDOWNS
 from synapse.memory.errors import DeletionWaitError, TracesRemainError
+from synapse.memory.export import Attempt as ExportAttempt
 from synapse.platform.jobs import (
     DELETION_TASK,
+    EXPORT_TASK,
     EXTRACTION_TASK,
     MAP_BUILD_TASK,
     QUESTION_FILL_TASK,
@@ -94,6 +97,24 @@ def register(app: Celery) -> None:
             )
 
         return runtime.run(work())
+
+    # The archive job decides when to retry (its countdowns, from the row's attempt count); the
+    # task only sends the retry it is given, and fails the row itself when the attempts run out.
+    @app.task(bind=True, name=EXPORT_TASK, max_retries=len(RETRY_COUNTDOWNS) + 1)
+    def build_export(self: Task, export_id: str) -> str:
+        runtime = get_runtime()
+
+        async def work() -> ExportAttempt:
+            resources = await runtime.resources()
+            headers = {key: getattr(self.request, key, None) for key in HEADERS}
+            return await handlers.handle_export(
+                resources.export, UUID(export_id), datetime.now(UTC), headers
+            )
+
+        attempt = runtime.run(work())
+        if attempt.outcome == "retry" and attempt.countdown is not None:
+            raise self.retry(countdown=attempt.countdown)
+        return attempt.outcome
 
     @app.task(name=SWEEP_TASK, **RETRY)
     def sweep() -> int:

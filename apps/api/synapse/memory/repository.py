@@ -41,6 +41,10 @@ _PENDING: Final = text(
     ORDER BY deletion_requested_at LIMIT :limit
     """
 )
+_ARCHIVE_KEYS: Final = text(
+    "SELECT storage_key FROM exports WHERE user_id = :id AND storage_key IS NOT NULL"
+    " ORDER BY storage_key"
+)
 _INSERT_RATING: Final = text(
     """
     INSERT INTO episodic_entries
@@ -96,6 +100,12 @@ async def delete_rows(session: AsyncSession, entry: Entry, user_id: UUID) -> int
     sql = f"DELETE FROM {entry.table} WHERE {entry.owner_column} = :id"  # noqa: S608
     result = await session.execute(text(sql), {"id": user_id})
     return int(result.rowcount)  # type: ignore[attr-defined]
+
+
+async def archive_keys(session: AsyncSession, user_id: UUID) -> list[str]:
+    """The storage keys of the learner's archives still in storage."""
+    result = await session.execute(_ARCHIVE_KEYS, {"id": user_id})
+    return [row.storage_key for row in result]
 
 
 async def anonymise_audit(session: AsyncSession, user_id: UUID) -> int:

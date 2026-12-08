@@ -25,3 +25,13 @@ class KeyInUseError(DomainError):
 class InvalidCursorError(DomainError):
     code = "invalid_cursor"
     detail = "The page cursor is not valid. Start again from the first page."
+
+
+class ExportNotReadyError(DomainError):
+    code = "export_not_ready"
+    detail = "The export is not ready yet."
+
+
+class ExportExpiredError(DomainError):
+    code = "export_expired"
+    detail = "This export has expired. Request a new one."
