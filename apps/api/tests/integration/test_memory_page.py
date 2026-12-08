@@ -7,11 +7,12 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from synapse.memory.core.listing import MAX_NOTES
 from tests.integration.conftest import Stack
 from tests.integration.isolation import Harness, User, harness_client
 from tests.integration.test_identity import Api
 from tests.integration.test_probes_api import concept
-from tests.integration.test_tutor_level import prompt_for, topic_on
+from tests.integration.test_tutor_level import merge, prompt_for, topic_on
 from tests.integration.topic_fakes import unique
 
 pytestmark = pytest.mark.integration
@@ -282,3 +283,33 @@ def test_writes_need_the_csrf_header(api: Api) -> None:
     headers = {k: v for k, v in user.headers().items() if k.lower() != "x-synapse-csrf"}
     response = api.client.delete(f"/v1/memory/notes/{mine}", headers=headers)
     assert response.status_code == 403
+    response = api.client.delete(f"/v1/memory/concepts/{target}/notes", headers=headers)
+    assert response.status_code == 403
+    assert [n["id"] for n in notes(api, user, target).json()["items"]] == [str(mine)]
+
+
+def test_deleting_all_notes_reaches_past_one_page_of_notes(api: Api) -> None:
+    user = Harness(api).user(confirm=True)
+    target = concept(api, unique("Target"))
+    for index in range(MAX_NOTES + 3):
+        note(api, user, target, f"note {index}", minutes_ago=index)
+
+    response = delete_all(api, user, target)
+    assert response.status_code == 200 and response.json() == {"deleted": MAX_NOTES + 3}
+    assert notes(api, user, target).json()["items"] == []
+    assert page(api, user).json()["items"][0]["notes"] == 0
+
+
+def test_notes_under_a_merged_concept_belong_to_the_survivor(api: Api) -> None:
+    user = Harness(api).user(confirm=True)
+    old, new = concept(api, unique("Old")), concept(api, unique("New"))
+    older = note(api, user, old, "stored under the old id", minutes_ago=5)
+    newer = note(api, user, new, "stored under the new id")
+    merge(api, old, new)
+
+    rows = page(api, user).json()["items"]
+    assert [(r["concept_id"], r["notes"]) for r in rows] == [(str(new), 2)]
+    listed = notes(api, user, new).json()["items"]
+    assert [n["id"] for n in listed] == [str(newer), str(older)]
+    assert delete_all(api, user, new).json() == {"deleted": 2}
+    assert notes(api, user, old).json()["items"] == []

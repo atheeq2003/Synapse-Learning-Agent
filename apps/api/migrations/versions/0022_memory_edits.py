@@ -52,6 +52,10 @@ DOWNGRADE = [
     "ALTER TABLE evidence_events DROP CONSTRAINT evidence_events_kind",
     f"ALTER TABLE evidence_events ADD CONSTRAINT evidence_events_kind"
     f" CHECK (kind IN ({OLD_KINDS}))",
+    # Without markers a deleted note would read as live again, so the notes go too (their markers
+    # follow by ON DELETE CASCADE); then any marker left.
+    "DELETE FROM episodic_entries WHERE id IN"
+    " (SELECT deletes_entry_id FROM episodic_entries WHERE kind = 'deleted')",
     "DELETE FROM episodic_entries WHERE kind = 'deleted'",
     "DROP INDEX episodic_entries_concept",
     "DROP INDEX episodic_entries_deletes",

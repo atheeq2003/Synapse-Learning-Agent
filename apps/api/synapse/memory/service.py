@@ -379,10 +379,13 @@ async def delete_notes(
     and, when any was deleted, write one `memory_bulk_edit` audit event. Returns how many (0, and
     nothing written, when they have no notes on it)."""
     with tracer.start_as_current_span("memory.delete_notes"):
-        notes = await notes_for(uow, concept_id)
+        survivor = await graph.resolve_concept(uow.session, concept_id)
         deleted = 0
-        for note in notes:
-            deleted += await _delete(uow, note.id, now=now)
+        # Read in batches until none is left: a batch is capped, a concept's notes are not. Each
+        # note read is live and is deleted (or already was) before the next read, so this ends.
+        while batch := await _notes(uow, [survivor], listing.MAX_NOTES):
+            for note in batch:
+                deleted += await _delete(uow, note.id, now=now)
         if deleted:
             await audit.record(
                 uow,

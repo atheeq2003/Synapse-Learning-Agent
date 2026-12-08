@@ -186,7 +186,8 @@ async def ratings_of_thread(
 # The kinds of memory note a learner sees and can delete (ratings and markers are not notes).
 NOTE_KINDS: Final = ("learned_where", "analogy_worked", "misconception")
 # A note is live unless a marker row names it. Every read of notes uses this one condition, so a
-# deleted note is left out of the Memory page, the tutor's context and the export alike.
+# deleted note is left out of the Memory page and the tutor's context; a later reader of notes (an
+# export) must use it too.
 _LIVE: Final = (
     "NOT EXISTS (SELECT 1 FROM episodic_entries d WHERE d.deletes_entry_id = e.id"
     " AND d.user_id = e.user_id)"
