@@ -489,6 +489,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/memory/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Reset
+         * @description Delete the learner's learning memory and keep the account: every concept state, the
+         *     evidence behind them, misconception flags, memory notes and tutor threads. Sign-in, sessions,
+         *     settings and topics stay. If a reset is already running, that one is returned. Poll
+         *     `GET /v1/memory/reset/{id}` until it is `done`. 422 `deletion_not_confirmed` unless `confirm`
+         *     is `delete`. Needs the `X-Synapse-CSRF` header.
+         */
+        post: operations["request_reset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/memory/reset/{reset_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Reset
+         * @description The status of one of the learner's memory resets. 404 when it is not theirs.
+         */
+        get: operations["get_reset"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/messages/{message_id}/rating": {
         parameters: {
             query?: never;
@@ -1617,6 +1661,41 @@ export interface components {
             rating: "helpful" | "not_helpful";
         };
         /**
+         * ResetRequest
+         * @description `confirm` is the word `delete`, as the learner typed it. The `idempotency_key` makes a
+         *     retry safe: the same key returns the first reset and writes nothing.
+         */
+        ResetRequest: {
+            /** Confirm */
+            confirm: string;
+            /** Idempotency Key */
+            idempotency_key: string;
+        };
+        /**
+         * ResetStatus
+         * @description One memory reset. `queued` while it runs, `done` once every concept is back to Unknown,
+         *     `failed` when it could not finish (nothing was deleted; ask again).
+         */
+        ResetStatus: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Ended At */
+            ended_at?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "done" | "failed";
+        };
+        /**
          * SelfReportRequest
          * @description The `idempotency_key` makes a retry safe: the same key returns the first result.
          */
@@ -2636,6 +2715,73 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    request_reset: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The value of the `synapse_csrf` cookie. */
+                "X-Synapse-CSRF": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResetRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResetStatus"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_reset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResetStatus"];
+                };
             };
             /** @description Problem (RFC 9457 problem+json) */
             default: {

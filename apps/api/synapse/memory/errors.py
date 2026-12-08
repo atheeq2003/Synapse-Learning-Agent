@@ -1,5 +1,5 @@
-"""Memory errors. The first two (account deletion) are retried by the job; they never reach a
-client."""
+"""Memory errors. The first four (account deletion, memory reset) are retried by their jobs; they
+never reach a client."""
 
 from synapse.errors import DomainError
 
@@ -10,6 +10,14 @@ class DeletionWaitError(Exception):
 
 class TracesRemainError(Exception):
     """Langfuse still lists traces of the user after the delete: try again later."""
+
+
+class ResetWaitError(Exception):
+    """A memory reset found a tutor reply still streaming: try again after it ends."""
+
+
+class ResetWrittenError(Exception):
+    """Rows came back while a memory reset deleted them: the attempt is rolled back and retried."""
 
 
 class DeletionNotConfirmedError(DomainError):

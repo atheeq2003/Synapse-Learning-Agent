@@ -18,7 +18,7 @@ from synapse.learning import fills, grades, repository
 from synapse.learning.core import knowledge, misconceptions, questions
 from synapse.learning.core.knowledge import State as State
 from synapse.learning.core.questions import History, Kind, Level
-from synapse.platform.db import UnitOfWork
+from synapse.platform.db import MaintUnitOfWork, UnitOfWork
 from synapse.platform.ids import new_id
 
 log = structlog.get_logger("synapse.learning")
@@ -163,6 +163,13 @@ async def record_evidence(uow: UnitOfWork, evidence: EvidenceInput, *, now: date
         )
         log.info("evidence_recorded", kind=evidence.kind, newly_known=len(changed))
         return Recorded(seq, False, frozenset(changed))
+
+
+async def hold_writer_lock(uow: UnitOfWork | MaintUnitOfWork) -> None:
+    """Take, until the transaction ends, the per-user lock every writer of the user's knowledge
+    takes (`record_evidence`). A memory reset holds it while it deletes, so an
+    evidence write either finished before the reset or starts after it."""
+    await repository.lock_user(uow.session, uow.scope.user_id)
 
 
 async def states_for(

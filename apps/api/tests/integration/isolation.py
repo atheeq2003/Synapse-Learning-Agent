@@ -395,6 +395,17 @@ def _export_of_a(api: Api, a: User) -> dict[str, Any]:
     return {"export_id": str(export_id)}
 
 
+def _reset_of_a(api: Api, a: User) -> dict[str, Any]:
+    """A memory reset A asked for (queued; no job runs in the harness)."""
+    response = api.client.post(
+        "/v1/memory/reset",
+        json={"confirm": "delete", "idempotency_key": f"isolation-{uuid4().hex}"},
+        headers=a.headers(),
+    )
+    assert response.status_code == 202, response.text
+    return {"reset_id": response.json()["id"]}
+
+
 def _forged_file_link(api: Api, a: User, b: User) -> Any:
     """An archive file exists on disk; B asks for it with a made-up signature. The file route
     answers 404: the signature, not the file's presence, is the check."""
@@ -419,6 +430,10 @@ REGISTRY: Final[dict[Key, Kind]] = {
     ("DELETE", "/v1/memory/concepts/{concept_id}/notes"): SharedId(_note_of_a, 200, A_NOTE),
     ("DELETE", "/v1/memory/notes/{note_id}"): Owned(_note_of_a),
     ("POST", "/v1/exports"): OwnOnly(202),
+    ("POST", "/v1/memory/reset"): OwnOnly(
+        202, {"confirm": "delete", "idempotency_key": "isolation-reset-key"}
+    ),
+    ("GET", "/v1/memory/reset/{reset_id}"): Owned(_reset_of_a),
     ("GET", "/v1/exports/{export_id}"): Owned(_export_of_a),
     ("GET", "/v1/exports/{export_id}/download"): Owned(_export_of_a, redirects=True),
     ("GET", "/v1/exports/files/{key}"): PreAuth(
