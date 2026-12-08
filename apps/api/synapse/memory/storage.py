@@ -26,7 +26,12 @@ from synapse.platform.settings import Settings, SettingsError
 
 # Presigned upload and delete requests live this long; a download link lives LINK_SECONDS.
 REQUEST_SECONDS: Final = 300
-_KEY: Final = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$")
+_KEY: Final = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json")
+
+
+def is_storage_key(key: str) -> bool:
+    """True only for the exact shape `storage_key` makes: a UUID and `.json`, nothing else."""
+    return _KEY.fullmatch(key) is not None
 
 
 def _unlink(path: Path) -> None:
@@ -103,9 +108,14 @@ class LocalStore:
         self._secret = secret
 
     def _path(self, key: str) -> Path:
-        if not _KEY.match(key):
+        # Only a key of the exact export shape, and only a file directly in the store folder.
+        if not is_storage_key(key):
             raise ValueError("not an export key")
-        return self._root / key
+        root = self._root.resolve()
+        path = (root / key).resolve()
+        if path.parent != root:
+            raise ValueError("not an export key")
+        return path
 
     async def put(self, key: str, body: bytes, *, now: datetime) -> None:
         await asyncio.to_thread(self._write, self._path(key), body)

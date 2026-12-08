@@ -20,7 +20,7 @@ from synapse.http.effects import effects
 from synapse.http.session import CurrentSession, csrf_header
 from synapse.memory import export as exports
 from synapse.memory import export_rows as rows
-from synapse.memory.storage import LocalStore, ObjectStore, build_store
+from synapse.memory.storage import LocalStore, ObjectStore, build_store, is_storage_key
 from synapse.platform.jobs import DEFAULT_QUEUE, EXPORT_TASK, send_async, trace_headers
 from synapse.platform.settings import Settings
 from synapse.platform.telemetry.errors import report_exception
@@ -137,7 +137,7 @@ async def get_export_file(key: str, request: Request, expires: int, sig: str) ->
     """The archive behind a signed link (local store only). Without a valid signature and time,
     the answer is 404, the same as a missing file."""
     store = _store(request)
-    if not isinstance(store, LocalStore):
+    if not isinstance(store, LocalStore) or not is_storage_key(key):
         raise NotFoundError
     path = store.file_for_link(key, expires, sig, now=datetime.now(UTC))
     if path is None:
