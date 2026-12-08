@@ -685,6 +685,153 @@
         "title": "Me",
         "type": "object"
       },
+      "MemoryItem": {
+        "description": "One concept the learner has evidence or memory notes on. `state` is computed by the\nserver from the learner's evidence.",
+        "properties": {
+          "concept_id": {
+            "format": "uuid",
+            "title": "Concept Id",
+            "type": "string"
+          },
+          "last_activity": {
+            "format": "date-time",
+            "title": "Last Activity",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "notes": {
+            "title": "Notes",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "unknown",
+              "known"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "topics": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryTopic"
+            },
+            "title": "Topics",
+            "type": "array"
+          }
+        },
+        "required": [
+          "concept_id",
+          "name",
+          "topics",
+          "state",
+          "last_activity",
+          "notes"
+        ],
+        "title": "MemoryItem",
+        "type": "object"
+      },
+      "MemoryList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "MemoryList",
+        "type": "object"
+      },
+      "MemoryNote": {
+        "description": "A note from an earlier tutor thread. `kind`: where they learned it, an analogy that worked,\nor a misconception.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "learned_where",
+              "analogy_worked",
+              "misconception"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "text",
+          "created_at"
+        ],
+        "title": "MemoryNote",
+        "type": "object"
+      },
+      "MemoryNotes": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryNote"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "MemoryNotes",
+        "type": "object"
+      },
+      "MemoryTopic": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "topic_id": {
+            "format": "uuid",
+            "title": "Topic Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "topic_id",
+          "name"
+        ],
+        "title": "MemoryTopic",
+        "type": "object"
+      },
       "MessageOut": {
         "description": "`failed` replies keep the text that arrived; `error_code` says why they stopped.",
         "properties": {
@@ -917,6 +1064,19 @@
           "visible"
         ],
         "title": "NodeState",
+        "type": "object"
+      },
+      "NotesDeleted": {
+        "properties": {
+          "deleted": {
+            "title": "Deleted",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted"
+        ],
+        "title": "NotesDeleted",
         "type": "object"
       },
       "PasswordResetConfirm": {
@@ -2636,6 +2796,247 @@
           }
         ],
         "summary": "Request Deletion",
+        "x-synapse-effects": [
+          "write"
+        ]
+      }
+    },
+    "/v1/memory": {
+      "get": {
+        "description": "The concepts the signed-in learner has evidence or memory notes on, newest activity first,\neach with the topics whose map holds it, its state and its number of notes. `q` filters by\nname (case-insensitive). Pass `next_cursor` as `cursor` for the next page; 422\n`invalid_cursor` for a cursor this route did not make.",
+        "operationId": "get_memory",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Memory",
+        "x-synapse-effects": [
+          "read"
+        ]
+      }
+    },
+    "/v1/memory/concepts/{concept_id}/notes": {
+      "delete": {
+        "description": "Delete every memory note of the signed-in learner on one concept, as one edit (written to\ntheir access log). Returns how many were deleted (0 when there were none, and then nothing\nis written). Needs the `X-Synapse-CSRF` header.",
+        "operationId": "delete_memory_notes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "concept_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Concept Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotesDeleted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Delete Memory Notes",
+        "x-synapse-effects": [
+          "write"
+        ]
+      },
+      "get": {
+        "description": "The signed-in learner's memory notes on one concept, newest first (at most 50). Deleted\nnotes are never listed; a concept with no notes of theirs gives an empty list.",
+        "operationId": "get_memory_notes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "concept_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Concept Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryNotes"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Memory Notes",
+        "x-synapse-effects": [
+          "read"
+        ]
+      }
+    },
+    "/v1/memory/notes/{note_id}": {
+      "delete": {
+        "description": "Delete one of the signed-in learner's memory notes: the tutor no longer uses it and the\nevidence log records the edit. Deleting it again changes nothing. 404 when it is not theirs.\nNeeds the `X-Synapse-CSRF` header.",
+        "operationId": "delete_memory_note",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "note_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Note Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Delete Memory Note",
         "x-synapse-effects": [
           "write"
         ]

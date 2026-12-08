@@ -155,6 +155,19 @@ def seed(api: Api, user: User) -> None:
         m=message,
         k=uuid4().hex,
     )
+    note = uuid4()  # a memory note the learner deleted: the note and its marker both go
+    for entry_id, kind, deletes in ((note, "misconception", None), (uuid4(), "deleted", note)):
+        api.owner(
+            "INSERT INTO episodic_entries (id, user_id, kind, concept_id, payload,"
+            " deletes_entry_id, idempotency_key, created_at)"
+            ' VALUES (:id, :u, :kind, :c, \'{"text": "note"}\', :d, :k, now())',
+            id=entry_id,
+            u=uid,
+            kind=kind,
+            c=concept,
+            d=deletes,
+            k=uuid4().hex,
+        )
     api.owner(
         "INSERT INTO pending_grades (id, user_id, question_id, concept_id, answer_text,"
         " idempotency_key, status, next_attempt_at, created_at)"

@@ -16,6 +16,7 @@ class EventType(StrEnum):
     BREAKER_LIMIT_SET = "breaker_limit_set"  # an operator action (AD-27)
     ACCOUNT_DELETION_REQUESTED = "account_deletion_requested"
     ACCOUNT_DELETED = "account_deleted"  # written by the deletion job, with no actor
+    MEMORY_BULK_EDIT = "memory_bulk_edit"  # several memory notes deleted in one request
 
 
 class Result(StrEnum):

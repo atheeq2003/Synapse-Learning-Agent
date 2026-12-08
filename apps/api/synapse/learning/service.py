@@ -16,7 +16,7 @@ from opentelemetry import trace
 from synapse.graph import service as graph
 from synapse.learning import fills, grades, repository
 from synapse.learning.core import knowledge, misconceptions, questions
-from synapse.learning.core.knowledge import State
+from synapse.learning.core.knowledge import State as State
 from synapse.learning.core.questions import History, Kind, Level
 from synapse.platform.db import UnitOfWork
 from synapse.platform.ids import new_id
@@ -87,8 +87,20 @@ class ChatSignal:
     kind: Literal["chat_signal"] = "chat_signal"
 
 
+@dataclass(frozen=True, slots=True)
+class MemoryEdit:
+    """The learner deleted one of their memory notes on this concept. It keeps the evidence log
+    complete and never changes a state (`passed` is always False and means nothing here)."""
+
+    concept_id: UUID
+    idempotency_key: str
+    occurred_at: datetime
+    passed: Literal[False] = False
+    kind: Literal["memory_edit"] = "memory_edit"
+
+
 # The other kinds of evidence (explain_back, ...) join this union with the stories that make them.
-EvidenceInput = CheckAnswer | ProbeAnswer | SelfReport | InferredPass | ChatSignal
+EvidenceInput = CheckAnswer | ProbeAnswer | SelfReport | InferredPass | ChatSignal | MemoryEdit
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,6 +189,21 @@ async def states_for(
             stored.get(survivor), [stored[o] for o in older if o in stored]
         )
         result[concept_id] = knowledge.effective_state(_as_state(value), now)
+    return result
+
+
+async def activity(uow: UnitOfWork) -> dict[UUID, datetime]:
+    """When the signed-in user last had evidence on each concept, keyed by the surviving concept
+    id (an event stored under an id merged later counts for the concept it was merged into)."""
+    stored = await repository.activity(uow.session, uow.scope.user_id)
+    if not stored:
+        return {}
+    survivors = await graph.resolve_many(uow.session, list(stored))
+    result: dict[UUID, datetime] = {}
+    for concept_id, last_at in stored.items():
+        survivor = survivors[concept_id]
+        if survivor not in result or last_at > result[survivor]:
+            result[survivor] = last_at
     return result
 
 

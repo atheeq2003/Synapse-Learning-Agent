@@ -1,4 +1,5 @@
-"""Account-deletion errors. The first two are retried by the job; they never reach a client."""
+"""Memory errors. The first two (account deletion) are retried by the job; they never reach a
+client."""
 
 from synapse.errors import DomainError
 
@@ -19,3 +20,8 @@ class DeletionNotConfirmedError(DomainError):
 class KeyInUseError(DomainError):
     code = "idempotency_key_in_use"
     detail = "That idempotency key was already used for another request."
+
+
+class InvalidCursorError(DomainError):
+    code = "invalid_cursor"
+    detail = "The page cursor is not valid. Start again from the first page."

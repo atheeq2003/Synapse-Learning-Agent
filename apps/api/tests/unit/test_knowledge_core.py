@@ -8,6 +8,7 @@ from hypothesis import strategies as st
 
 from synapse.learning.core.knowledge import (
     KNOWN,
+    PASSING_KINDS,
     UNKNOWN,
     Evidence,
     effective_state,
@@ -71,7 +72,11 @@ def histories(draw: st.DrawFn) -> tuple[dict[UUID, set[UUID]], list[Evidence]]:
         Evidence(
             seq,
             cid(draw(st.integers(0, SIZE - 1))),
-            draw(st.sampled_from(["check_answer", "probe_answer", "inferred_pass", "chat_signal"])),
+            draw(
+                st.sampled_from(
+                    ["check_answer", "probe_answer", "inferred_pass", "chat_signal", "memory_edit"]
+                )
+            ),
             draw(st.booleans()),
         )
         for seq in range(1, draw(st.integers(0, 10)) + 1)
@@ -98,7 +103,7 @@ def test_known_is_closed_under_prerequisites_and_only_passes_add(
     known = replay(events, prerequisites)
     for concept in known:
         assert prerequisite_closure(concept, prerequisites) <= known
-    passed = {e.concept_id for e in events if e.passed and e.kind != "chat_signal"}
+    passed = {e.concept_id for e in events if e.passed and e.kind in PASSING_KINDS}
     assert passed <= known
     assert known <= {c for p in passed for c in {p, *prerequisite_closure(p, prerequisites)}}
 
@@ -138,3 +143,9 @@ def test_a_probe_pass_with_its_explicit_inferred_rows_replays_to_the_same_known_
         Evidence(4, cid(2), "inferred_pass", True),
     ]
     assert replay(events, chain()) == {cid(0), cid(1), cid(2), cid(3)}
+
+
+def test_a_memory_edit_never_changes_the_known_set() -> None:
+    known = frozenset({cid(0), cid(1)})
+    assert step(known, Evidence(3, cid(1), "memory_edit", False), chain()) == known
+    assert step(frozenset(), Evidence(1, cid(1), "memory_edit", False), chain()) == frozenset()

@@ -32,7 +32,7 @@ REPLY = (
 
 class Analogies(FixtureAdapter):
     def __init__(self) -> None:
-        super().__init__({"tutor_reply@v3": REPLY})
+        super().__init__({"tutor_reply@v4": REPLY})
         self.requests: list[LlmRequest] = []
 
     async def stream(self, request: LlmRequest) -> AsyncGenerator[Chunk]:

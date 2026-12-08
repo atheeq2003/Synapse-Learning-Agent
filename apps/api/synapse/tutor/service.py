@@ -29,6 +29,7 @@ from synapse.tutor import repository
 from synapse.tutor.core import analogy as analogy_core
 from synapse.tutor.core import history as core
 from synapse.tutor.core import level as level_core
+from synapse.tutor.core import notes as notes_core
 from synapse.tutor.errors import (
     MessageNotFinishedError,
     RetryNotPossibleError,
@@ -39,7 +40,7 @@ from synapse.tutor.errors import (
 log = structlog.get_logger("synapse.tutor")
 tracer = trace.get_tracer("synapse.tutor")
 
-PROMPT_ID: Final = "tutor_reply@v3"
+PROMPT_ID: Final = "tutor_reply@v4"
 SWEEP_BATCH: Final = 50
 _STALE: Final = timedelta(seconds=core.STALE_AFTER_SECONDS)
 
@@ -261,6 +262,10 @@ async def begin_reply(
         )
         conversation = core.render_history(shown)
         level = await _level(uow, concept_id, words[0], now=now)
+        # The learner's own notes on this concept; notes they deleted are never read.
+        notes = notes_core.build_notes(
+            [notes_core.Note(n.kind, n.text) for n in await memory.notes_for(uow, concept_id)]
+        )
         return Reply(
             thread_id,
             assistant_id,
@@ -269,6 +274,7 @@ async def begin_reply(
                 "concept": words[0],
                 "description": words[1],
                 "level": level,
+                "memory": notes,
                 "conversation": conversation,
             },
             now,

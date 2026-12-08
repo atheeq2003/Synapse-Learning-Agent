@@ -26,7 +26,7 @@ def answers(*names: str, policy: str = ALLOWED, same_idea: bool = False) -> dict
         "topic_policy@v1": policy,
         "topic_normalise@v1": json.dumps({"senses": senses}),
         "concept_match@v1": json.dumps({"same_idea": same_idea}),
-        "tutor_reply@v3": "A derivative is a rate of change. Try one: what is d/dx of x^2?",
+        "tutor_reply@v4": "A derivative is a rate of change. Try one: what is d/dx of x^2?",
     }
 
 

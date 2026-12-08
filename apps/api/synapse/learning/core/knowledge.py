@@ -4,7 +4,8 @@
 depends on it, has a passed verification (`check_answer`), probe answer (`probe_answer`) or
 inferred pass (`inferred_pass`: the probe's explicit row for each prerequisite of a concept the
 learner passed). Everything else is Unknown. Passing a concept proves its prerequisites too.
-A `chat_signal` (a hint read from a finished tutor thread) is logged and changes nothing.
+A `chat_signal` (a hint read from a finished tutor thread) is logged and changes nothing, and so
+does a `memory_edit` (the learner deleted one of their memory notes).
 Evidence only adds Known concepts, with one exception: a negative `self_report`
 ("I don't know this") makes its own concept Unknown again until a later pass. A positive
 `self_report` changes nothing.

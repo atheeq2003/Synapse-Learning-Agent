@@ -135,6 +135,6 @@ def test_the_prompt_asks_for_the_marker_the_parser_reads() -> None:
 
     import synapse.prompts
 
-    text = (Path(synapse.prompts.__file__).parent / "tutor_reply" / "v3.md").read_text("utf-8")
+    text = (Path(synapse.prompts.__file__).parent / "tutor_reply" / "v4.md").read_text("utf-8")
     assert "```analogy:ID" in text
     assert find_blocks("```analogy:record-player\nx\n```")[0].id == "record-player"

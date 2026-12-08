@@ -352,6 +352,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/memory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Memory
+         * @description The concepts the signed-in learner has evidence or memory notes on, newest activity first,
+         *     each with the topics whose map holds it, its state and its number of notes. `q` filters by
+         *     name (case-insensitive). Pass `next_cursor` as `cursor` for the next page; 422
+         *     `invalid_cursor` for a cursor this route did not make.
+         */
+        get: operations["get_memory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/memory/concepts/{concept_id}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Memory Notes
+         * @description The signed-in learner's memory notes on one concept, newest first (at most 50). Deleted
+         *     notes are never listed; a concept with no notes of theirs gives an empty list.
+         */
+        get: operations["get_memory_notes"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Memory Notes
+         * @description Delete every memory note of the signed-in learner on one concept, as one edit (written to
+         *     their access log). Returns how many were deleted (0 when there were none, and then nothing
+         *     is written). Needs the `X-Synapse-CSRF` header.
+         */
+        delete: operations["delete_memory_notes"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/memory/notes/{note_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Memory Note
+         * @description Delete one of the signed-in learner's memory notes: the tutor no longer uses it and the
+         *     evidence log records the edit. Deleting it again changes nothing. 404 when it is not theirs.
+         *     Needs the `X-Synapse-CSRF` header.
+         */
+        delete: operations["delete_memory_note"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/messages/{message_id}/rating": {
         parameters: {
             query?: never;
@@ -1074,6 +1146,80 @@ export interface components {
             id: string;
         };
         /**
+         * MemoryItem
+         * @description One concept the learner has evidence or memory notes on. `state` is computed by the
+         *     server from the learner's evidence.
+         */
+        MemoryItem: {
+            /**
+             * Concept Id
+             * Format: uuid
+             */
+            concept_id: string;
+            /**
+             * Last Activity
+             * Format: date-time
+             */
+            last_activity: string;
+            /** Name */
+            name: string;
+            /** Notes */
+            notes: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "unknown" | "known";
+            /** Topics */
+            topics: components["schemas"]["MemoryTopic"][];
+        };
+        /** MemoryList */
+        MemoryList: {
+            /** Items */
+            items: components["schemas"]["MemoryItem"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /**
+         * MemoryNote
+         * @description A note from an earlier tutor thread. `kind`: where they learned it, an analogy that worked,
+         *     or a misconception.
+         */
+        MemoryNote: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "learned_where" | "analogy_worked" | "misconception";
+            /** Text */
+            text: string;
+        };
+        /** MemoryNotes */
+        MemoryNotes: {
+            /** Items */
+            items: components["schemas"]["MemoryNote"][];
+        };
+        /** MemoryTopic */
+        MemoryTopic: {
+            /** Name */
+            name: string;
+            /**
+             * Topic Id
+             * Format: uuid
+             */
+            topic_id: string;
+        };
+        /**
          * MessageOut
          * @description `failed` replies keep the text that arrived; `error_code` says why they stopped.
          */
@@ -1223,6 +1369,11 @@ export interface components {
             state: "unknown" | "known";
             /** Visible */
             visible: boolean;
+        };
+        /** NotesDeleted */
+        NotesDeleted: {
+            /** Deleted */
+            deleted: number;
         };
         /** PasswordResetConfirm */
         PasswordResetConfirm: {
@@ -2173,6 +2324,136 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["DeletionRequested"];
                 };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_memory: {
+        parameters: {
+            query?: {
+                q?: string | null;
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryList"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_memory_notes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                concept_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryNotes"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_memory_notes: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The value of the `synapse_csrf` cookie. */
+                "X-Synapse-CSRF": string;
+            };
+            path: {
+                concept_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotesDeleted"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_memory_note: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The value of the `synapse_csrf` cookie. */
+                "X-Synapse-CSRF": string;
+            };
+            path: {
+                note_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Problem (RFC 9457 problem+json) */
             default: {
