@@ -17,6 +17,7 @@ from synapse.learning.questionfill import Outcome as FillOutcome
 from synapse.learning.questionfill import QuestionFiller
 from synapse.memory.export import Attempt as ExportAttempt
 from synapse.memory.extraction import Outcome as ExtractionOutcome
+from synapse.memory.reset import Attempt as ResetAttempt
 from synapse.memory.service import Outcome as DeletionOutcome
 from synapse.platform.jobs import REQUEST_ID, attach_trace, detach_trace
 
@@ -116,5 +117,25 @@ async def handle_export(
             tracer.start_as_current_span("worker.export"),
         ):
             return await run(export_id, now)
+    finally:
+        detach_trace(token)
+
+
+async def handle_reset(
+    run: Callable[[UUID, datetime], Awaitable[ResetAttempt]],
+    reset_id: UUID,
+    now: datetime,
+    headers: Mapping[str, Any] | None,
+) -> ResetAttempt:
+    """Run one memory reset inside the trace and request id of the request that queued it."""
+    token = attach_trace(headers)
+    request_id = (headers or {}).get(REQUEST_ID)
+    bound = {REQUEST_ID: request_id} if isinstance(request_id, str) and request_id else {}
+    try:
+        with (
+            structlog.contextvars.bound_contextvars(**bound),
+            tracer.start_as_current_span("worker.memory_reset"),
+        ):
+            return await run(reset_id, now)
     finally:
         detach_trace(token)

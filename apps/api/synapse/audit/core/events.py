@@ -19,6 +19,7 @@ class EventType(StrEnum):
     MEMORY_BULK_EDIT = "memory_bulk_edit"  # several memory notes deleted in one request
     EXPORT_REQUESTED = "export_requested"  # a learner asked for an archive of their memory
     EXPORT_DOWNLOADED = "export_downloaded"  # a learner opened an archive's download link
+    MEMORY_RESET = "memory_reset"  # a learner's memory was wiped (written by the reset job)
 
 
 class Result(StrEnum):

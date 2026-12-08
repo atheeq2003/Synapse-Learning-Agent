@@ -34,11 +34,12 @@ ENTRIES: Final[tuple[Entry, ...]] = (
     Entry("episodic_entries", "user_id", 5, "episodic_entries", reset_clears=True),
     Entry("messages", "user_id", 10, "tutor_threads", reset_clears=True),
     Entry("tutor_threads", "user_id", 20, "tutor_threads", reset_clears=True),
-    Entry("probe_items", "user_id", 30, None),
-    Entry("probes", "user_id", 40, None),
-    Entry("pending_grades", "user_id", 50, None),
-    Entry("check_answers", "user_id", 60, None),
-    Entry("verifications", "user_id", 70, None),
+    Entry("probe_items", "user_id", 30, None, reset_clears=True),
+    Entry("probes", "user_id", 40, None, reset_clears=True),
+    Entry("pending_grades", "user_id", 50, None, reset_clears=True),
+    # Graded answers: the open misconception flags are read from them, so they go with a reset.
+    Entry("check_answers", "user_id", 60, None, reset_clears=True),
+    Entry("verifications", "user_id", 70, None, reset_clears=True),
     Entry("evidence_events", "user_id", 80, "evidence_log", reset_clears=True),
     Entry("knowledge_states", "user_id", 90, "knowledge_states", reset_clears=True),
     Entry("user_topics", "user_id", 100, "topics"),
@@ -49,8 +50,11 @@ ENTRIES: Final[tuple[Entry, ...]] = (
     Entry("sessions", "user_id", 150, None),
     Entry("oauth_accounts", "user_id", 160, None),
     Entry("email_tokens", "user_id", 170, None),
-    # Archives are deleted by the export sweep after 24 hours; a deletion removes the rows.
-    Entry("exports", "user_id", 180, None),
+    # Archives are deleted by the export sweep after 24 hours; a deletion removes the rows. A reset
+    # removes them too: an archive holds the memory it was built from.
+    Entry("exports", "user_id", 180, None, reset_clears=True),
+    # The reset job rows themselves: a reset keeps them (its own row says it is done).
+    Entry("memory_resets", "user_id", 185, None),
     # Last: every table above points at it.
     Entry("users", "id", 1000, "account"),
 )
@@ -61,9 +65,20 @@ ENTRIES: Final[tuple[Entry, ...]] = (
 ANONYMISED: Final = "audit_events"
 
 
+# The job tables whose `pending` rows a memory reset cancels (status `skipped`) before it deletes
+# anything, so a job that already holds one writes nothing afterwards. Each has `status`,
+# `ended_at` and `user_id`. A future per-user job that writes knowledge joins this list.
+RESET_CANCELS: Final[tuple[str, ...]] = ("memory_extractions", "pending_grades")
+
+
 def delete_sequence() -> tuple[Entry, ...]:
     """The entries in the order their rows are deleted."""
     return tuple(sorted(ENTRIES, key=lambda entry: entry.delete_order))
+
+
+def reset_sequence() -> tuple[Entry, ...]:
+    """The entries a memory reset empties, in delete order."""
+    return tuple(entry for entry in delete_sequence() if entry.reset_clears)
 
 
 def unregistered(owned: dict[str, str]) -> list[str]:

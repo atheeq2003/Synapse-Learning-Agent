@@ -15,7 +15,7 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from synapse.memory.core.registry import Entry
+from synapse.memory.core.registry import IDENTIFIER, Entry
 
 _USER_STATE: Final = text("SELECT status, deletion_requested_at FROM users WHERE id = :id")
 _NEWEST_STREAMING: Final = text(
@@ -99,6 +99,25 @@ async def delete_rows(session: AsyncSession, entry: Entry, user_id: UUID) -> int
     # Identifiers are checked in `Entry`; the id is a bound parameter.
     sql = f"DELETE FROM {entry.table} WHERE {entry.owner_column} = :id"  # noqa: S608
     result = await session.execute(text(sql), {"id": user_id})
+    return int(result.rowcount)  # type: ignore[attr-defined]
+
+
+async def count_rows(session: AsyncSession, entry: Entry, user_id: UUID) -> int:
+    sql = f"SELECT count(*) FROM {entry.table} WHERE {entry.owner_column} = :id"  # noqa: S608
+    return int(await session.scalar(text(sql), {"id": user_id}) or 0)
+
+
+async def cancel_pending(session: AsyncSession, table: str, user_id: UUID, now: datetime) -> int:
+    """End the user's `pending` rows of one job table as `skipped`. A job that holds one (and
+    settles only a pending row) then writes nothing. A row another transaction holds is waited
+    for, so a job that is finishing ends first."""
+    if not set(table) <= IDENTIFIER:
+        raise ValueError("a job table is a lower-case identifier")
+    sql = (
+        f"UPDATE {table} SET status = 'skipped', ended_at = :now"  # noqa: S608
+        " WHERE user_id = :id AND status = 'pending'"
+    )
+    result = await session.execute(text(sql), {"id": user_id, "now": now})
     return int(result.rowcount)  # type: ignore[attr-defined]
 
 

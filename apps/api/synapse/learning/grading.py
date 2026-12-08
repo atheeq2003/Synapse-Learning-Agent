@@ -311,7 +311,9 @@ async def answer_status(uow: UnitOfWork, answer_id: UUID) -> AnswerStatus:
         done = await grades.answer_by_key(uow.session, user_id, waiting.idempotency_key)
         if done is not None:
             return AnswerStatus(answer_id, "graded", done[1], done[2])
-    status: Literal["pending", "failed"] = "failed" if waiting.status == "failed" else "pending"
+    # A grade cancelled by a memory reset (`skipped`) will never finish: it reads as failed.
+    ended = waiting.status in ("failed", "skipped")
+    status: Literal["pending", "failed"] = "failed" if ended else "pending"
     return AnswerStatus(answer_id, status, None, None)
 
 

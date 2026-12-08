@@ -250,12 +250,27 @@ async def _write(
     model: str | None,
     now: datetime,
 ) -> int | None:
-    """Write the notes and signals and mark the row done, in one transaction. A transaction that
-    finds the row already settled writes nothing."""
+    """Mark the row done, then write the notes and signals, in one transaction. A row that is
+    no longer pending (settled by another run, cancelled by a memory reset, or deleted) makes it
+    write nothing: the settle comes first and holds the row until the commit, so a reset that
+    cancels or deletes it waits for this transaction or makes it write nothing."""
     session, user_id = uow.session, uow.scope.user_id
     claimed = work.claimed
     notes = [] if not work.conversation else rules.clean_notes(extraction.notes)
     signals = [] if not work.conversation else extraction.signals
+    settled = await rows.settle(
+        session,
+        user_id,
+        extraction_id,
+        status="done",
+        error_code=None,
+        notes_count=len(notes),
+        prompt_id=prompt_id,
+        model=model,
+        now=now,
+    )
+    if not settled:
+        return None
     for note in notes:
         await rows.insert_entry(
             session,
@@ -280,15 +295,4 @@ async def _write(
             ),
             now=now,
         )
-    settled = await rows.settle(
-        session,
-        user_id,
-        extraction_id,
-        status="done",
-        error_code=None,
-        notes_count=len(notes),
-        prompt_id=prompt_id,
-        model=model,
-        now=now,
-    )
-    return len(notes) if settled else None
+    return len(notes)

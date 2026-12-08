@@ -8,8 +8,10 @@ from celery import Celery, Task
 from synapse.learning.questionfill import CheckFailedError
 from synapse.memory.core import deletion as rules
 from synapse.memory.core.exports import RETRY_COUNTDOWNS
+from synapse.memory.core.resets import RETRY_COUNTDOWNS as RESET_COUNTDOWNS
 from synapse.memory.errors import DeletionWaitError, TracesRemainError
 from synapse.memory.export import Attempt as ExportAttempt
+from synapse.memory.reset import Attempt as ResetAttempt
 from synapse.platform.jobs import (
     DELETION_TASK,
     EXPORT_TASK,
@@ -17,6 +19,7 @@ from synapse.platform.jobs import (
     MAP_BUILD_TASK,
     QUESTION_FILL_TASK,
     REQUEST_ID,
+    RESET_TASK,
     SWEEP_TASK,
     TRACEPARENT,
 )
@@ -109,6 +112,23 @@ def register(app: Celery) -> None:
             headers = {key: getattr(self.request, key, None) for key in HEADERS}
             return await handlers.handle_export(
                 resources.export, UUID(export_id), datetime.now(UTC), headers
+            )
+
+        attempt = runtime.run(work())
+        if attempt.outcome == "retry" and attempt.countdown is not None:
+            raise self.retry(countdown=attempt.countdown)
+        return attempt.outcome
+
+    # The same shape as the archive job: the reset decides when to retry, from its row.
+    @app.task(bind=True, name=RESET_TASK, max_retries=len(RESET_COUNTDOWNS) + 1)
+    def reset_memory(self: Task, reset_id: str) -> str:
+        runtime = get_runtime()
+
+        async def work() -> ResetAttempt:
+            resources = await runtime.resources()
+            headers = {key: getattr(self.request, key, None) for key in HEADERS}
+            return await handlers.handle_reset(
+                resources.reset, UUID(reset_id), datetime.now(UTC), headers
             )
 
         attempt = runtime.run(work())

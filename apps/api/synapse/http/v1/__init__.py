@@ -15,6 +15,7 @@ from synapse.http.v1 import (
     memory,
     oauth,
     probes,
+    resets,
     sessions,
     status,
     threads,
@@ -45,3 +46,4 @@ router.include_router(probes.router)
 router.include_router(threads.router)
 router.include_router(memory.router)
 router.include_router(exports.router)
+router.include_router(resets.router)

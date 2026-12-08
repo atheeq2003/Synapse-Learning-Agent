@@ -27,6 +27,7 @@ from synapse.learning.grading import sweep_pending
 from synapse.learning.questionfill import QuestionFiller, after_map_commit, sweep_expired_fills
 from synapse.memory import export as exports
 from synapse.memory import extraction as extraction
+from synapse.memory import reset as resets
 from synapse.memory import service as memory
 from synapse.memory.storage import ObjectStore, build_store
 from synapse.platform.db import ContentDatabase, Database, MaintDatabase, SchedDatabase
@@ -37,6 +38,7 @@ from synapse.platform.jobs import (
     EXPORT_TASK,
     EXTRACTION_TASK,
     QUESTION_FILL_TASK,
+    RESET_TASK,
     build_celery,
     send_async,
 )
@@ -59,6 +61,7 @@ TRANSIENT: tuple[type[Exception], ...] = (
 log = structlog.get_logger("synapse.worker")
 EXTRACTION_RESEND_SECONDS = 120
 EXPORT_RESEND_SECONDS = 120
+RESET_RESEND_SECONDS = 120
 
 
 def _now() -> datetime:
@@ -73,6 +76,7 @@ class Resources:
     delete: Callable[[UUID, datetime], Awaitable[memory.Outcome]]
     extract: Callable[[UUID, datetime], Awaitable[extraction.Outcome]]
     export: Callable[[UUID, datetime], Awaitable[exports.Attempt]]
+    reset: Callable[[UUID, datetime], Awaitable[resets.Attempt]]
     close: Callable[[], Coroutine[Any, Any, None]]
 
 
@@ -247,6 +251,40 @@ class Runtime:
                 log.error("export_sweep_failed", error_type=type(error).__name__)
                 return 0
 
+        async def claim_reset_send(reset_id: UUID) -> bool:
+            key = f"syn:reset:send:{reset_id}"
+            return bool(await redis.set(key, "1", nx=True, ex=RESET_RESEND_SECONDS))
+
+        async def send_reset(
+            reset_id: UUID, traceparent: str | None, request_id: str | None
+        ) -> None:
+            await send_async(
+                publisher,
+                RESET_TASK,
+                reset_id,
+                queue=DEFAULT_QUEUE,
+                traceparent=traceparent,
+                request_id=request_id,
+            )
+
+        async def run_reset(reset_id: UUID, now: datetime) -> resets.Attempt:
+            return await resets.run(
+                sched_db=sched_db,
+                maint=maint_db,
+                store=export_store(),
+                reset_id=reset_id,
+                now=now,
+            )
+
+        async def sweep_resets(now: datetime) -> int:
+            try:
+                return await resets.sweep(
+                    sched_db=sched_db, claim=claim_reset_send, dispatch=send_reset, now=now
+                )
+            except Exception as error:
+                log.error("memory_reset_sweep_failed", error_type=type(error).__name__)
+                return 0
+
         release_expired: Callable[[datetime], Awaitable[int]] | None = None
         if budget_config is not None:
             config = budget_config
@@ -271,7 +309,8 @@ class Runtime:
             )
             queued = await sweep_memory(now)
             exported = await sweep_exports(now)
-            return released + maps + fills + grades + replies + resent + queued + exported
+            reset = await sweep_resets(now)
+            return released + maps + fills + grades + replies + resent + queued + exported + reset
 
         async def close() -> None:
             await gateway.flush()
@@ -280,7 +319,7 @@ class Runtime:
             for db in (database, content_db, sched_db, maint_db):
                 await db.dispose()
 
-        return Resources(builder, filler, sweep, delete, extract, run_export, close)
+        return Resources(builder, filler, sweep, delete, extract, run_export, run_reset, close)
 
     def shutdown(self) -> None:
         if self._resources is not None:
