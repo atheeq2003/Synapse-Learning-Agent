@@ -151,6 +151,17 @@ class Settings(BaseSettings):
     langfuse_secret_key: SecretStr | None = Field(default=None, validate_default=True)
     langfuse_host: str | None = None
     llm_trace_content: bool | None = None
+    # Memory exports. `local` keeps archives in a folder (self-host); `s3` stores them in an
+    # S3-compatible bucket (Amazon S3, or another endpoint through S3_ENDPOINT_URL). The link secret
+    # signs the local download links; it is needed only with `local`.
+    export_store: Literal["local", "s3"] = "local"
+    export_local_dir: str = "exports"
+    export_link_secret: SecretStr | None = Field(default=None, validate_default=True)
+    s3_endpoint_url: str | None = None
+    s3_region: str = "us-east-1"
+    s3_bucket: str | None = Field(default=None, validate_default=True)
+    s3_access_key_id: str | None = Field(default=None, validate_default=True)
+    s3_secret_access_key: SecretStr | None = Field(default=None, validate_default=True)
 
     @field_validator("*", mode="before")
     @classmethod
@@ -253,6 +264,28 @@ class Settings(BaseSettings):
         client_id = info.data.get(str(info.field_name).replace("secret", "id"))
         if (client_id is None) != (value is None):
             raise PydanticCustomError("oauth_pair", "Set together with its client id")
+        return value
+
+    @field_validator("export_link_secret")
+    @classmethod
+    def _export_link_secret(cls, value: SecretStr | None, info: ValidationInfo) -> SecretStr | None:
+        if info.data.get("export_store") != "local":
+            return value
+        if value is None:
+            raise PydanticCustomError("needed_for_export", "Needed when EXPORT_STORE is local")
+        if len(value.get_secret_value()) < USER_REF_SECRET_MIN_LENGTH:
+            raise PydanticCustomError(
+                "secret_too_short",
+                "Must be at least {length} characters",
+                {"length": USER_REF_SECRET_MIN_LENGTH},
+            )
+        return value
+
+    @field_validator("s3_bucket", "s3_access_key_id", "s3_secret_access_key")
+    @classmethod
+    def _needed_for_s3(cls, value: Any, info: ValidationInfo) -> Any:
+        if value is None and info.data.get("export_store") == "s3":
+            raise PydanticCustomError("needed_for_export", "Needed when EXPORT_STORE is s3")
         return value
 
     @field_validator("langfuse_secret_key")
@@ -394,7 +427,12 @@ def _describe(error: ValidationError) -> str:
             name += " (needed when an OAuth provider is on)"
         elif item["type"] == "langfuse_pair":
             name += " (set together with LANGFUSE_PUBLIC_KEY)"
-        is_missing = item["type"] in ("missing", "needed_for_email", "needed_for_oauth")
+        is_missing = item["type"] in (
+            "missing",
+            "needed_for_email",
+            "needed_for_oauth",
+            "needed_for_export",
+        )
         (missing if is_missing else invalid).append(name)
     parts = []
     if missing:

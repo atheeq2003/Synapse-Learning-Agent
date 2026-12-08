@@ -14,6 +14,7 @@ VALID_ENV = {
     "DATABASE_URL": "postgresql+asyncpg://synapse_app@localhost/canary",
     "REDIS_URL": "redis://localhost:6379/0",
     "USER_REF_SECRET": "unit-test-user-ref-secret-0123456789abcdef",
+    "EXPORT_LINK_SECRET": "unit-test-export-link-secret-0123456789abcdef",
 }
 OPTIONAL_ENV = (
     "SCHED_DATABASE_URL",
@@ -44,6 +45,13 @@ OPTIONAL_ENV = (
     "GOOGLE_CLIENT_ID",
     "GOOGLE_CLIENT_SECRET",
     "API_BASE_URL",
+    "EXPORT_STORE",
+    "EXPORT_LOCAL_DIR",
+    "S3_BUCKET",
+    "S3_ACCESS_KEY_ID",
+    "S3_SECRET_ACCESS_KEY",
+    "S3_REGION",
+    "S3_ENDPOINT_URL",
     "TRUSTED_PROXY_HOPS",
     "LIMITS_FILE",
     "ANTHROPIC_API_KEY",

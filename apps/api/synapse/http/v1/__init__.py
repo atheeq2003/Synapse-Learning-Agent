@@ -8,6 +8,7 @@ from synapse.http.problems import Problem
 from synapse.http.v1 import (
     answers,
     auth,
+    exports,
     instance,
     map_stream,
     me,
@@ -43,3 +44,4 @@ router.include_router(verifications.router)
 router.include_router(probes.router)
 router.include_router(threads.router)
 router.include_router(memory.router)
+router.include_router(exports.router)

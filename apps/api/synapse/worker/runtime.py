@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
+import structlog
 from redis.asyncio import Redis
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
@@ -24,13 +25,16 @@ from synapse.graph.mapbuild import MapBuilder, sweep_expired
 from synapse.graph.service import ConceptWriter
 from synapse.learning.grading import sweep_pending
 from synapse.learning.questionfill import QuestionFiller, after_map_commit, sweep_expired_fills
+from synapse.memory import export as exports
 from synapse.memory import extraction as extraction
 from synapse.memory import service as memory
+from synapse.memory.storage import ObjectStore, build_store
 from synapse.platform.db import ContentDatabase, Database, MaintDatabase, SchedDatabase
 from synapse.platform.embedder import FastEmbedder
 from synapse.platform.jobs import (
     DEFAULT_QUEUE,
     DELETION_TASK,
+    EXPORT_TASK,
     EXTRACTION_TASK,
     QUESTION_FILL_TASK,
     build_celery,
@@ -52,7 +56,9 @@ TRANSIENT: tuple[type[Exception], ...] = (
 )
 
 
+log = structlog.get_logger("synapse.worker")
 EXTRACTION_RESEND_SECONDS = 120
+EXPORT_RESEND_SECONDS = 120
 
 
 def _now() -> datetime:
@@ -66,6 +72,7 @@ class Resources:
     sweep: Callable[[datetime], Awaitable[int]]
     delete: Callable[[UUID, datetime], Awaitable[memory.Outcome]]
     extract: Callable[[UUID, datetime], Awaitable[extraction.Outcome]]
+    export: Callable[[UUID, datetime], Awaitable[exports.Attempt]]
     close: Callable[[], Coroutine[Any, Any, None]]
 
 
@@ -131,7 +138,7 @@ class Runtime:
         builder.on_commit(after_map_commit(content_db, _now, dispatch))
 
         async def delete(user_id: UUID, now: datetime) -> memory.Outcome:
-            return await memory.run_deletion(maint_db, eraser, user_id, now=now)
+            return await memory.run_deletion(maint_db, eraser, export_store(), user_id, now=now)
 
         async def claim_resend(user_id: UUID) -> bool:
             # One resend per user per quarter hour, whatever the number of sweeping workers.
@@ -190,6 +197,56 @@ class Runtime:
             sweep_extractions, failed_event="extraction_sweep_failed"
         )
 
+        # Made on the first export job or sweep, so a worker that runs no export needs no link
+        # settings.
+        stores: list[ObjectStore] = []
+
+        def export_store() -> ObjectStore:
+            if not stores:
+                stores.append(build_store(settings))
+            return stores[0]
+
+        async def claim_export_send(export_id: UUID) -> bool:
+            # One resend per archive per two minutes, whatever the number of sweeping workers.
+            key = f"syn:export:send:{export_id}"
+            return bool(await redis.set(key, "1", nx=True, ex=EXPORT_RESEND_SECONDS))
+
+        async def send_export(
+            export_id: UUID, traceparent: str | None, request_id: str | None
+        ) -> None:
+            await send_async(
+                publisher,
+                EXPORT_TASK,
+                export_id,
+                queue=DEFAULT_QUEUE,
+                traceparent=traceparent,
+                request_id=request_id,
+            )
+
+        async def run_export(export_id: UUID, now: datetime) -> exports.Attempt:
+            return await exports.run(
+                sched_db=sched_db,
+                database=database,
+                store=export_store(),
+                export_id=export_id,
+                now=now,
+            )
+
+        async def sweep_exports(now: datetime) -> int:
+            # A failure here (a store that is not configured, say) must not stop the other sweeps.
+            try:
+                return await exports.sweep(
+                    sched_db=sched_db,
+                    database=database,
+                    store=export_store(),
+                    claim=claim_export_send,
+                    dispatch=send_export,
+                    now=now,
+                )
+            except Exception as error:
+                log.error("export_sweep_failed", error_type=type(error).__name__)
+                return 0
+
         release_expired: Callable[[datetime], Awaitable[int]] | None = None
         if budget_config is not None:
             config = budget_config
@@ -213,7 +270,8 @@ class Runtime:
                 sched_db=sched_db, claim=claim_resend, dispatch=send_deletion, now=now
             )
             queued = await sweep_memory(now)
-            return released + maps + fills + grades + replies + resent + queued
+            exported = await sweep_exports(now)
+            return released + maps + fills + grades + replies + resent + queued + exported
 
         async def close() -> None:
             await gateway.flush()
@@ -222,7 +280,7 @@ class Runtime:
             for db in (database, content_db, sched_db, maint_db):
                 await db.dispose()
 
-        return Resources(builder, filler, sweep, delete, extract, close)
+        return Resources(builder, filler, sweep, delete, extract, run_export, close)
 
     def shutdown(self) -> None:
         if self._resources is not None:

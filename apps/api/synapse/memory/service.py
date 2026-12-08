@@ -33,6 +33,7 @@ from synapse.memory.errors import (
     KeyInUseError,
     TracesRemainError,
 )
+from synapse.memory.storage import ObjectStore
 from synapse.platform.db import MaintDatabase, SchedDatabase, UnitOfWork
 from synapse.platform.ids import new_id
 from synapse.platform.llm.langfuse import TraceEraser
@@ -68,13 +69,14 @@ class DeletionCounts:
 
 
 async def run_deletion(
-    maint: MaintDatabase, eraser: TraceEraser, user_id: UUID, *, now: datetime
+    maint: MaintDatabase, eraser: TraceEraser, store: ObjectStore, user_id: UUID, *, now: datetime
 ) -> Outcome:
     """Delete the account of `user_id` if it is `deleting`. Safe to run again at any point.
 
     Order: confirm the user's running tutor reply has ended; erase Langfuse traces and confirm
-    none remain; then one transaction (which checks both again under a lock) deletes every
-    registered row in order, anonymises the audit entries and records the tombstone; then erase
+    none remain; remove the archive files of the account from `store`; then one transaction
+    (which checks both again under a lock) deletes every registered row in order, anonymises the
+    audit entries and records the tombstone; then erase
     the traces once more, because a model call that was still running may have written one after
     the first pass. The account counts as deleted only after that last confirmation. Raises
     `DeletionWaitError` or `TracesRemainError` to be retried, and lets any other failure propagate
@@ -104,6 +106,13 @@ async def run_deletion(
 
         await _confirm_no_traces(eraser, ref)
 
+        # The archives are files outside the database: remove them first. The rows that name
+        # them are deleted with the account, so a retry must still find them here.
+        async with maint.maint_tx(user_id) as uow:
+            archived = await repository.archive_keys(uow.session, user_id)
+        for key in archived:
+            await store.delete(key, now=now)
+
         async with maint.maint_tx(user_id) as uow:
             await repository.lock_user(uow.session, user_id)
             state = await repository.user_state(uow.session, user_id)
@@ -113,6 +122,9 @@ async def run_deletion(
                 return "not_deleting"
             newest = await repository.newest_streaming_update(uow.session, user_id)
             if not rules.leases_ended(newest, now):  # a reply started since the first check
+                raise DeletionWaitError
+            # An archive that became ready after its file was removed: finish again on retry.
+            if set(await repository.archive_keys(uow.session, user_id)) - set(archived):
                 raise DeletionWaitError
             counts = await _delete_everything(uow.session, user_id, ref, state.requested_at, now)
             await audit.record(

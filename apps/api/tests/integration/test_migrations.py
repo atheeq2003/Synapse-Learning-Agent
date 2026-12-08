@@ -116,7 +116,9 @@ def test_identity_migration_downgrades_and_upgrades_on_a_fresh_database(stack: S
         command.downgrade(config, "0002")
         assert asyncio.run(tables(fresh.migrate_url)) == {"users", "email_tokens"}
         command.upgrade(config, "head")
-        assert asyncio.run(tables(fresh.migrate_url)) == HEAD_TABLES
+        assert asyncio.run(tables(fresh.migrate_url)) == HEAD_TABLES | {
+            "exports"
+        }  # exports arrive in 0023
         command.downgrade(config, "0010")
         assert (
             asyncio.run(tables(fresh.migrate_url)) == HEAD_TABLES - {"map_builds"} - LEARNING_TABLES
@@ -134,7 +136,9 @@ def test_identity_migration_downgrades_and_upgrades_on_a_fresh_database(stack: S
         command.downgrade(config, "0001")
         assert asyncio.run(tables(fresh.migrate_url)) == set()
         command.upgrade(config, "head")
-        assert asyncio.run(tables(fresh.migrate_url)) == HEAD_TABLES
+        assert asyncio.run(tables(fresh.migrate_url)) == HEAD_TABLES | {
+            "exports"
+        }  # exports arrive in 0023
         command.downgrade(config, "base")
     finally:
         asyncio.run(run_sql_autocommit(stack.admin_url, f"DROP DATABASE {name} WITH (FORCE)"))

@@ -2,9 +2,9 @@
 
 Every table with `user_id` or `owner_user_id` has one entry. `delete_order` puts a table's rows
 before the rows they point at, so a deletion never meets a foreign key (the schema test checks
-this against the real constraints). `export` names the serializer a later story fills in
-(`None`: the table is never exported, e.g. sessions and tokens). `reset_clears` marks the tables
-a memory reset empties while the account stays.
+this against the real constraints). `export` names the archive section the table's rows go to
+(`None`: never exported, e.g. sessions, tokens, budget and job bookkeeping). `reset_clears`
+marks the tables a memory reset empties while the account stays.
 
 Pure data; nothing here reads a database.
 """
@@ -30,29 +30,33 @@ class Entry:
 
 
 ENTRIES: Final[tuple[Entry, ...]] = (
-    Entry("memory_extractions", "user_id", 4, "memory.extractions", reset_clears=True),
-    Entry("episodic_entries", "user_id", 5, "memory.episodic", reset_clears=True),
-    Entry("messages", "user_id", 10, "tutor.messages", reset_clears=True),
-    Entry("tutor_threads", "user_id", 20, "tutor.threads", reset_clears=True),
-    Entry("probe_items", "user_id", 30, "learning.probe_items"),
-    Entry("probes", "user_id", 40, "learning.probes"),
-    Entry("pending_grades", "user_id", 50, "learning.pending_grades"),
-    Entry("check_answers", "user_id", 60, "learning.check_answers"),
-    Entry("verifications", "user_id", 70, "learning.verifications"),
-    Entry("evidence_events", "user_id", 80, "learning.evidence", reset_clears=True),
-    Entry("knowledge_states", "user_id", 90, "learning.states", reset_clears=True),
-    Entry("user_topics", "user_id", 100, "graph.topics"),
-    Entry("questions", "owner_user_id", 110, "learning.private_questions"),
-    Entry("budget_ledger", "user_id", 120, "budget.ledger"),
-    Entry("budget_accounts", "user_id", 130, "budget.accounts"),
+    Entry("memory_extractions", "user_id", 4, None, reset_clears=True),
+    Entry("episodic_entries", "user_id", 5, "episodic_entries", reset_clears=True),
+    Entry("messages", "user_id", 10, "tutor_threads", reset_clears=True),
+    Entry("tutor_threads", "user_id", 20, "tutor_threads", reset_clears=True),
+    Entry("probe_items", "user_id", 30, None),
+    Entry("probes", "user_id", 40, None),
+    Entry("pending_grades", "user_id", 50, None),
+    Entry("check_answers", "user_id", 60, None),
+    Entry("verifications", "user_id", 70, None),
+    Entry("evidence_events", "user_id", 80, "evidence_log", reset_clears=True),
+    Entry("knowledge_states", "user_id", 90, "knowledge_states", reset_clears=True),
+    Entry("user_topics", "user_id", 100, "topics"),
+    Entry("questions", "owner_user_id", 110, None),
+    Entry("budget_ledger", "user_id", 120, None),
+    Entry("budget_accounts", "user_id", 130, None),
     Entry("budget_map_allowance", "user_id", 140, None),
     Entry("sessions", "user_id", 150, None),
-    Entry("oauth_accounts", "user_id", 160, "identity.linked_accounts"),
+    Entry("oauth_accounts", "user_id", 160, None),
     Entry("email_tokens", "user_id", 170, None),
+    # Archives are deleted by the export sweep after 24 hours; a deletion removes the rows.
+    Entry("exports", "user_id", 180, None),
     # Last: every table above points at it.
-    Entry("users", "id", 1000, "identity.account"),
+    Entry("users", "id", 1000, "account"),
 )
 
+# The sections of an export archive (`memory.core.exports`). Every registry entry with an export
+# name names one of them, and the schema test checks that each one appears in the archive.
 # Rows of this table are kept (anonymised) rather than deleted: it is append-only.
 ANONYMISED: Final = "audit_events"
 

@@ -36,6 +36,7 @@ export type MemoryItem = components["schemas"]["MemoryItem"];
 export type MemoryNote = components["schemas"]["MemoryNote"];
 export type MemoryNotes = components["schemas"]["MemoryNotes"];
 export type NotesDeleted = components["schemas"]["NotesDeleted"];
+export type ExportStatus = components["schemas"]["ExportStatus"];
 export type OAuthProvider = Instance["oauth_providers"][number];
 
 export const CSRF_COOKIE = "synapse_csrf";
@@ -267,7 +268,9 @@ export function createWebApi(options: WebApiOptions = {}) {
     /** Is the 60-second check ready? */
     probeOffer: (topicId: string) =>
       toResult<ProbeOffer>(
-        client.GET("/v1/topics/{topic_id}/probe", { params: { path: { topic_id: topicId } } }),
+        client.GET("/v1/topics/{topic_id}/probe", {
+          params: { path: { topic_id: topicId } },
+        }),
       ),
     /** Start the check: the API picks the concepts and their questions. */
     startProbe: (topicId: string) =>
@@ -281,7 +284,11 @@ export function createWebApi(options: WebApiOptions = {}) {
         }),
       ),
     probe: (id: string) =>
-      toResult<ProbeOut>(client.GET("/v1/probes/{probe_id}", { params: { path: { probe_id: id } } })),
+      toResult<ProbeOut>(
+        client.GET("/v1/probes/{probe_id}", {
+          params: { path: { probe_id: id } },
+        }),
+      ),
     /** "Skip check": ends the probe; what was recorded stays. */
     dropProbe: (id: string) =>
       toResult<ProbeOut>(
@@ -325,7 +332,9 @@ export function createWebApi(options: WebApiOptions = {}) {
       ),
     getThread: (threadId: string) =>
       toResult<ThreadOut>(
-        client.GET("/v1/threads/{thread_id}", { params: { path: { thread_id: threadId } } }),
+        client.GET("/v1/threads/{thread_id}", {
+          params: { path: { thread_id: threadId } },
+        }),
       ),
     /**
      * Send a message (or, with `retryMessageId`, retry a failed reply). The body of an ok result is
@@ -339,7 +348,10 @@ export function createWebApi(options: WebApiOptions = {}) {
       toResult<ReadableStream<Uint8Array>>(
         client
           .POST("/v1/threads/{thread_id}/messages", {
-            body: { content: body.content ?? null, retry_message_id: body.retryMessageId ?? null },
+            body: {
+              content: body.content ?? null,
+              retry_message_id: body.retryMessageId ?? null,
+            },
             params: {
               path: { thread_id: threadId },
               header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
@@ -352,11 +364,19 @@ export function createWebApi(options: WebApiOptions = {}) {
     /** Say whether a finished tutor message (or one analogy block in it) helped. */
     rateMessage: (
       messageId: string,
-      body: { rating: RatingOut["rating"]; blockId: string | null; idempotencyKey: string },
+      body: {
+        rating: RatingOut["rating"];
+        blockId: string | null;
+        idempotencyKey: string;
+      },
     ) =>
       toResult<RatingOut>(
         client.POST("/v1/messages/{message_id}/rating", {
-          body: { rating: body.rating, block_id: body.blockId, idempotency_key: body.idempotencyKey },
+          body: {
+            rating: body.rating,
+            block_id: body.blockId,
+            idempotency_key: body.idempotencyKey,
+          },
           params: {
             path: { message_id: messageId },
             header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
@@ -395,6 +415,22 @@ export function createWebApi(options: WebApiOptions = {}) {
           },
         }),
       ),
+    /** Ask for an archive of the learner's memory. A request while one is queued returns it. */
+    startExport: () =>
+      toResult<ExportStatus>(
+        client.POST("/v1/exports", {
+          params: {
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
+        }),
+      ),
+    /** The status of one archive: queued, ready, failed or expired. */
+    exportStatus: (exportId: string) =>
+      toResult<ExportStatus>(
+        client.GET("/v1/exports/{export_id}", {
+          params: { path: { export_id: exportId } },
+        }),
+      ),
     confirmEmail: (token: string) =>
       toResult<unknown>(
         client.POST("/v1/auth/confirm-email", { body: { token } }),
@@ -424,6 +460,14 @@ let shared: WebApi | undefined;
 export function api(): WebApi {
   shared ??= createWebApi();
   return shared;
+}
+
+/**
+ * The download link of an archive. The API audits the download and redirects to a five-minute
+ * link to the file, so the page opens this URL and does nothing else.
+ */
+export function exportDownloadUrl(exportId: string): string {
+  return `${API_BASE_URL}/v1/exports/${exportId}/download`;
 }
 
 /** The link that starts sign-in with a provider (the browser leaves for the provider). */

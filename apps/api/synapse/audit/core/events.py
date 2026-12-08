@@ -17,6 +17,8 @@ class EventType(StrEnum):
     ACCOUNT_DELETION_REQUESTED = "account_deletion_requested"
     ACCOUNT_DELETED = "account_deleted"  # written by the deletion job, with no actor
     MEMORY_BULK_EDIT = "memory_bulk_edit"  # several memory notes deleted in one request
+    EXPORT_REQUESTED = "export_requested"  # a learner asked for an archive of their memory
+    EXPORT_DOWNLOADED = "export_downloaded"  # a learner opened an archive's download link
 
 
 class Result(StrEnum):

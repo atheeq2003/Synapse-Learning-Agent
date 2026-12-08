@@ -15,6 +15,7 @@ from opentelemetry import trace
 from synapse.graph.mapbuild import MapBuilder, Outcome
 from synapse.learning.questionfill import Outcome as FillOutcome
 from synapse.learning.questionfill import QuestionFiller
+from synapse.memory.export import Attempt as ExportAttempt
 from synapse.memory.extraction import Outcome as ExtractionOutcome
 from synapse.memory.service import Outcome as DeletionOutcome
 from synapse.platform.jobs import REQUEST_ID, attach_trace, detach_trace
@@ -97,3 +98,23 @@ async def handle_extraction(
 async def handle_sweep(sweep: Callable[[datetime], Awaitable[int]], now: datetime) -> int:
     with tracer.start_as_current_span("worker.sweep"):
         return await sweep(now)
+
+
+async def handle_export(
+    run: Callable[[UUID, datetime], Awaitable[ExportAttempt]],
+    export_id: UUID,
+    now: datetime,
+    headers: Mapping[str, Any] | None,
+) -> ExportAttempt:
+    """Build one archive inside the trace and request id of the request that queued it."""
+    token = attach_trace(headers)
+    request_id = (headers or {}).get(REQUEST_ID)
+    bound = {REQUEST_ID: request_id} if isinstance(request_id, str) and request_id else {}
+    try:
+        with (
+            structlog.contextvars.bound_contextvars(**bound),
+            tracer.start_as_current_span("worker.export"),
+        ):
+            return await run(export_id, now)
+    finally:
+        detach_trace(token)
