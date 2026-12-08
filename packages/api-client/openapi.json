@@ -1464,6 +1464,71 @@
         "title": "RatingRequest",
         "type": "object"
       },
+      "ResetRequest": {
+        "description": "`confirm` is the word `delete`, as the learner typed it. The `idempotency_key` makes a\nretry safe: the same key returns the first reset and writes nothing.",
+        "properties": {
+          "confirm": {
+            "maxLength": 64,
+            "title": "Confirm",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "maxLength": 100,
+            "minLength": 8,
+            "title": "Idempotency Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirm",
+          "idempotency_key"
+        ],
+        "title": "ResetRequest",
+        "type": "object"
+      },
+      "ResetStatus": {
+        "description": "One memory reset. `queued` while it runs, `done` once every concept is back to Unknown,\n`failed` when it could not finish (nothing was deleted; ask again).",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "done",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "created_at"
+        ],
+        "title": "ResetStatus",
+        "type": "object"
+      },
       "SelfReportRequest": {
         "description": "The `idempotency_key` makes a retry safe: the same key returns the first result.",
         "properties": {
@@ -3234,6 +3299,113 @@
         "summary": "Delete Memory Note",
         "x-synapse-effects": [
           "write"
+        ]
+      }
+    },
+    "/v1/memory/reset": {
+      "post": {
+        "description": "Delete the learner's learning memory and keep the account: every concept state, the\nevidence behind them, misconception flags, memory notes and tutor threads. Sign-in, sessions,\nsettings and topics stay. If a reset is already running, that one is returned. Poll\n`GET /v1/memory/reset/{id}` until it is `done`. 422 `deletion_not_confirmed` unless `confirm`\nis `delete`. Needs the `X-Synapse-CSRF` header.",
+        "operationId": "request_reset",
+        "parameters": [
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResetStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Request Reset",
+        "x-synapse-effects": [
+          "write"
+        ]
+      }
+    },
+    "/v1/memory/reset/{reset_id}": {
+      "get": {
+        "description": "The status of one of the learner's memory resets. 404 when it is not theirs.",
+        "operationId": "get_reset",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "reset_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Reset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResetStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Reset",
+        "x-synapse-effects": [
+          "read"
         ]
       }
     },
