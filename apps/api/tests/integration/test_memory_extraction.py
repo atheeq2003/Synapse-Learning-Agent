@@ -17,14 +17,16 @@ from sqlalchemy.pool import NullPool
 from synapse.budget.service import BudgetExceededError
 from synapse.learning import service as learning
 from synapse.memory import extraction
+from synapse.memory import reset as resets
 from synapse.memory.core import extraction as rules
-from synapse.platform.db import Database, SchedDatabase
+from synapse.memory.storage import LocalStore
+from synapse.platform.db import Database, MaintDatabase, SchedDatabase
 from synapse.platform.llm.adapters.base import Completion, LlmRequest
 from synapse.platform.llm.adapters.fixture import FixtureAdapter
 from synapse.platform.llm.errors import LlmProviderError
 from synapse.platform.llm.prompts import DEFAULT_ROOT
 from synapse.platform.telemetry import metrics
-from tests.integration.conftest import Stack
+from tests.integration.conftest import EXPORT_DIR, Stack
 from tests.integration.test_map_stream import vector
 from tests.llm import FakeRecorder, gateway
 
@@ -221,6 +223,7 @@ async def rig(stack: Stack, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Ri
     yield the_rig
     users, concepts = the_rig.users, the_rig.concepts
     for table in (
+        "memory_resets",
         "episodic_entries",
         "memory_extractions",
         "messages",
@@ -489,3 +492,61 @@ async def test_a_thread_with_instructions_in_it_changes_nothing_beyond_notes(rig
     for table in ("check_answers", "pending_grades", "verifications"):
         count = await rig.owner(f"SELECT count(*) AS n FROM {table} WHERE user_id = :u", u=user)  # noqa: S608
         assert count[0].n == 0
+
+
+async def test_a_reset_while_the_model_runs_leaves_nothing_written(rig: Rig) -> None:
+    """The job claimed its row and is waiting for the model when the learner resets their memory.
+    When the model answers, the row is gone: no note, no evidence, no state is written."""
+    user, *_ = await quiet_learner(rig)
+    await rig.sweep()
+    (row,) = await rig.rows_of(user)
+    reset_id = uuid4()
+    await rig.owner(
+        "INSERT INTO memory_resets (id, user_id, status, idempotency_key, attempts,"
+        " next_attempt_at, created_at) VALUES (:id, :u, 'queued', :k, 0, now(), now())",
+        id=reset_id,
+        u=user,
+        k=uuid4().hex,
+    )
+    now = T0 + QUIET * 2
+    maint = MaintDatabase(rig.stack.maint_url)
+    outcomes: list[str] = []
+
+    class ResetDuringTheCall(Extractor):
+        async def complete(self, request: LlmRequest) -> Completion:
+            attempt = await resets.run(
+                sched_db=rig.sched,
+                maint=maint,
+                store=LocalStore(EXPORT_DIR, base_url="http://test.invalid", secret=b"test-secret"),
+                reset_id=reset_id,
+                now=datetime.now(UTC),
+            )
+            outcomes.append(attempt.outcome)
+            return await super().complete(request)
+
+    try:
+        adapter = ResetDuringTheCall()
+        assert await rig.run(row.id, adapter, now) == "skipped"
+    finally:
+        await maint.dispose()
+    assert outcomes == ["done"]
+    assert adapter.calls == 1
+    assert await rig.entries(user) == []
+    assert await rig.events(user) == []
+    assert await rig.states(user) == 0
+    assert await rig.rows_of(user) == []  # the reset removed the extraction row too
+
+
+async def test_a_pending_extraction_cancelled_by_a_reset_is_not_run(rig: Rig) -> None:
+    user, *_ = await quiet_learner(rig)
+    await rig.sweep()
+    (row,) = await rig.rows_of(user)
+    await rig.owner(
+        "UPDATE memory_extractions SET status = 'skipped', ended_at = now() WHERE id = :id",
+        id=row.id,
+    )
+    adapter = Extractor()
+    assert await rig.run(row.id, adapter, T0 + QUIET * 2) == "skipped"
+    assert adapter.calls == 0
+    assert await rig.entries(user) == []
+    assert await rig.events(user) == []

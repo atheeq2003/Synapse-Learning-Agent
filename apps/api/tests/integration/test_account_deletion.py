@@ -263,6 +263,14 @@ def seed(api: Api, user: User) -> None:
         k=f"{export_id}.json",
     )
     (EXPORT_DIR / f"{export_id}.json").write_text("{}", encoding="utf-8")
+    api.owner(
+        "INSERT INTO memory_resets (id, user_id, status, idempotency_key, attempts,"
+        " next_attempt_at, created_at, ended_at) VALUES (:id, :u, 'done', :k, 1, now(), now(),"
+        " now())",
+        id=uuid4(),
+        u=uid,
+        k=uuid4().hex,
+    )
 
 
 def seeded_user(api: Api) -> User:
