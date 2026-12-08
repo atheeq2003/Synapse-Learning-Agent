@@ -14,6 +14,8 @@ import {
 import { api, type MemoryItem, type MemoryNote } from "@/lib/api";
 import { failureText } from "@/lib/messages";
 
+const HEADING = "heading";
+
 export const KIND_LABELS: Record<MemoryNote["kind"], string> = {
   learned_where: "Where you learned it",
   analogy_worked: "An analogy that worked",
@@ -49,6 +51,17 @@ export function MemoryNotes({
   const deleteButtons = useRef(new Map<string, HTMLButtonElement>());
   const heading = useRef<HTMLHeadingElement>(null);
   const deleteAllButton = useRef<HTMLButtonElement>(null);
+  // Where focus goes after a delete: a note id, or the heading. Applied after the render that
+  // re-enables the buttons; a disabled button cannot take focus.
+  const focusAfterDelete = useRef<string | null>(null);
+
+  useEffect(() => {
+    const wanted = focusAfterDelete.current;
+    if (wanted === null || busy !== null) return;
+    focusAfterDelete.current = null;
+    const target = wanted === HEADING ? null : deleteButtons.current.get(wanted);
+    (target ?? heading.current)?.focus();
+  }, [notes, busy]);
   const conceptId = concept.concept_id;
 
   useEffect(() => {
@@ -77,13 +90,11 @@ export function MemoryNotes({
     }
     const left = notes.filter((n) => n.id !== note.id);
     setNotes(left);
-    onDeleted(left.length, "Note deleted. The tutor won't use it again.");
+    // The list shows at most 50 notes; the row's count is the server's total.
+    onDeleted(Math.max(concept.notes - 1, left.length), "Note deleted. The tutor won't use it again.");
     // Keep focus in the list: on the next note's delete control, else the heading.
     const next = left[Math.min(index, left.length - 1)];
-    requestAnimationFrame(() => {
-      const target = next ? deleteButtons.current.get(next.id) : null;
-      (target ?? heading.current)?.focus();
-    });
+    focusAfterDelete.current = next ? next.id : HEADING;
   }
 
   async function removeAll() {
@@ -194,7 +205,7 @@ export function MemoryNotes({
         >
           <DialogTitle>Delete all notes on {concept.name}?</DialogTitle>
           <DialogDescription>
-            The tutor won&apos;t use these {notes?.length ?? 0} notes again. Your state on this
+            The tutor won&apos;t use these {Math.max(concept.notes, notes?.length ?? 0)} notes again. Your state on this
             concept stays as it is.
           </DialogDescription>
           <div className="mt-4 flex justify-end gap-2">

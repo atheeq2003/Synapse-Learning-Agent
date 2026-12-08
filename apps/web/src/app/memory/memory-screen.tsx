@@ -85,6 +85,12 @@ export function MemoryList() {
   }, [query, cursor, attempt]);
 
   const reload = useCallback(() => setAttempt((n) => n + 1), []);
+  // A state change is new activity, so the server now lists the row first: go back to the first
+  // page, where the open row still is.
+  const stateChanged = useCallback(() => {
+    setCursors((list) => (list.length > 1 ? [undefined] : list));
+    setAttempt((n) => n + 1);
+  }, []);
 
   function search(event: FormEvent) {
     event.preventDefault();
@@ -98,7 +104,8 @@ export function MemoryList() {
 
   function move(direction: "next" | "previous") {
     setOpen(null);
-    if (direction === "next" && page?.nextCursor) {
+    // A second click before the next page has loaded would add the same cursor again.
+    if (direction === "next" && page?.nextCursor && page.nextCursor !== cursor) {
       setCursors((list) => [...list, page.nextCursor ?? undefined]);
       setStatus(`Page ${cursors.length + 1}.`);
     } else if (direction === "previous" && cursors.length > 1) {
@@ -160,12 +167,15 @@ export function MemoryList() {
           {error}
         </p>
       ) : null}
-      {page === null && error ? (
+      {error ? (
         <Button variant="outline" onClick={reload}>
           Try again
         </Button>
-      ) : page === null ? (
-        <p aria-busy="true">Loading your memory…</p>
+      ) : null}
+      {page === null ? (
+        error ? null : (
+          <p aria-busy="true">Loading your memory…</p>
+        )
       ) : items.length === 0 ? (
         <p className="text-muted-foreground" data-testid="memory-empty">
           {query ? `No concepts match “${query}”.` : EMPTY_TEXT}
@@ -244,7 +254,7 @@ export function MemoryList() {
                             noteDeleted(item.concept_id, remaining, message)
                           }
                           onStatus={setStatus}
-                          onChanged={reload}
+                          onChanged={stateChanged}
                           onClose={() => collapse(item.concept_id)}
                         />
                       </td>
