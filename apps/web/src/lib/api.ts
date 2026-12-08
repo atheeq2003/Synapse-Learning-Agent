@@ -37,6 +37,7 @@ export type MemoryNote = components["schemas"]["MemoryNote"];
 export type MemoryNotes = components["schemas"]["MemoryNotes"];
 export type NotesDeleted = components["schemas"]["NotesDeleted"];
 export type ExportStatus = components["schemas"]["ExportStatus"];
+export type ResetStatus = components["schemas"]["ResetStatus"];
 export type OAuthProvider = Instance["oauth_providers"][number];
 
 export const CSRF_COOKIE = "synapse_csrf";
@@ -429,6 +430,26 @@ export function createWebApi(options: WebApiOptions = {}) {
       toResult<ExportStatus>(
         client.GET("/v1/exports/{export_id}", {
           params: { path: { export_id: exportId } },
+        }),
+      ),
+    /**
+     * "Delete memory": wipe the learning memory and keep the account. `key` makes a repeated
+     * send of the same confirmation start one reset only.
+     */
+    resetMemory: (confirm: string, key: string) =>
+      toResult<ResetStatus>(
+        client.POST("/v1/memory/reset", {
+          body: { confirm, idempotency_key: key },
+          params: {
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
+        }),
+      ),
+    /** The status of one memory reset: queued, done or failed. */
+    resetStatus: (resetId: string) =>
+      toResult<ResetStatus>(
+        client.GET("/v1/memory/reset/{reset_id}", {
+          params: { path: { reset_id: resetId } },
         }),
       ),
     confirmEmail: (token: string) =>

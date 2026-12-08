@@ -17,6 +17,7 @@ import {
 
 import { ExportPanel } from "@/components/memory/export-panel";
 import { MemoryNotes } from "@/components/memory/memory-notes";
+import { ResetPanel } from "@/components/memory/reset-panel";
 import { SignedInPage } from "@/components/signed-in-page";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -114,6 +115,13 @@ export function MemoryList() {
     setAttempt((n) => n + 1);
   }, []);
 
+  // After a reset every row is gone: start again from the first page, nothing expanded.
+  const memoryReset = useCallback(() => {
+    setOpen(null);
+    setCursors([undefined]);
+    setAttempt((n) => n + 1);
+  }, []);
+
   function search(event: FormEvent) {
     event.preventDefault();
     const next = typed.trim();
@@ -174,6 +182,7 @@ export function MemoryList() {
         or tell it what you know.
       </p>
       <ExportPanel />
+      <ResetPanel onDone={memoryReset} />
       <form role="search" onSubmit={search} className="flex items-end gap-2">
         <div className="flex-1 space-y-1">
           <Label htmlFor="memory-search">Search concepts</Label>
