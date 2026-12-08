@@ -2888,7 +2888,7 @@
     },
     "/v1/memory/concepts/{concept_id}/notes": {
       "delete": {
-        "description": "Delete every memory note of the signed-in learner on one concept, as one edit (written to\ntheir access log). Returns how many were deleted (0 when there were none). 404 unless the\nconcept is in their memory. Needs the `X-Synapse-CSRF` header.",
+        "description": "Delete every memory note of the signed-in learner on one concept, as one edit (written to\ntheir access log). Returns how many were deleted (0 when there were none, and then nothing\nis written). Needs the `X-Synapse-CSRF` header.",
         "operationId": "delete_memory_notes",
         "parameters": [
           {
@@ -2944,7 +2944,7 @@
         ]
       },
       "get": {
-        "description": "The signed-in learner's memory notes on one concept, newest first (at most 50). Deleted\nnotes are never listed. 404 unless the concept is in their memory (they have evidence or a\nnote on it).",
+        "description": "The signed-in learner's memory notes on one concept, newest first (at most 50). Deleted\nnotes are never listed; a concept with no notes of theirs gives an empty list.",
         "operationId": "get_memory_notes",
         "parameters": [
           {

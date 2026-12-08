@@ -385,8 +385,7 @@ export interface paths {
         /**
          * Get Memory Notes
          * @description The signed-in learner's memory notes on one concept, newest first (at most 50). Deleted
-         *     notes are never listed. 404 unless the concept is in their memory (they have evidence or a
-         *     note on it).
+         *     notes are never listed; a concept with no notes of theirs gives an empty list.
          */
         get: operations["get_memory_notes"];
         put?: never;
@@ -394,8 +393,8 @@ export interface paths {
         /**
          * Delete Memory Notes
          * @description Delete every memory note of the signed-in learner on one concept, as one edit (written to
-         *     their access log). Returns how many were deleted (0 when there were none). 404 unless the
-         *     concept is in their memory. Needs the `X-Synapse-CSRF` header.
+         *     their access log). Returns how many were deleted (0 when there were none, and then nothing
+         *     is written). Needs the `X-Synapse-CSRF` header.
          */
         delete: operations["delete_memory_notes"];
         options?: never;
