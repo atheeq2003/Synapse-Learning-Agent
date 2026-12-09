@@ -17,6 +17,7 @@ from synapse.platform.jobs import (
     EXPORT_TASK,
     EXTRACTION_TASK,
     MAP_BUILD_TASK,
+    PURGE_TRACES_TASK,
     QUESTION_FILL_TASK,
     REQUEST_ID,
     RESET_TASK,
@@ -24,10 +25,13 @@ from synapse.platform.jobs import (
     TRACEPARENT,
 )
 from synapse.platform.llm.langfuse import TraceEraseError
+from synapse.platform.llm.trace_purge import PurgeReport
 from synapse.worker import handlers
 from synapse.worker.runtime import TRANSIENT, get_runtime
 
 HEADERS = (TRACEPARENT, REQUEST_ID)
+PURGE_RETRY_BACKOFF_SECONDS = 60
+PURGE_RETRY_BACKOFF_MAX_SECONDS = 1800
 RETRY = {
     "autoretry_for": (*TRANSIENT, CheckFailedError),
     "retry_backoff": 2,
@@ -135,6 +139,24 @@ def register(app: Celery) -> None:
         if attempt.outcome == "retry" and attempt.countdown is not None:
             raise self.retry(countdown=attempt.countdown)
         return attempt.outcome
+
+    # Nightly, from Beat. A Langfuse error retries with backoff; the rest waits for the next night.
+    @app.task(
+        name=PURGE_TRACES_TASK,
+        autoretry_for=(TraceEraseError,),
+        retry_backoff=PURGE_RETRY_BACKOFF_SECONDS,
+        retry_backoff_max=PURGE_RETRY_BACKOFF_MAX_SECONDS,
+        retry_jitter=True,
+        max_retries=3,
+    )
+    def purge_llm_traces() -> int:
+        runtime = get_runtime()
+
+        async def work() -> PurgeReport:
+            resources = await runtime.resources()
+            return await resources.purge(datetime.now(UTC))
+
+        return runtime.run(work()).requested
 
     @app.task(name=SWEEP_TASK, **RETRY)
     def sweep() -> int:

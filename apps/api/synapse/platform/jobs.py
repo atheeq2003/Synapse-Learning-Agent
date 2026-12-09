@@ -13,8 +13,10 @@ from uuid import UUID
 
 import structlog
 from celery import Celery
+from celery.schedules import crontab
 from opentelemetry import context, propagate
 
+from synapse.platform.llm.trace_purge import purge_enabled
 from synapse.platform.settings import Settings
 
 MAP_QUEUE: Final = "map"
@@ -26,7 +28,9 @@ EXTRACTION_TASK: Final = "synapse.memory.extract"
 EXPORT_TASK: Final = "synapse.export.build"
 RESET_TASK: Final = "synapse.memory.reset"
 SWEEP_TASK: Final = "synapse.sweep"
+PURGE_TRACES_TASK: Final = "synapse.llm.purge_traces"
 SWEEP_EVERY_SECONDS: Final = 30.0
+PURGE_SCHEDULE: Final = crontab(hour=3, minute=20)  # UTC, once a night
 TRACEPARENT: Final = "traceparent"
 REQUEST_ID: Final = "request_id"
 
@@ -39,6 +43,20 @@ def build_celery(settings: Settings, include: list[str] | None = None) -> Celery
         include=include,
         set_as_current=False,
     )
+    beat_schedule: dict[str, Any] = {
+        "sweep-jobs": {
+            "task": SWEEP_TASK,
+            "schedule": SWEEP_EVERY_SECONDS,
+            "options": {"queue": DEFAULT_QUEUE},
+        }
+    }
+    # Only where the LLM debug-text purge is on (hosted, or self-host with LLM_TRACE_CONTENT).
+    if purge_enabled(settings):
+        beat_schedule["purge-llm-traces"] = {
+            "task": PURGE_TRACES_TASK,
+            "schedule": PURGE_SCHEDULE,
+            "options": {"queue": DEFAULT_QUEUE},
+        }
     app.conf.update(
         task_default_queue=DEFAULT_QUEUE,
         task_routes={MAP_BUILD_TASK: {"queue": MAP_QUEUE}},
@@ -49,13 +67,7 @@ def build_celery(settings: Settings, include: list[str] | None = None) -> Celery
         accept_content=["json"],
         worker_prefetch_multiplier=1,
         broker_connection_retry_on_startup=True,
-        beat_schedule={
-            "sweep-jobs": {
-                "task": SWEEP_TASK,
-                "schedule": SWEEP_EVERY_SECONDS,
-                "options": {"queue": DEFAULT_QUEUE},
-            }
-        },
+        beat_schedule=beat_schedule,
         enable_utc=True,
         timezone="UTC",
     )

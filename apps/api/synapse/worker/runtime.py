@@ -45,7 +45,8 @@ from synapse.platform.jobs import (
     send_async,
 )
 from synapse.platform.llm.gateway import build_gateway
-from synapse.platform.llm.langfuse import build_eraser
+from synapse.platform.llm.langfuse import build_eraser, build_trace_store
+from synapse.platform.llm.trace_purge import PurgeReport, purge_enabled, run_purge
 from synapse.platform.settings import Settings, load_settings
 from synapse.platform.telemetry import configure_telemetry, instrument_engine
 from synapse.tutor.service import sweep_stale
@@ -79,6 +80,7 @@ class Resources:
     extract: Callable[[UUID, datetime], Awaitable[extraction.Outcome]]
     export: Callable[[UUID, datetime], Awaitable[exports.Attempt]]
     reset: Callable[[UUID, datetime], Awaitable[resets.Attempt]]
+    purge: Callable[[datetime], Awaitable[PurgeReport]]
     close: Callable[[], Coroutine[Any, Any, None]]
 
 
@@ -319,6 +321,19 @@ class Runtime:
             reset = await sweep_resets(now)
             return released + maps + fills + grades + replies + resent + queued + exported + reset
 
+        # The nightly LLM debug-text purge (ADR 0009). Off unless purge_enabled: no store is made.
+        trace_store = build_trace_store(settings) if purge_enabled(settings) else None
+
+        async def purge_traces(now: datetime) -> PurgeReport:
+            if trace_store is None:
+                return PurgeReport(mode="purge", listed=0, requested=0)
+            return await run_purge(
+                trace_store,
+                now=now,
+                keeps_30_days=settings.langfuse_retains_30_days,
+                calls_per_minute=settings.langfuse_purge_calls_per_minute,
+            )
+
         async def close() -> None:
             await gateway.flush()
             await redis.aclose()
@@ -326,7 +341,9 @@ class Runtime:
             for db in (database, content_db, sched_db, maint_db):
                 await db.dispose()
 
-        return Resources(builder, filler, sweep, delete, extract, run_export, run_reset, close)
+        return Resources(
+            builder, filler, sweep, delete, extract, run_export, run_reset, purge_traces, close
+        )
 
     def shutdown(self) -> None:
         if self._resources is not None:

@@ -8,6 +8,7 @@ a learner's request. Text arrives only when the gateway decided it may be stored
 import asyncio
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Final, Literal, Protocol
 
 import structlog
@@ -164,6 +165,7 @@ def build_recorder(settings: Settings) -> Recorder:
         secret_key=settings.langfuse_secret_key.get_secret_value(),
         host=settings.langfuse_host,
         release=settings.release,
+        environment=settings.langfuse_environment,
         # Its own tracer provider: nothing from the API's spans is sent to Langfuse.
         tracer_provider=TracerProvider(resource=Resource.create({"service.name": SERVICE})),
     )
@@ -227,6 +229,59 @@ class LangfuseEraser:
         for start in range(0, len(ids), ERASE_BATCH):
             self._api.trace.delete_multiple(trace_ids=ids[start : start + ERASE_BATCH])
         return len(self._trace_ids(user_ref))
+
+
+# The nightly purge: start-time listing and batch delete, through the same SDK API.
+
+PURGE_PAGE: Final = 1000  # observations per list call (the API's maximum)
+
+
+class LangfuseTraceStore:
+    """What the nightly purge needs from Langfuse. Lists only the `core` fields (ids and times),
+    so no input or output text is read."""
+
+    def __init__(self, client: Langfuse, environment: str) -> None:
+        self._api: Any = client.api
+        self._environment = environment
+
+    async def list_old(self, before: datetime, cursor: str | None) -> tuple[list[str], str | None]:
+        try:
+            return await asyncio.to_thread(self._list, before, cursor)
+        except Exception as error:
+            raise TraceEraseError(type(error).__name__) from None
+
+    async def delete(self, trace_ids: list[str]) -> None:
+        try:
+            await asyncio.to_thread(self._api.trace.delete_multiple, trace_ids=list(trace_ids))
+        except Exception as error:
+            raise TraceEraseError(type(error).__name__) from None
+
+    def _list(self, before: datetime, cursor: str | None) -> tuple[list[str], str | None]:
+        page = self._api.observations.get_many(
+            fields="core",
+            limit=PURGE_PAGE,
+            cursor=cursor,
+            to_start_time=before,
+            environment=self._environment,
+        )
+        ids = [item.trace_id for item in page.data if item.trace_id]
+        return ids, page.meta.cursor or None
+
+
+def build_trace_store(settings: Settings) -> LangfuseTraceStore | None:
+    """A store for the nightly purge when both Langfuse keys are set, otherwise None."""
+    if settings.langfuse_public_key is None or settings.langfuse_secret_key is None:
+        return None
+    return LangfuseTraceStore(
+        Langfuse(
+            public_key=settings.langfuse_public_key,
+            secret_key=settings.langfuse_secret_key.get_secret_value(),
+            host=settings.langfuse_host,
+            release=settings.release,
+            tracer_provider=TracerProvider(resource=Resource.create({"service.name": SERVICE})),
+        ),
+        settings.langfuse_environment,
+    )
 
 
 def build_eraser(settings: Settings) -> TraceEraser:
