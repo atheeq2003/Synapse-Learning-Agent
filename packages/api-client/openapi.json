@@ -389,6 +389,53 @@
         "title": "InstanceFlags",
         "type": "object"
       },
+      "KeyOut": {
+        "description": "Metadata of a saved key. There is no field that could hold the key itself.",
+        "properties": {
+          "added_on": {
+            "format": "date",
+            "title": "Added On",
+            "type": "string"
+          },
+          "last_four": {
+            "title": "Last Four",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "last_four",
+          "added_on"
+        ],
+        "title": "KeyOut",
+        "type": "object"
+      },
+      "KeySave": {
+        "description": "`api_key` is the key as the learner typed it. `idempotency_key` makes a retry safe: the same\nkey sent again returns the saved key and stores nothing new.",
+        "properties": {
+          "api_key": {
+            "maxLength": 600,
+            "title": "Api Key",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "maxLength": 100,
+            "minLength": 8,
+            "title": "Idempotency Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "api_key",
+          "idempotency_key"
+        ],
+        "title": "KeySave",
+        "type": "object"
+      },
       "MapDone": {
         "additionalProperties": false,
         "properties": {
@@ -2963,6 +3010,164 @@
         "summary": "Get Instance",
         "x-synapse-effects": [
           "read"
+        ]
+      }
+    },
+    "/v1/llm-keys": {
+      "get": {
+        "description": "The learner's saved keys: metadata only.",
+        "operationId": "list_keys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/KeyOut"
+                  },
+                  "title": "Response List Keys",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List Keys",
+        "x-synapse-effects": [
+          "read"
+        ]
+      }
+    },
+    "/v1/llm-keys/{provider}": {
+      "delete": {
+        "description": "Delete the learner's key for `provider`. 404 when there is none. Needs the CSRF header.",
+        "operationId": "delete_key",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "const": "anthropic",
+              "title": "Provider",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Delete Key",
+        "x-synapse-effects": [
+          "write"
+        ]
+      },
+      "put": {
+        "description": "Save the learner's key for `provider`, replacing an earlier one. The response never holds\nthe key. Needs the `X-Synapse-CSRF` header.",
+        "operationId": "save_key",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "const": "anthropic",
+              "title": "Provider",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeySave"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Save Key",
+        "x-synapse-effects": [
+          "write"
         ]
       }
     },
