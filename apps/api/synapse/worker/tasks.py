@@ -55,7 +55,7 @@ DELETION_RETRY = {
 def register(app: Celery) -> None:
     """Attach the tasks to `app`."""
 
-    @app.task(bind=True, name=MAP_BUILD_TASK, **RETRY)
+    @app.task(shared=False, bind=True, name=MAP_BUILD_TASK, **RETRY)
     def map_build(self: Task, build_id: str) -> str:
         runtime = get_runtime()
 
@@ -66,7 +66,7 @@ def register(app: Celery) -> None:
 
         return runtime.run(work())
 
-    @app.task(bind=True, name=QUESTION_FILL_TASK, **RETRY)
+    @app.task(shared=False, bind=True, name=QUESTION_FILL_TASK, **RETRY)
     def question_fill(self: Task, fill_id: str) -> str:
         runtime = get_runtime()
 
@@ -77,7 +77,7 @@ def register(app: Celery) -> None:
 
         return runtime.run(work())
 
-    @app.task(bind=True, name=DELETION_TASK, **DELETION_RETRY)
+    @app.task(shared=False, bind=True, name=DELETION_TASK, **DELETION_RETRY)
     def delete_account(self: Task, user_id: str) -> str:
         runtime = get_runtime()
 
@@ -92,7 +92,7 @@ def register(app: Celery) -> None:
 
     # Only infrastructure failures retry here. A model that cannot be used is put back on the row
     # (growing delay, row-driven), and the sweeper sends the row again when it is due.
-    @app.task(bind=True, name=EXTRACTION_TASK, **RETRY)
+    @app.task(shared=False, bind=True, name=EXTRACTION_TASK, **RETRY)
     def memory_extract(self: Task, extraction_id: str) -> str:
         runtime = get_runtime()
 
@@ -107,7 +107,7 @@ def register(app: Celery) -> None:
 
     # The archive job decides when to retry (its countdowns, from the row's attempt count); the
     # task only sends the retry it is given, and fails the row itself when the attempts run out.
-    @app.task(bind=True, name=EXPORT_TASK, max_retries=len(RETRY_COUNTDOWNS) + 1)
+    @app.task(shared=False, bind=True, name=EXPORT_TASK, max_retries=len(RETRY_COUNTDOWNS) + 1)
     def build_export(self: Task, export_id: str) -> str:
         runtime = get_runtime()
 
@@ -124,7 +124,7 @@ def register(app: Celery) -> None:
         return attempt.outcome
 
     # The same shape as the archive job: the reset decides when to retry, from its row.
-    @app.task(bind=True, name=RESET_TASK, max_retries=len(RESET_COUNTDOWNS) + 1)
+    @app.task(shared=False, bind=True, name=RESET_TASK, max_retries=len(RESET_COUNTDOWNS) + 1)
     def reset_memory(self: Task, reset_id: str) -> str:
         runtime = get_runtime()
 
@@ -142,6 +142,7 @@ def register(app: Celery) -> None:
 
     # Nightly, from Beat. A Langfuse error retries with backoff; the rest waits for the next night.
     @app.task(
+        shared=False,
         name=PURGE_TRACES_TASK,
         autoretry_for=(TraceEraseError,),
         retry_backoff=PURGE_RETRY_BACKOFF_SECONDS,
@@ -158,7 +159,7 @@ def register(app: Celery) -> None:
 
         return runtime.run(work()).requested
 
-    @app.task(name=SWEEP_TASK, **RETRY)
+    @app.task(shared=False, name=SWEEP_TASK, **RETRY)
     def sweep() -> int:
         runtime = get_runtime()
 
