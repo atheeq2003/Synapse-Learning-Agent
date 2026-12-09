@@ -14,6 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from synapse.graph.core.dedup import name_key
+from synapse.learning import config as mastery_config
 from synapse.learning import repository, service
 from synapse.learning.core import knowledge
 from synapse.learning.core.knowledge import State
@@ -204,7 +205,9 @@ def test_events_store_the_versions_they_were_scored_under(api: Api, database: Db
     row = api.owner(
         "SELECT config_version, graph_version FROM evidence_events WHERE user_id = :u", u=a.id
     )[0]
-    assert tuple(row) == (knowledge.CONFIG_VERSION, service.GRAPH_VERSION)
+    assert row[0] == mastery_config.current().version
+    stored = api.owner("SELECT count(*) FROM graph_snapshots WHERE graph_version = :v", v=row[1])
+    assert stored[0][0] == 1  # the graph version names a stored snapshot of the edges
 
 
 def test_one_users_evidence_never_shows_in_another_users_states(api: Api, database: Db) -> None:

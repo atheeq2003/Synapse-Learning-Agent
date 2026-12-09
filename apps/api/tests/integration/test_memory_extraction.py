@@ -218,8 +218,11 @@ class Rig:
         )
 
     async def states(self, user_id: UUID) -> int:
+        """Known states written. Mastery scores (a row with a score and no state change) are
+        not counted: a chat signal may move a score, never a state."""
         rows = await self.owner(
-            "SELECT count(*) AS n FROM knowledge_states WHERE user_id = :u", u=user_id
+            "SELECT count(*) AS n FROM knowledge_states WHERE user_id = :u AND state = 'known'",
+            u=user_id,
         )
         return int(rows[0].n)
 

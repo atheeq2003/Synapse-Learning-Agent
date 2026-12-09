@@ -205,3 +205,15 @@ def test_delete_user_database_failure_hides_its_text(
     captured = capsys.readouterr()
     assert captured.err.splitlines() == ["Delete failed: ConnectionRefusedError."]
     assert "canary" not in captured.err + captured.out
+
+
+def test_rescore_takes_repeated_concept_ids_and_none_means_everyone() -> None:
+    from uuid import UUID
+
+    from synapse.cli.main import _parser
+
+    scoped = _parser().parse_args(
+        ["rescore", "--concept", str(UUID(int=1)), "--concept", str(UUID(int=2))]
+    )
+    assert scoped.concept == [UUID(int=1), UUID(int=2)]
+    assert _parser().parse_args(["rescore"]).concept is None
