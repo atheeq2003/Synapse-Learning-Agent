@@ -39,6 +39,12 @@ const BY_CODE: Record<string, string> = {
   message_not_finished: "That reply is not finished yet.",
   unknown_block: "That analogy is no longer in the message.",
   idempotency_key_in_use: "That rating could not be saved. Try again.",
+  byo_key_format: "That does not look like a provider key. Check it and try again.",
+  byo_keys_unavailable: "Saving your own LLM key is not set up on this instance.",
+  byo_key_invalid: "Your Anthropic key was rejected by the provider. Check it and save it again.",
+  byo_key_out_of_credit: "Your Anthropic key has no credit left. Add credit or use another key.",
+  byo_key_unreadable: "Your saved Anthropic key could not be read. Delete it and save it again.",
+  byo_key_unavailable: "Your Anthropic key cannot be used on this instance right now. Try again later.",
 };
 
 /** A short message with optional actions, for the toast host. */

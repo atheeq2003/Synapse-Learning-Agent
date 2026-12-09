@@ -40,7 +40,9 @@ async def test_the_api_lifespan_flushes_when_it_ends(
     recorder = FakeRecorder()
     built: list[Any] = []
 
-    def build(settings: Any, prompts: Any = None, budget: Any = None) -> LlmGateway:
+    def build(
+        settings: Any, prompts: Any = None, budget: Any = None, keys: Any = None
+    ) -> LlmGateway:
         built.append(budget)
         return make_gateway(tmp_path, recorder)
 
@@ -57,7 +59,9 @@ def test_the_worker_runtime_flushes_on_shutdown(env: pytest.MonkeyPatch, tmp_pat
     recorder = FakeRecorder()
     built: list[LlmGateway] = []
 
-    def build(settings: Any, prompts: Any = None, budget: Any = None) -> LlmGateway:
+    def build(
+        settings: Any, prompts: Any = None, budget: Any = None, keys: Any = None
+    ) -> LlmGateway:
         built.append(make_gateway(tmp_path, recorder))
         return built[-1]
 

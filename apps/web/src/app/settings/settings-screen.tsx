@@ -29,6 +29,13 @@ export function SettingsScreen() {
             Sessions
           </Link>
         </li>
+        {instance?.flags.byo_keys === true ? (
+          <li>
+            <Link href="/settings/llm-key" className="text-primary underline-offset-4 hover:underline">
+              LLM key
+            </Link>
+          </li>
+        ) : null}
         <li>
           <Link href="/settings/delete-account" className="text-primary underline-offset-4 hover:underline">
             Delete account

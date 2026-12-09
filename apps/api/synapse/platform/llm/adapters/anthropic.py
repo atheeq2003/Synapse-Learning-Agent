@@ -81,6 +81,10 @@ def _translate(error: anthropic.APIError) -> LlmProviderError:
         status = error.status_code
         if status in (401, 403):
             return LlmProviderError("auth")
+        # Out of credit: the provider answers 402, or a 400 whose text says so. The text is read
+        # here only to classify it; it is never kept or passed on.
+        if status == 402 or (status == 400 and "credit" in str(error).lower()):
+            return LlmProviderError("out_of_credit")
         if status == 429:
             return LlmProviderError("rate_limited")
         if status >= 500:

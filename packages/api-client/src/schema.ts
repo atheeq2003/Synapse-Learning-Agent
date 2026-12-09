@@ -373,6 +373,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/llm-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Keys
+         * @description The learner's saved keys: metadata only.
+         */
+        get: operations["list_keys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/llm-keys/{provider}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save Key
+         * @description Save the learner's key for `provider`, replacing an earlier one. The response never holds
+         *     the key. Needs the `X-Synapse-CSRF` header.
+         */
+        put: operations["save_key"];
+        post?: never;
+        /**
+         * Delete Key
+         * @description Delete the learner's key for `provider`. 404 when there is none. Needs the CSRF header.
+         */
+        delete: operations["delete_key"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me": {
         parameters: {
             query?: never;
@@ -1090,6 +1135,32 @@ export interface components {
             reminders: boolean;
             /** Require Email Confirmation */
             require_email_confirmation: boolean;
+        };
+        /**
+         * KeyOut
+         * @description Metadata of a saved key. There is no field that could hold the key itself.
+         */
+        KeyOut: {
+            /**
+             * Added On
+             * Format: date
+             */
+            added_on: string;
+            /** Last Four */
+            last_four: string;
+            /** Provider */
+            provider: string;
+        };
+        /**
+         * KeySave
+         * @description `api_key` is the key as the learner typed it. `idempotency_key` makes a retry safe: the same
+         *     key sent again returns the saved key and stores nothing new.
+         */
+        KeySave: {
+            /** Api Key */
+            api_key: string;
+            /** Idempotency Key */
+            idempotency_key: string;
         };
         /** MapDone */
         MapDone: {
@@ -2520,6 +2591,105 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Instance"];
                 };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_keys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyOut"][];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    save_key: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The value of the `synapse_csrf` cookie. */
+                "X-Synapse-CSRF": string;
+            };
+            path: {
+                provider: "anthropic";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeySave"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyOut"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_key: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The value of the `synapse_csrf` cookie. */
+                "X-Synapse-CSRF": string;
+            };
+            path: {
+                provider: "anthropic";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Problem (RFC 9457 problem+json) */
             default: {

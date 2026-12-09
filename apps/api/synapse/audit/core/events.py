@@ -20,6 +20,9 @@ class EventType(StrEnum):
     EXPORT_REQUESTED = "export_requested"  # a learner asked for an archive of their memory
     EXPORT_DOWNLOADED = "export_downloaded"  # a learner opened an archive's download link
     MEMORY_RESET = "memory_reset"  # a learner's memory was wiped (written by the reset job)
+    BYO_KEY_SAVED = "byo_key_saved"  # a learner saved their own provider key (no key in the row)
+    BYO_KEY_FIRST_USED = "byo_key_first_used"  # the first call that used that key
+    BYO_KEY_DELETED = "byo_key_deleted"
 
 
 class Result(StrEnum):

@@ -38,6 +38,7 @@ export type MemoryNotes = components["schemas"]["MemoryNotes"];
 export type NotesDeleted = components["schemas"]["NotesDeleted"];
 export type ExportStatus = components["schemas"]["ExportStatus"];
 export type ResetStatus = components["schemas"]["ResetStatus"];
+export type LearnerKey = components["schemas"]["KeyOut"];
 export type OAuthProvider = Instance["oauth_providers"][number];
 
 export const CSRF_COOKIE = "synapse_csrf";
@@ -394,6 +395,30 @@ export function createWebApi(options: WebApiOptions = {}) {
       toResult<MemoryNotes>(
         client.GET("/v1/memory/concepts/{concept_id}/notes", {
           params: { path: { concept_id: conceptId } },
+        }),
+      ),
+    /** The learner's saved provider keys: metadata only, never the key. */
+    llmKeys: () =>
+      toResult<LearnerKey[]>(client.GET("/v1/llm-keys")),
+    /** Save the learner's key for a provider, replacing an earlier one. The key is sent once. */
+    saveLlmKey: (provider: string, apiKey: string, idempotencyKey: string) =>
+      toResult<LearnerKey>(
+        client.PUT("/v1/llm-keys/{provider}", {
+          params: {
+            path: { provider: provider as "anthropic" },
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
+          body: { api_key: apiKey, idempotency_key: idempotencyKey },
+        }),
+      ),
+    /** Delete the learner's saved key for a provider. */
+    deleteLlmKey: (provider: string) =>
+      toResult<unknown>(
+        client.DELETE("/v1/llm-keys/{provider}", {
+          params: {
+            path: { provider: provider as "anthropic" },
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
         }),
       ),
     /** Delete one memory note: the tutor no longer uses it. A repeat changes nothing. */

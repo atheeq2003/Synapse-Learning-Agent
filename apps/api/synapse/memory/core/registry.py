@@ -44,6 +44,9 @@ ENTRIES: Final[tuple[Entry, ...]] = (
     Entry("knowledge_states", "user_id", 90, "knowledge_states", reset_clears=True),
     Entry("user_topics", "user_id", 100, "topics"),
     Entry("questions", "owner_user_id", 110, None),
+    # A learner's own provider key (encrypted). Never exported and never cleared by a reset: it
+    # goes only with the account.
+    Entry("byo_keys", "user_id", 115, None),
     Entry("budget_ledger", "user_id", 120, None),
     Entry("budget_accounts", "user_id", 130, None),
     Entry("budget_map_allowance", "user_id", 140, None),

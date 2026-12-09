@@ -16,6 +16,8 @@ from redis.asyncio import Redis
 
 from synapse.budget.config import load_budget_config
 from synapse.budget.service import Budgeter
+from synapse.byo_keys.cipher import cipher_from_settings
+from synapse.byo_keys.port import learner_keys_for
 from synapse.graph.core.events import EVENT_MODELS
 from synapse.graph.mapstream import READ_TIMEOUT_SECONDS, MapStreamer
 from synapse.graph.service import ConceptWriter
@@ -72,7 +74,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         else None
     )
     app.state.content_database = content_db
-    app.state.gateway = build_gateway(settings, budget=app.state.budget)
+    # A learner's own key: the cipher (None until KEY_ENCRYPTION_KEY is set) and the gateway's port.
+    app.state.byo_cipher = cipher_from_settings(settings)
+    app.state.gateway = build_gateway(
+        settings,
+        budget=app.state.budget,
+        keys=learner_keys_for(settings, database, app.state.byo_cipher, lambda: datetime.now(UTC)),
+    )
     app.state.concepts = (
         ConceptWriter(
             content_db,

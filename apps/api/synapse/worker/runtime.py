@@ -21,6 +21,8 @@ from sqlalchemy.exc import OperationalError
 from synapse.budget import service as budget_service
 from synapse.budget.config import load_budget_config
 from synapse.budget.service import Budgeter
+from synapse.byo_keys.cipher import cipher_from_settings
+from synapse.byo_keys.port import learner_keys_for
 from synapse.graph.mapbuild import MapBuilder, sweep_expired
 from synapse.graph.service import ConceptWriter
 from synapse.learning.grading import sweep_pending
@@ -108,7 +110,12 @@ class Runtime:
             load_budget_config(settings.budgets_file) if settings.flags().budgets else None
         )
         budget = Budgeter(database, budget_config, _now) if budget_config is not None else None
-        gateway = build_gateway(settings, budget=budget)
+        byo_cipher = cipher_from_settings(settings)
+        gateway = build_gateway(
+            settings,
+            budget=budget,
+            keys=learner_keys_for(settings, database, byo_cipher, _now),
+        )
         concepts = ConceptWriter(
             content_db, FastEmbedder(settings.embedding_cache_dir), gateway, _now
         )

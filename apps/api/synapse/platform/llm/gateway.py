@@ -19,7 +19,7 @@ import asyncio
 import json
 import re
 import time
-from collections.abc import AsyncGenerator, Mapping, Sequence
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Final
@@ -28,7 +28,7 @@ from uuid import UUID
 import structlog
 from opentelemetry import trace
 from opentelemetry.trace import StatusCode
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, SecretStr, ValidationError
 
 from synapse.platform.llm.adapters.anthropic import AnthropicAdapter
 from synapse.platform.llm.adapters.base import Adapter, Chunk, LlmRequest, Message, Usage
@@ -39,10 +39,12 @@ from synapse.platform.llm.cost import cost_micro_usd
 from synapse.platform.llm.errors import (
     LlmConfigError,
     LlmError,
+    LlmKeyError,
     LlmOutputInvalid,
     LlmPromptError,
     LlmProviderError,
 )
+from synapse.platform.llm.keys import KeyPort, LearnerKey
 from synapse.platform.llm.langfuse import CallInfo, CallResult, Recorder, build_recorder
 from synapse.platform.llm.prompts import Prompt, PromptStore
 from synapse.platform.settings import Settings
@@ -51,6 +53,8 @@ log = structlog.get_logger("synapse.platform.llm")
 tracer = trace.get_tracer("synapse.platform.llm")
 
 FENCE: Final = re.compile(r"^```(?:json)?\s*\n(?P<body>.*?)\n```\s*$", re.DOTALL)
+# Providers a learner may bring a key for. Only calls on these providers look a key up.
+LEARNER_PROVIDERS: Final = frozenset({"anthropic"})
 
 
 @dataclass(frozen=True)
@@ -62,6 +66,8 @@ class LlmResult:
     model: str
     usage: Usage
     cost_micro_usd: int
+    # True when the call used the learner's own key: no budget rows, and the result is theirs.
+    learner_key: bool = False
 
 
 @dataclass(frozen=True)
@@ -91,9 +97,11 @@ class _Call:
         request: LlmRequest,
         user_ref: str | None,
         reservation: Reservation | None = None,
+        learner: bool = False,
     ) -> None:
         self.gateway = gateway
         self.reservation = reservation
+        self.learner = learner
         self.final_cost: int | None = None
         self.prompt = prompt
         self.role = role
@@ -128,7 +136,7 @@ class _Call:
         cost = self._cost(usage)
         assert cost is not None  # noqa: S101 - usage is set, so cost is too
         self._finish("ok", None, usage, cost, text)
-        return LlmResult(text, self.prompt.id, self.model, usage, cost)
+        return LlmResult(text, self.prompt.id, self.model, usage, cost, self.learner)
 
     async def close_budget(self) -> None:
         """Settle the cost the generation recorded, or release the hold when there is none. A
@@ -157,6 +165,9 @@ class _Call:
             error = LlmProviderError("timeout")  # the deadline, or a provider's own timeout
         if usage is None and isinstance(error, LlmProviderError):
             usage = error.usage  # answered and billed, but unusable
+        # The learner's key failed: name the key's problem. Never fall back to another key.
+        if self.learner and isinstance(error, LlmProviderError) and error.detail in _KEY_REASONS:
+            error = LlmKeyError(_KEY_REASONS[error.detail], self.provider)
         if isinstance(error, LlmError):
             code = str(error)
         elif isinstance(error, asyncio.CancelledError | GeneratorExit):
@@ -212,6 +223,7 @@ class _Call:
             role=self.role,
             provider=self.provider,
             model=self.model,
+            learner_key=self.learner,
             outcome=outcome,
             error_code=code,
             input_tokens=usage.input_tokens if usage else None,
@@ -232,6 +244,8 @@ class LlmGateway:
         trace_text: bool,
         budget: BudgetPort | None = None,
         deadline_seconds: float | None = None,
+        keys: KeyPort | None = None,
+        learner_adapter: Callable[[SecretStr], Adapter] = AnthropicAdapter,
     ) -> None:
         self.deadline_seconds = deadline_seconds
         self.config = config
@@ -240,6 +254,8 @@ class LlmGateway:
         self.recorder = recorder
         self.trace_text = trace_text
         self.budget = budget
+        self.keys = keys
+        self.learner_adapter = learner_adapter
 
     async def flush(self) -> None:
         """Send what the recorder still holds. Call it as the process ends; it never raises."""
@@ -374,9 +390,18 @@ class LlmGateway:
         prompt = self.prompts.get(prompt_id)
         chosen = role or prompt.meta.role
         spec = self.config.spec(chosen)
-        adapter = self.adapters.get(spec.provider)
-        if adapter is None:
-            raise LlmConfigError(f"provider {spec.provider} is not set up")
+        # A learner's own key, when they have one for this provider, replaces the instance key for
+        # this call only. It is not a fallback: a failing learner key fails the call.
+        learner: LearnerKey | None = None
+        if self.keys is not None and user_id is not None and spec.provider in LEARNER_PROVIDERS:
+            learner = await self.keys.resolve(user_id, spec.provider)
+        if learner is not None:
+            adapter: Adapter = self.learner_adapter(learner.api_key)
+        else:
+            found = self.adapters.get(spec.provider)
+            if found is None:
+                raise LlmConfigError(f"provider {spec.provider} is not set up")
+            adapter = found
         text = prompt.render(dict(variables or {}))
         request = LlmRequest(
             model=spec.model,
@@ -386,7 +411,8 @@ class LlmGateway:
             prompt_id=prompt.id,
         )
         reservation = None
-        if self.budget is not None:
+        # A learner's call is not budgeted and is not stopped by the instance breaker: no rows.
+        if self.budget is not None and learner is None:
             price = self.config.price(spec.model)
             reservation = await self.budget.reserve(
                 INSTANCE_ACCOUNT if user_id is None else user_id,
@@ -401,9 +427,21 @@ class LlmGateway:
                 ),
             )
         call = _Call(
-            self, prompt, chosen, spec.provider, spec.model, request, user_ref, reservation
+            self,
+            prompt,
+            chosen,
+            spec.provider,
+            spec.model,
+            request,
+            user_ref,
+            reservation,
+            learner=learner is not None,
         )
         return call, adapter
+
+
+# Provider reasons that mean the learner's key is the problem, and the key error each one becomes.
+_KEY_REASONS: Final[Mapping[str, str]] = {"auth": "invalid", "out_of_credit": "out_of_credit"}
 
 
 def _parse[T: BaseModel](model: type[T], text: str) -> T:
@@ -450,7 +488,10 @@ def _input_text(request: LlmRequest) -> str:
 
 
 def build_gateway(
-    settings: Settings, prompts: PromptStore | None = None, budget: BudgetPort | None = None
+    settings: Settings,
+    prompts: PromptStore | None = None,
+    budget: BudgetPort | None = None,
+    keys: KeyPort | None = None,
 ) -> LlmGateway:
     """The gateway for this process: real adapters for the keys that are set, plus `fixture`."""
     adapters: dict[Provider, Adapter] = {"fixture": FixtureAdapter()}
@@ -464,4 +505,5 @@ def build_gateway(
         trace_text=settings.llm_text_traced(),
         budget=budget,
         deadline_seconds=settings.llm_call_deadline_seconds,
+        keys=keys,
     )
