@@ -1,6 +1,7 @@
 """Learner keys: save, list, delete, and the one read the gateway makes. The caller owns the
 transaction (a learner's `user_tx`); row-level security limits every statement to that learner."""
 
+import hmac
 from dataclasses import dataclass
 from datetime import date, datetime
 
@@ -10,7 +11,11 @@ from synapse.byo_keys import repository
 from synapse.byo_keys.cipher import KeyCipher
 from synapse.byo_keys.core import rules
 from synapse.byo_keys.core.seal import KeyUnreadableError, KeyVersionUnknownError, Sealed
-from synapse.byo_keys.errors import ByoKeyFormatError, ByoKeysUnavailableError
+from synapse.byo_keys.errors import (
+    ByoKeyFormatError,
+    ByoKeysUnavailableError,
+    RequestKeyInUseError,
+)
 from synapse.errors import NotFoundError
 from synapse.platform.db import UnitOfWork
 from synapse.platform.ids import new_id
@@ -48,6 +53,14 @@ async def save(
     user_id = uow.scope.user_id
     existing = await repository.one(uow.session, user_id, provider)
     if existing is not None and existing.saved_request_key == request_key:
+        # A retry of the same save: it must be the same key, or the request id was misused and
+        # the learner would believe a key is saved that is not. Compare inside the cipher only.
+        saved = cipher.open(
+            Sealed(existing.key_version, existing.nonce, existing.ciphertext),
+            rules.associated_data(str(user_id), provider),
+        )
+        if not hmac.compare_digest(saved, raw_key.strip()):
+            raise RequestKeyInUseError()
         return _meta(provider, existing.last_four, existing.created_at)
     sealed = cipher.seal(raw_key.strip(), rules.associated_data(str(user_id), provider))
     last_four = rules.last_four(raw_key)

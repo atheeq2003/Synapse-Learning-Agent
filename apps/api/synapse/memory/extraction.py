@@ -29,7 +29,7 @@ from synapse.memory.core import extraction as rules
 from synapse.memory.core.extraction import Extraction, Turn
 from synapse.platform.db import Database, SchedDatabase, UnitOfWork
 from synapse.platform.ids import new_id
-from synapse.platform.llm.errors import LlmOutputInvalid, LlmProviderError
+from synapse.platform.llm.errors import LlmKeyError, LlmOutputInvalid, LlmProviderError
 from synapse.platform.llm.gateway import LlmGateway
 from synapse.platform.telemetry import metrics
 from synapse.tutor import service as tutor
@@ -43,6 +43,7 @@ SWEEP_BATCH: Final = 50
 _CANNOT_EXTRACT: Final = (
     LlmProviderError,
     LlmOutputInvalid,
+    LlmKeyError,  # a learner's own key that is invalid, out of credit or unreadable
     BudgetExceededError,
     BreakerOpenError,
 )
@@ -195,6 +196,20 @@ async def _claim(uow: UnitOfWork, extraction_id: UUID, now: datetime) -> _Work |
     )
     snapshot = await tutor.thread_snapshot(uow, claimed.thread_id, claimed.last_message_id)
     if snapshot is None:
+        # The message this row points at is gone: nothing can be extracted, so settle the row
+        # instead of leaving it to come back at every lease.
+        await rows.settle(
+            uow.session,
+            user_id,
+            extraction_id,
+            status="failed",
+            error_code="thread_missing",
+            notes_count=None,
+            prompt_id=None,
+            model=None,
+            now=now,
+        )
+        log.warning("extraction_failed", reason="thread_missing", attempts=claimed.attempts)
         return None
     words = await graph.concept_words(uow.session, snapshot.concept_id)
     conversation = rules.transcript([Turn(role, content) for role, content in turns])

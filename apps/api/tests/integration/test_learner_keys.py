@@ -82,6 +82,20 @@ def test_a_retry_with_the_same_idempotency_key_writes_nothing(api: Api) -> None:
     assert audit_count(api, user, "byo_key_saved") == 1
 
 
+def test_a_request_id_reused_for_a_different_key_is_refused_and_stores_nothing(
+    api: Api,
+) -> None:
+    user = Harness(api).user(confirm=True)
+    idem = uuid4().hex
+    assert save(api, user, idem=idem).status_code == 200
+    other = "sk-ant-fake-other-key-1111111111"  # gitleaks:allow (fake test key)
+    refused = save(api, user, key=other, idem=idem)
+    assert refused.status_code == 409
+    assert other not in refused.text and FAKE_KEY not in refused.text
+    listed = api.client.get("/v1/llm-keys", headers=user.headers())
+    assert [row["last_four"] for row in listed.json()] == ["0000"]
+
+
 def test_each_save_is_audited_with_no_personal_data(api: Api) -> None:
     user = Harness(api).user(confirm=True)
     save(api, user)

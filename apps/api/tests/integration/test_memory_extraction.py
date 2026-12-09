@@ -23,9 +23,9 @@ from synapse.memory.storage import LocalStore
 from synapse.platform.db import Database, MaintDatabase, SchedDatabase
 from synapse.platform.llm.adapters.base import Completion, LlmRequest
 from synapse.platform.llm.adapters.fixture import FixtureAdapter
-from synapse.platform.llm.errors import LlmProviderError
+from synapse.platform.llm.errors import LlmKeyError, LlmProviderError
 from synapse.platform.llm.prompts import DEFAULT_ROOT
-from synapse.platform.telemetry import metrics
+from synapse.platform.telemetry import configure_telemetry, metrics
 from tests.integration.conftest import EXPORT_DIR, Stack
 from tests.integration.test_map_stream import vector
 from tests.llm import FakeRecorder, gateway
@@ -67,6 +67,13 @@ class Extractor(FixtureAdapter):
 class RefusingGateway:
     async def structured(self, *args: Any, **kwargs: Any) -> Any:
         raise BudgetExceededError
+
+
+class KeyRefusingGateway:
+    """The learner's own key is invalid: the same wait-and-count rule as a provider error."""
+
+    async def structured(self, *args: Any, **kwargs: Any) -> Any:
+        raise LlmKeyError("invalid", "anthropic")
 
 
 @dataclass
@@ -178,7 +185,11 @@ class Rig:
         )
 
     async def run(self, row_id: UUID, adapter: Any, now: datetime) -> extraction.Outcome:
-        llm: Any = adapter if isinstance(adapter, RefusingGateway) else self.llm(adapter)
+        llm: Any = (
+            adapter
+            if isinstance(adapter, RefusingGateway | KeyRefusingGateway)
+            else self.llm(adapter)
+        )
         return await extraction.run(
             sched_db=self.sched,
             database=self.app,
@@ -216,6 +227,8 @@ class Rig:
 @pytest.fixture
 async def rig(stack: Stack, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Rig]:
     the_rig = Rig(stack, Database(stack.app_url), SchedDatabase(stack.sched_url))
+    # The reset logs under the learner's ref, which needs telemetry set up; no app does it here.
+    configure_telemetry(stack.settings())
     # The sweeper reads every waiting row, so rows other tests left (their clocks differ) must go.
     await the_rig.owner("DELETE FROM memory_extractions WHERE status = 'pending'")
     monkeypatch.setattr(metrics, "set_jobs_age", the_rig.ages.append)
@@ -367,6 +380,26 @@ async def test_a_provider_error_or_spent_budget_waits_with_a_growing_delay(rig: 
     adapter.down = False
     assert await rig.run(row.id, adapter, second.next_attempt_at) == "done"
     assert (await rig.rows_of(user))[0].status == "done"
+
+
+async def test_a_learners_bad_key_counts_as_a_failed_try_and_is_given_up(rig: Rig) -> None:
+    user, *_ = await quiet_learner(rig)
+    await rig.sweep()
+    (row,) = await rig.rows_of(user)
+    now = T0 + QUIET * 2
+    assert await rig.run(row.id, KeyRefusingGateway(), now) == "retry"
+    waiting = (await rig.rows_of(user))[0]
+    assert (waiting.status, waiting.attempts) == ("pending", 1)
+    assert waiting.error_code == LlmKeyError.code
+    assert waiting.next_attempt_at == now + timedelta(seconds=rules.retry_delay_seconds(2))
+    for _ in range(rules.MAX_ATTEMPTS - 2):
+        (row,) = await rig.rows_of(user)
+        assert await rig.run(row.id, KeyRefusingGateway(), row.next_attempt_at) == "retry"
+    (row,) = await rig.rows_of(user)
+    assert await rig.run(row.id, KeyRefusingGateway(), row.next_attempt_at) == "failed"
+    failed = (await rig.rows_of(user))[0]
+    assert (failed.status, failed.error_code) == ("failed", LlmKeyError.code)
+    assert await rig.entries(user) == [] and await rig.events(user) == []
 
 
 async def test_a_failing_row_ages_in_the_metric_and_is_given_up_after_the_last_try(
