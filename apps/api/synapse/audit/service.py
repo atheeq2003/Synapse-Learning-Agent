@@ -4,17 +4,20 @@
 and a keyed hash of the client IP: never an email, a raw IP, a user agent or any text.
 """
 
+from dataclasses import dataclass
 from datetime import datetime
+from uuid import UUID
 
 from opentelemetry import trace
 
 from synapse.audit import repository
+from synapse.audit.core import access_log
 from synapse.audit.core.events import Actor, EventType, Result
 from synapse.platform.db import MaintUnitOfWork, UnitOfWork
 from synapse.platform.ids import new_id
 
 # The event vocabulary is part of this module's public surface, so callers import it from here.
-__all__ = ["Actor", "EventType", "Result", "record"]
+__all__ = ["Actor", "EventInfo", "EventPage", "EventType", "Result", "list_events", "record"]
 
 tracer = trace.get_tracer("synapse.audit")
 
@@ -39,3 +42,46 @@ async def record(
             result=result,
             ip_hash=ip_hash,
         )
+
+
+@dataclass(frozen=True, slots=True)
+class EventInfo:
+    """One audit entry as its owner sees it. Nothing else of the row leaves this module."""
+
+    id: UUID
+    occurred_at: datetime
+    event_type: str
+    result: str
+
+
+@dataclass(frozen=True, slots=True)
+class EventPage:
+    items: list[EventInfo]
+    next_cursor: str | None
+
+
+async def list_events(uow: UnitOfWork, *, cursor: str | None, limit: int) -> EventPage:
+    """The caller's own events, newest first, one page after `cursor`. Read only.
+
+    A cursor this module did not make raises `ValueError`.
+    """
+    with tracer.start_as_current_span("audit.list_events"):
+        after = None
+        if cursor is not None:
+            decoded = access_log.decode_cursor(cursor)
+            if decoded is None:
+                raise ValueError("not a cursor")
+            after = (decoded.occurred_at, decoded.event_id)
+        rows = await repository.list_events(
+            uow.session, user_id=uow.scope.user_id, after=after, limit=limit + 1
+        )
+        page = rows[:limit]
+        items = [
+            EventInfo(id=event_id, occurred_at=occurred_at, event_type=kind, result=outcome)
+            for event_id, occurred_at, kind, outcome in page
+        ]
+        next_cursor = None
+        if len(rows) > limit:
+            last_id, last_at, _, _ = page[-1]
+            next_cursor = access_log.encode_cursor(access_log.Cursor(last_at, last_id))
+        return EventPage(items=items, next_cursor=next_cursor)

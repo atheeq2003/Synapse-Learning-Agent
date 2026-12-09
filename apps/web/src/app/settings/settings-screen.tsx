@@ -29,6 +29,11 @@ export function SettingsScreen() {
             Sessions
           </Link>
         </li>
+        <li>
+          <Link href="/settings/access-log" className="text-primary underline-offset-4 hover:underline">
+            Access log
+          </Link>
+        </li>
         {instance?.flags.byo_keys === true ? (
           <li>
             <Link href="/settings/llm-key" className="text-primary underline-offset-4 hover:underline">

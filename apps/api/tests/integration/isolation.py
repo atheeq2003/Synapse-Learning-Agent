@@ -447,6 +447,7 @@ REGISTRY: Final[dict[Key, Kind]] = {
     ("POST", "/v1/auth/sign-out"): OwnOnly(204),
     ("POST", "/v1/me/deletion"): OwnOnly(202, {"confirm": "delete"}),
     ("GET", "/v1/sessions"): OwnOnly(200),
+    ("GET", "/v1/audit/events"): OwnOnly(200),
     ("GET", "/v1/usage"): OwnOnly(200),
     ("GET", "/v1/topics"): OwnOnly(200),
     ("GET", "/v1/memory"): OwnOnly(200),

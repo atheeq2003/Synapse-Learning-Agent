@@ -16,6 +16,8 @@ export type Instance = components["schemas"]["Instance"];
 export type Me = components["schemas"]["Me"];
 export type SessionItem = components["schemas"]["SessionItem"];
 export type SessionList = components["schemas"]["SessionList"];
+export type AccessLogEvent = components["schemas"]["EventItem"];
+export type AccessLogPage = components["schemas"]["EventList"];
 export type TopicList = components["schemas"]["TopicList"];
 export type TopicListItem = components["schemas"]["TopicListItem"];
 export type StateCounts = components["schemas"]["StateCountsOut"];
@@ -164,6 +166,13 @@ export function createWebApi(options: WebApiOptions = {}) {
     sessions: (cursor?: string | null) =>
       toResult<SessionList>(
         client.GET("/v1/sessions", {
+          params: { query: cursor ? { cursor } : {} },
+        }),
+      ),
+    /** The signed-in user's own security events, newest first. Pass `next_cursor` to go on. */
+    accessLog: (cursor?: string | null) =>
+      toResult<AccessLogPage>(
+        client.GET("/v1/audit/events", {
           params: { query: cursor ? { cursor } : {} },
         }),
       ),
