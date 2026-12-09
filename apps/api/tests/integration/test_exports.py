@@ -212,6 +212,17 @@ def test_request_ready_download_and_audit(api: Api, stack: Stack) -> None:
 
     assert audit_types(stack, user) == ["export_requested", "export_downloaded"]
     assert audit_types(stack, other) == []
+    # The access log shows the same two events to the learner, and nothing of theirs to the other.
+    log = [
+        item["event"]
+        for item in api.client.get("/v1/audit/events", headers=user.headers()).json()["items"]
+    ]
+    assert [event for event in reversed(log) if event.startswith("export_")] == [
+        "export_requested",
+        "export_downloaded",
+    ]
+    other_log = api.client.get("/v1/audit/events", headers=other.headers()).json()["items"]
+    assert not [item for item in other_log if item["event"].startswith("export_")]
 
 
 def test_the_download_of_a_queued_export_is_not_ready(api: Api, stack: Stack) -> None:
