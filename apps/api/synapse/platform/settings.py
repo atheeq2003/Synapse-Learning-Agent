@@ -1,5 +1,6 @@
 """The one settings class. Values come only from environment variables."""
 
+import base64
 import re
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -147,6 +148,9 @@ class Settings(BaseSettings):
     # call when both its keys are set (host empty: Langfuse Cloud). `llm_trace_content` decides
     # whether prompt and response text go to Langfuse: unset, only on the hosted instance.
     anthropic_api_key: SecretStr | None = None
+    # Encrypts learners' own provider keys (AES-256-GCM). 32 random bytes, base64 encoded. Needed
+    # only where `byo_keys` is on; the key-saving routes answer 503 without it.
+    key_encryption_key: SecretStr | None = None
     langfuse_public_key: str | None = None
     langfuse_secret_key: SecretStr | None = Field(default=None, validate_default=True)
     langfuse_host: str | None = None
@@ -332,6 +336,22 @@ class Settings(BaseSettings):
     def _has_address(cls, value: str | None) -> str | None:
         if value is not None and "@" not in value:
             raise PydanticCustomError("email_from", "Must hold an email address")
+        return value
+
+    @field_validator("key_encryption_key")
+    @classmethod
+    def _key_is_32_bytes(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
+        try:
+            raw = base64.b64decode(value.get_secret_value(), validate=True)
+        except ValueError:
+            raw = b""
+        if len(raw) != 32:
+            raise PydanticCustomError(
+                "invalid_key",
+                "KEY_ENCRYPTION_KEY must be 32 random bytes, base64 encoded",
+            )
         return value
 
     @field_validator("web_base_url", "resend_api_key", "email_from")

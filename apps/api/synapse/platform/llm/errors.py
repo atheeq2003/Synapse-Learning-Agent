@@ -46,3 +46,17 @@ class LlmOutputInvalid(LlmError):  # noqa: N818 - the name callers and docs use
     """The model's answer is not valid for the output schema. `detail` lists field paths only."""
 
     code = "llm_output_invalid"
+
+
+class LlmKeyError(LlmError):
+    """A learner's own provider key cannot be used. `reason` is one of `invalid` (the provider
+    refused the key), `out_of_credit` (the key's account has no credit), `unreadable` (it cannot
+    be decrypted) or `unavailable` (this instance has no key to open it with). The message names
+    the provider and the reason, never the key. There is no fallback to the instance key."""
+
+    code = "llm_key"
+
+    def __init__(self, reason: str, provider: str) -> None:
+        self.reason = reason
+        self.provider = provider
+        super().__init__(f"{provider}:{reason}")

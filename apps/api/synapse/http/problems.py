@@ -19,6 +19,7 @@ from pydantic.json_schema import SkipJsonSchema
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from synapse.errors import DomainError, RateLimitedError
+from synapse.platform.llm.errors import LlmKeyError
 from synapse.platform.telemetry import report_exception
 
 PROBLEM_MEDIA_TYPE: Final = "application/problem+json"
@@ -58,6 +59,11 @@ STATUS_BY_CODE: Final[Mapping[str, int]] = {
     "unknown_block": 422,
     "map_build_busy": 503,
     "not_found": 404,
+    "byo_key_format": 422,
+    "byo_keys_unavailable": 503,
+    "byo_key_invalid": 422,
+    "byo_key_out_of_credit": 402,
+    "byo_key_unreadable": 503,
     "method_not_allowed": 405,
     "session_is_current": 409,
     "oauth_email_in_use": 409,
@@ -179,7 +185,38 @@ async def problem_handler(request: Request, exc: Exception) -> JSONResponse:
     return internal_error(request_id)
 
 
+# A learner's own key failed: the status and words name the key, never its value.
+_KEY_STATUS: Final[Mapping[str, int]] = {
+    "invalid": 422,
+    "out_of_credit": 402,
+    "unreadable": 503,
+    "unavailable": 503,
+}
+_KEY_WORDS: Final[Mapping[str, str]] = {
+    "invalid": "was rejected by the provider",
+    "out_of_credit": "has no credit left",
+    "unreadable": "could not be read; save it again",
+    "unavailable": "cannot be used on this instance right now",
+}
+_PROVIDER_NAMES: Final[Mapping[str, str]] = {"anthropic": "Anthropic"}
+
+
+async def llm_key_problem_handler(request: Request, exc: Exception) -> JSONResponse:
+    """A learner's key that cannot be used: a clear problem naming the key. There is no fallback
+    to the instance key, so the learner sees this and decides what to do."""
+    assert isinstance(exc, LlmKeyError)  # noqa: S101 - registered for this class only
+    provider = _PROVIDER_NAMES.get(exc.provider, "Provider")
+    return problem_response(
+        code=f"byo_key_{exc.reason}",
+        status=_KEY_STATUS.get(exc.reason, 503),
+        detail=f"Your {provider} key {_KEY_WORDS.get(exc.reason, 'could not be used')}."
+        " Check it in Settings, LLM key.",
+        request_id=_request_id(request),
+    )
+
+
 def install_problem_handlers(app: FastAPI) -> None:
     """Every error becomes problem+json. Unhandled exceptions get theirs from the middleware."""
     for error_class in (DomainError, StarletteHTTPException, RequestValidationError):
         app.add_exception_handler(error_class, problem_handler)
+    app.add_exception_handler(LlmKeyError, llm_key_problem_handler)

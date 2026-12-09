@@ -10,6 +10,7 @@ from synapse.http.v1 import (
     auth,
     exports,
     instance,
+    llm_keys,
     map_stream,
     me,
     memory,
@@ -47,3 +48,4 @@ router.include_router(threads.router)
 router.include_router(memory.router)
 router.include_router(exports.router)
 router.include_router(resets.router)
+router.include_router(llm_keys.router)
