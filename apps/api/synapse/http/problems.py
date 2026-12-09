@@ -54,6 +54,7 @@ STATUS_BY_CODE: Final[Mapping[str, int]] = {
     "retry_not_possible": 409,
     "message_not_finished": 409,
     "idempotency_key_in_use": 409,
+    "request_key_reused": 409,
     "export_not_ready": 409,
     "export_expired": 410,
     "unknown_block": 422,
