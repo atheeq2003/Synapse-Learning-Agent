@@ -155,6 +155,15 @@ class Settings(BaseSettings):
     langfuse_secret_key: SecretStr | None = Field(default=None, validate_default=True)
     langfuse_host: str | None = None
     llm_trace_content: bool | None = None
+    # Every trace this instance writes is tagged with this name; the nightly purge lists only traces
+    # carrying it, so instances that share a Langfuse project never delete each other's traces.
+    langfuse_environment: str = Field(
+        default="default", min_length=1, max_length=40, pattern=r"^[a-z0-9_-]+$"
+    )
+    # Debug-text purge (ADR 0009). Set true when the Langfuse plan already keeps traces 30 days: the
+    # nightly job then only checks. `langfuse_purge_calls_per_minute` is the plan's call rate.
+    langfuse_retains_30_days: bool = False
+    langfuse_purge_calls_per_minute: int = Field(default=30, ge=1, le=600)
     # Memory exports. `local` keeps archives in a folder (self-host); `s3` stores them in an
     # S3-compatible bucket (Amazon S3, or another endpoint through S3_ENDPOINT_URL). The link secret
     # signs the local download links; it is needed only with `local`.
