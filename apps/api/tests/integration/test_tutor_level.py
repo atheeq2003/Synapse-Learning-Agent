@@ -68,7 +68,7 @@ def topic_on(api: Api, user: User, root: UUID, held: list[UUID], answers: str) -
 def know(api: Api, user: User, concept_id: UUID) -> None:
     api.owner(
         "INSERT INTO knowledge_states (user_id, concept_id, state, config_version, updated_seq,"
-        " updated_at) VALUES (:u, :c, 'known', 1, 1, now())",
+        " updated_at) VALUES (:u, :c, 'known', '1', 1, now())",
         u=user.id,
         c=concept_id,
     )

@@ -212,7 +212,7 @@ def seed(api: Api, user: User) -> None:
     api.owner(
         "INSERT INTO evidence_events (id, user_id, seq, concept_id, kind, passed,"
         " idempotency_key, config_version, graph_version, occurred_at, created_at)"
-        " VALUES (:id, :u, 1, :c, 'check_answer', true, :k, 1, 1, now(), now())",
+        " VALUES (:id, :u, 1, :c, 'check_answer', true, :k, '1', 1, now(), now())",
         id=uuid4(),
         u=uid,
         c=concept,
@@ -220,7 +220,7 @@ def seed(api: Api, user: User) -> None:
     )
     api.owner(
         "INSERT INTO knowledge_states (user_id, concept_id, state, config_version, updated_seq,"
-        " updated_at) VALUES (:u, :c, 'known', 1, 1, now())",
+        " updated_at) VALUES (:u, :c, 'known', '1', 1, now())",
         u=uid,
         c=concept,
     )
