@@ -22,7 +22,7 @@ from synapse.platform.settings import SettingsError, load_settings
 # Obvious fakes: 32 bytes of key material and a made-up provider key.
 MASTER = b"0123456789abcdef0123456789abcdef"
 OTHER_MASTER = b"fedcba9876543210fedcba9876543210"
-FAKE_KEY = "sk-ant-fake-round-trip-key-0000000000"
+FAKE_KEY = "sk-ant-fake-round-trip-key-0000000000"  # gitleaks:allow (fake test key)
 AAD = rules.associated_data("00000000-0000-7000-8000-000000000001", "anthropic")
 OTHER_AAD = rules.associated_data("00000000-0000-7000-8000-000000000002", "anthropic")
 

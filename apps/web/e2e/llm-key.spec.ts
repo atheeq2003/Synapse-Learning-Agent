@@ -7,7 +7,7 @@ import { type Api, expect, INSTANCE, test } from "./fixtures";
 // never sent anywhere real. The stub keeps the saved key in memory, so Save and Delete change
 // what the page reads back, as the API would.
 
-const FAKE_KEY = "sk-ant-FAKE-e2e-not-a-real-key-7777";
+const FAKE_KEY = "sk-ant-FAKE-e2e-not-a-real-key-7777"; // gitleaks:allow (fake test key)
 const LAST_FOUR = "7777";
 const ADDED_ON = "2026-12-09";
 const SAVED_TEXT = new RegExp(`ending in •••• ${LAST_FOUR}, added on ${ADDED_ON}\\.`);

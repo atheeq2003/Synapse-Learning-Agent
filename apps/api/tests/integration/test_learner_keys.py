@@ -24,7 +24,7 @@ from tests.integration.test_identity import Api
 
 pytestmark = pytest.mark.integration
 
-FAKE_KEY = "sk-ant-fake-integration-key-0000000000"
+FAKE_KEY = "sk-ant-fake-integration-key-0000000000"  # gitleaks:allow (fake test key)
 TEST_MASTER = b"0123456789abcdef0123456789abcdef"  # matches LEARNER_KEY_SETTINGS
 
 

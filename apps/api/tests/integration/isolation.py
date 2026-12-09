@@ -408,13 +408,13 @@ def _reset_of_a(api: Api, a: User) -> dict[str, Any]:
 
 # A learner's key for the harness: an obvious fake, never a real credential.
 LEARNER_KEY_BODY: Final = {
-    "api_key": "sk-ant-fake-isolation-key-0000000000",
+    "api_key": "sk-ant-fake-isolation-key-0000000000",  # gitleaks:allow (fake test key)
     "idempotency_key": "isolation-llm-key-save",
 }
 # Learner keys are on in the harness, with a fake 32-byte key-encryption key.
 LEARNER_KEY_SETTINGS: Final = {
     "feature_byo_keys": "true",
-    "key_encryption_key": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+    "key_encryption_key": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",  # gitleaks:allow (fake test key)
 }
 
 

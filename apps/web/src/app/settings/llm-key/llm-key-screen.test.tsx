@@ -26,7 +26,7 @@ import { SettingsScreen } from "../settings-screen";
 import { LlmKeyScreen } from "./llm-key-screen";
 
 // An obvious fake, never a credential.
-const FAKE_KEY = "sk-ant-fake-web-test-key-0000000000";
+const FAKE_KEY = "sk-ant-fake-web-test-key-0000000000"; // gitleaks:allow (fake test key)
 const SAVED: LearnerKey = { provider: "anthropic", last_four: "0000", added_on: "2026-12-09" };
 
 const ok = <T,>(data: T): Result<T> => ({ ok: true, data });

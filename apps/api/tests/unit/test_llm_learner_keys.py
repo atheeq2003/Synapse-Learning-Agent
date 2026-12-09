@@ -23,7 +23,7 @@ from tests.telemetry import LogCapture
 pytestmark = pytest.mark.anyio
 
 # An obvious fake, never a credential. The log scan looks for it.
-FAKE_KEY = "sk-ant-fake-learner-key-canary-0000000000"
+FAKE_KEY = "sk-ant-fake-learner-key-canary-0000000000"  # gitleaks:allow (fake test key)
 REPLY = "a plain answer"
 
 
