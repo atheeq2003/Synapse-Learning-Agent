@@ -33,7 +33,7 @@ from synapse.memory.errors import (
     KeyInUseError,
     TracesRemainError,
 )
-from synapse.memory.storage import ObjectStore
+from synapse.memory.storage import ObjectStore, new_archives, remove_archives
 from synapse.platform.db import MaintDatabase, SchedDatabase, UnitOfWork
 from synapse.platform.ids import new_id
 from synapse.platform.llm.langfuse import TraceEraser
@@ -110,8 +110,7 @@ async def run_deletion(
         # them are deleted with the account, so a retry must still find them here.
         async with maint.maint_tx(user_id) as uow:
             archived = await repository.archive_keys(uow.session, user_id)
-        for key in archived:
-            await store.delete(key, now=now)
+        removed = await remove_archives(store, archived, now=now)
 
         async with maint.maint_tx(user_id) as uow:
             await repository.lock_user(uow.session, user_id)
@@ -124,7 +123,7 @@ async def run_deletion(
             if not rules.leases_ended(newest, now):  # a reply started since the first check
                 raise DeletionWaitError
             # An archive that became ready after its file was removed: finish again on retry.
-            if set(await repository.archive_keys(uow.session, user_id)) - set(archived):
+            if new_archives(await repository.archive_keys(uow.session, user_id), removed):
                 raise DeletionWaitError
             counts = await _delete_everything(uow.session, user_id, ref, state.requested_at, now)
             await audit.record(

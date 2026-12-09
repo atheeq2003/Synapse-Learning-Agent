@@ -45,7 +45,7 @@ from synapse.memory.core import deletion
 from synapse.memory.core import resets as rules
 from synapse.memory.core.registry import RESET_CANCELS, reset_sequence
 from synapse.memory.errors import DeletionNotConfirmedError, ResetWaitError, ResetWrittenError
-from synapse.memory.storage import ObjectStore
+from synapse.memory.storage import ObjectStore, new_archives, remove_archives
 from synapse.platform.db import MaintDatabase, SchedDatabase, UnitOfWork
 from synapse.platform.ids import new_id
 from synapse.platform.telemetry import bind_user
@@ -188,9 +188,7 @@ async def _remove_archives(
     deleted in the reset's transaction; an archive stored after this is caught there."""
     async with maint.maint_tx(owner) as uow:
         keys = await repository.archive_keys(uow.session, owner)
-    for key in keys:
-        await store.delete(key, now=now)
-    return keys
+    return await remove_archives(store, keys, now=now)
 
 
 async def _reset(
@@ -212,7 +210,7 @@ async def _reset(
         newest = await repository.newest_streaming_update(session, owner)
         if not deletion.leases_ended(newest, now):
             raise ResetWaitError
-        if set(await repository.archive_keys(session, owner)) - set(removed):
+        if new_archives(await repository.archive_keys(session, owner), removed):
             raise ResetWrittenError
         if not await rows.mark_done(session, reset_id=reset_id, user_id=owner, now=now):
             return None

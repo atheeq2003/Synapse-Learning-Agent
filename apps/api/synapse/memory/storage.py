@@ -12,6 +12,7 @@ it names the export, not the user.
 import asyncio
 import os
 import re
+from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
 from typing import Final, Protocol
@@ -149,6 +150,21 @@ class LocalStore:
         if not rules.link_valid(self._secret, key, expires, signature, int(now.timestamp())):
             return None
         return path if path.is_file() else None
+
+
+async def remove_archives(store: ObjectStore, keys: Iterable[str], *, now: datetime) -> list[str]:
+    """Delete each archive file and return the keys removed. Account deletion and memory reset
+    both use this, so the removal and the re-check against new archives live in one place."""
+    removed: list[str] = []
+    for key in keys:
+        await store.delete(key, now=now)
+        removed.append(key)
+    return removed
+
+
+def new_archives(current: Iterable[str], removed: Iterable[str]) -> set[str]:
+    """Archive keys that exist now but were not removed: an archive made after the removal."""
+    return set(current) - set(removed)
 
 
 def _needed(value: str | None, name: str) -> str:
