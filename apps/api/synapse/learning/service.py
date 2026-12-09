@@ -12,11 +12,15 @@ from uuid import UUID
 
 import structlog
 from opentelemetry import trace
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from synapse.graph import service as graph
+from synapse.learning import config as mastery_config
 from synapse.learning import fills, grades, repository
 from synapse.learning.core import knowledge, misconceptions, questions
+from synapse.learning.core import mastery as scoring
 from synapse.learning.core.knowledge import State as State
+from synapse.learning.core.mastery import Prerequisites, Rules
 from synapse.learning.core.questions import History, Kind, Level
 from synapse.platform.db import MaintUnitOfWork, UnitOfWork
 from synapse.platform.ids import new_id
@@ -24,8 +28,11 @@ from synapse.platform.ids import new_id
 log = structlog.get_logger("synapse.learning")
 tracer = trace.get_tracer("synapse.learning")
 
-# Bumped when a change to the shared graph means old events need a look. Stored on every event.
-GRAPH_VERSION: Final = 1
+# The graph version of an event is the fingerprint of the prerequisite edges it was scored
+# against (`scoring.graph_fingerprint`): it changes exactly when the shared graph does. Its edges
+# are kept in `graph_snapshots`, so a replay uses the graph each event saw.
+
+Difficulty = Literal["easy", "medium", "hard"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +44,7 @@ class CheckAnswer:
     idempotency_key: str
     occurred_at: datetime
     kind: Literal["check_answer"] = "check_answer"
+    difficulty: Difficulty = "medium"
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +56,7 @@ class ProbeAnswer:
     idempotency_key: str
     occurred_at: datetime
     kind: Literal["probe_answer"] = "probe_answer"
+    difficulty: Difficulty = "medium"
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +69,7 @@ class InferredPass:
     occurred_at: datetime
     passed: Literal[True] = True
     kind: Literal["inferred_pass"] = "inferred_pass"
+    difficulty: Difficulty = "medium"
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +82,7 @@ class SelfReport:
     idempotency_key: str
     occurred_at: datetime
     kind: Literal["self_report"] = "self_report"
+    difficulty: Difficulty = "medium"
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,6 +96,7 @@ class ChatSignal:
     idempotency_key: str
     occurred_at: datetime
     kind: Literal["chat_signal"] = "chat_signal"
+    difficulty: Difficulty = "medium"
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,10 +109,32 @@ class MemoryEdit:
     occurred_at: datetime
     passed: Literal[False] = False
     kind: Literal["memory_edit"] = "memory_edit"
+    difficulty: Difficulty = "medium"
+
+
+@dataclass(frozen=True, slots=True)
+class DownstreamMistake:
+    """A mistake on a concept that depends on its prerequisites: the prerequisites lose mastery
+    through the graph. It is never a pass and changes no Known state under config 0."""
+
+    concept_id: UUID
+    idempotency_key: str
+    occurred_at: datetime
+    passed: Literal[False] = False
+    kind: Literal["downstream_mistake"] = "downstream_mistake"
+    difficulty: Difficulty = "medium"
 
 
 # The other kinds of evidence (explain_back, ...) join this union with the stories that make them.
-EvidenceInput = CheckAnswer | ProbeAnswer | SelfReport | InferredPass | ChatSignal | MemoryEdit
+EvidenceInput = (
+    CheckAnswer
+    | ProbeAnswer
+    | SelfReport
+    | InferredPass
+    | ChatSignal
+    | MemoryEdit
+    | DownstreamMistake
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,16 +145,25 @@ class Recorded:
     newly_unknown: frozenset[UUID] = frozenset()
 
 
-async def record_evidence(uow: UnitOfWork, evidence: EvidenceInput, *, now: datetime) -> Recorded:
-    """Add one event to the user's log and update their states, in the caller's transaction.
+async def record_evidence(
+    uow: UnitOfWork,
+    evidence: EvidenceInput,
+    *,
+    now: datetime,
+    rules: Rules | None = None,
+) -> Recorded:
+    """Add one event to the user's log and update their scores and states, in the caller's
+    transaction. `rules` defaults to `config/mastery.yaml`.
 
     A repeated `idempotency_key` adds nothing and returns the first event's `seq`.
     """
+    rules = rules or mastery_config.current()
     user_id = uow.scope.user_id
     session = uow.session
     with tracer.start_as_current_span("learning.record_evidence"):
         await repository.lock_user(session, user_id)
         concept_id = await graph.resolve_concept(session, evidence.concept_id)
+        graph_version, graph_map = await _graph_now(session, now=now)
         seq = await repository.insert_event(
             session,
             event_id=new_id(),
@@ -128,9 +171,10 @@ async def record_evidence(uow: UnitOfWork, evidence: EvidenceInput, *, now: date
             concept_id=concept_id,
             kind=evidence.kind,
             passed=evidence.passed,
+            difficulty=evidence.difficulty,
             key=evidence.idempotency_key,
-            config_version=knowledge.CONFIG_VERSION,
-            graph_version=GRAPH_VERSION,
+            config_version=rules.version,
+            graph_version=graph_version,
             occurred_at=evidence.occurred_at,
             now=now,
         )
@@ -139,30 +183,53 @@ async def record_evidence(uow: UnitOfWork, evidence: EvidenceInput, *, now: date
             if first is None:  # the clash row vanished: the log is append-only, so never
                 raise RuntimeError("evidence key clash without an event")
             return Recorded(first, True, frozenset())
-        prerequisites = await graph.prerequisites_of(session, concept_id)
+        mastery_event = scoring.MasteryEvent(
+            seq=seq,
+            concept_id=concept_id,
+            kind=evidence.kind,
+            passed=evidence.passed,
+            difficulty=evidence.difficulty,
+            graph_version=graph_version,
+        )
+        touched = {concept_id, *knowledge.prerequisite_closure(concept_id, graph_map)}
+        scores = await repository.stored_mastery(session, user_id, touched)
+        moved = scoring.step(scores, mastery_event, rules, graph_map)
+        await repository.upsert_mastery(
+            session, user_id, moved, config_version=rules.version, seq=seq, now=now
+        )
         event = knowledge.Evidence(seq, concept_id, evidence.kind, evidence.passed)
         if knowledge.clears(event):
             cleared = await repository.mark_unknown(
                 session,
                 user_id,
                 [concept_id],
-                config_version=knowledge.CONFIG_VERSION,
+                config_version=rules.version,
                 seq=seq,
                 now=now,
             )
             log.info("evidence_recorded", kind=evidence.kind, newly_unknown=len(cleared))
             return Recorded(seq, False, frozenset(), frozenset(cleared))
-        known = knowledge.step(frozenset(), event, prerequisites)
+        known = knowledge.step(frozenset(), event, graph_map)
         changed = await repository.mark_known(
             session,
             user_id,
             known,
-            config_version=knowledge.CONFIG_VERSION,
+            config_version=rules.version,
             seq=seq,
             now=now,
         )
         log.info("evidence_recorded", kind=evidence.kind, newly_known=len(changed))
         return Recorded(seq, False, frozenset(changed))
+
+
+async def _graph_now(session: AsyncSession, *, now: datetime) -> tuple[int, Prerequisites]:
+    """The live prerequisite map and its graph version. The first event under a version stores
+    the edges; a replay reads them back, so it sees what the live scores saw."""
+    edges = await graph.prerequisite_edges(session)
+    version = scoring.graph_fingerprint(edges)
+    if await repository.snapshot(session, version) is None:
+        await repository.store_snapshot(session, version, edges, now=now)
+    return version, scoring.prerequisite_map(edges)
 
 
 async def hold_writer_lock(uow: UnitOfWork | MaintUnitOfWork) -> None:
