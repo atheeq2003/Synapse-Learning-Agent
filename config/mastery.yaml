@@ -1,0 +1,27 @@
+# Mastery weights. One `config_version` covers this whole file: every evidence row and
+# knowledge state the rules write is labelled with it. Changing any value means a new
+# config_version and a rescore (`synapse rescore`), which replays every affected learner.
+#
+# Weights are shares of a full step, from 0 (no effect) to 1 (the whole way). A signal's step is
+# its weight times the difficulty multiplier below.
+config_version: 1
+
+# The FSRS library version the review scheduler is pinned to. Part of the label stored with the
+# scores, so a scheduler upgrade is visible in the data.
+fsrs_version: "6.3"
+
+weights:
+  self_report: 0.10        # "I know this" is a weak prior
+  verification: 0.60       # a checked question answered in the tutor's verification step
+  probe: 0.60              # a probe question
+  review: 0.60             # a scheduled review
+  quick_check: 0.60        # a quick check
+  explain_back: 0.90       # explaining the concept back: very strong
+  inferred_pass: 0.40      # a prerequisite credited because a dependent was passed
+  chat_signal: 0.05        # a hint read from a finished tutor thread
+  downstream_mistake: 0.50 # a mistake on a dependent lowers its prerequisites
+
+difficulty:
+  easy: 0.80
+  medium: 1.00
+  hard: 1.20

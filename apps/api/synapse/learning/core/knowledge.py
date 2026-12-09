@@ -21,7 +21,10 @@ from datetime import datetime
 from typing import Final, Literal
 from uuid import UUID
 
-CONFIG_VERSION: Final = 0
+# The label of rows written before mastery config 1. Rows written since carry the label of
+# the mastery config they were scored under (`learning.config`). The Known rule itself does not
+# depend on the mastery weights.
+CONFIG_VERSION: Final = "0"
 
 State = Literal["unknown", "known"]
 UNKNOWN: Final[State] = "unknown"
