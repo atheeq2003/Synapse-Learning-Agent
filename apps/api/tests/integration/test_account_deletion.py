@@ -160,6 +160,15 @@ def seed(api: Api, user: User) -> None:
         m=message,
         k=uuid4().hex,
     )
+    # A learner's own provider key (the row holds ciphertext; these bytes are only a placeholder).
+    api.owner(
+        "INSERT INTO byo_keys (id, user_id, provider, key_version, nonce, ciphertext, last_four,"
+        " created_at) VALUES (:id, :u, 'anthropic', 1, :n, :c, '0000', now())",
+        id=uuid4(),
+        u=uid,
+        n=b"n" * 12,
+        c=b"c" * 48,
+    )
     note = uuid4()  # a memory note the learner deleted: the note and its marker both go
     for entry_id, kind, deletes in ((note, "misconception", None), (uuid4(), "deleted", note)):
         api.owner(
@@ -348,7 +357,7 @@ def test_the_maintenance_role_can_delete_every_registered_table(stack: Stack) ->
     assert {entry.table for entry in ENTRIES} <= deletable
 
 
-def test_only_the_maintenance_role_deletes_user_tables(stack: Stack) -> None:
+def test_only_byo_keys_is_deleted_by_the_app_role(stack: Stack) -> None:
     _, _, deletable = asyncio.run(_scan(stack.migrate_url))
     engine_url = stack.app_url
 
@@ -368,7 +377,9 @@ def test_only_the_maintenance_role_deletes_user_tables(stack: Stack) -> None:
         finally:
             await engine.dispose()
 
-    assert asyncio.run(app_may()) == set()
+    # The learner's own key row is the one user table the app role deletes: the DELETE route
+    # removes it under row-level security. Every other user table goes through the maintenance role.
+    assert asyncio.run(app_may()) == {"byo_keys"}
     assert deletable  # the maintenance role holds them
 
 

@@ -119,7 +119,8 @@ def test_identity_migration_downgrades_and_upgrades_on_a_fresh_database(stack: S
         assert asyncio.run(tables(fresh.migrate_url)) == HEAD_TABLES | {
             "exports",
             "memory_resets",
-        }  # exports arrive in 0023, memory resets in 0024
+            "byo_keys",
+        }  # exports arrive in 0023, memory resets in 0024, learner keys in 0025
         command.downgrade(config, "0010")
         assert (
             asyncio.run(tables(fresh.migrate_url)) == HEAD_TABLES - {"map_builds"} - LEARNING_TABLES
@@ -140,7 +141,8 @@ def test_identity_migration_downgrades_and_upgrades_on_a_fresh_database(stack: S
         assert asyncio.run(tables(fresh.migrate_url)) == HEAD_TABLES | {
             "exports",
             "memory_resets",
-        }  # exports arrive in 0023, memory resets in 0024
+            "byo_keys",
+        }  # exports arrive in 0023, memory resets in 0024, learner keys in 0025
         command.downgrade(config, "base")
     finally:
         asyncio.run(run_sql_autocommit(stack.admin_url, f"DROP DATABASE {name} WITH (FORCE)"))

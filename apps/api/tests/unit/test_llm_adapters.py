@@ -24,8 +24,10 @@ HTTP_REQUEST = httpx2.Request("POST", "https://api.invalid/v1/messages")
 LEAK = "the-prompt-text-the-provider-quoted"
 
 
-def status_error(cls: type[anthropic.APIStatusError], status: int) -> anthropic.APIStatusError:
-    return cls(LEAK, response=httpx2.Response(status, request=HTTP_REQUEST), body=None)
+def status_error(
+    cls: type[anthropic.APIStatusError], status: int, message: str = LEAK
+) -> anthropic.APIStatusError:
+    return cls(message, response=httpx2.Response(status, request=HTTP_REQUEST), body=None)
 
 
 class Stream:
@@ -134,6 +136,12 @@ async def test_stream_gives_text_then_usage() -> None:
         (status_error(anthropic.RateLimitError, 429), "rate_limited"),
         (status_error(anthropic.InternalServerError, 529), "unavailable"),
         (status_error(anthropic.BadRequestError, 400), "bad_request"),
+        (status_error(anthropic.BadRequestError, 400, "bad field"), "bad_request"),
+        (status_error(anthropic.APIStatusError, 402), "out_of_credit"),
+        (
+            status_error(anthropic.BadRequestError, 400, "Your credit balance is too low"),
+            "out_of_credit",
+        ),
         (anthropic.APIError(LEAK, request=HTTP_REQUEST, body=None), "unknown"),
     ],
 )

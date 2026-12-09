@@ -406,6 +406,30 @@ def _reset_of_a(api: Api, a: User) -> dict[str, Any]:
     return {"reset_id": response.json()["id"]}
 
 
+# A learner's key for the harness: an obvious fake, never a real credential.
+LEARNER_KEY_BODY: Final = {
+    "api_key": "sk-ant-fake-isolation-key-0000000000",
+    "idempotency_key": "isolation-llm-key-save",
+}
+# Learner keys are on in the harness, with a fake 32-byte key-encryption key.
+LEARNER_KEY_SETTINGS: Final = {
+    "feature_byo_keys": "true",
+    "key_encryption_key": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+}
+
+
+def _learner_key_put_as_b(api: Api, a: User, b: User) -> Any:
+    """B saves a key for the provider. The key lands on B's row, never A's."""
+    return api.client.put("/v1/llm-keys/anthropic", json=LEARNER_KEY_BODY, headers=b.headers())
+
+
+def _learner_key_of_a(api: Api, a: User) -> dict[str, Any]:
+    """A learner key A saved; B asks to delete it by provider."""
+    response = api.client.put("/v1/llm-keys/anthropic", json=LEARNER_KEY_BODY, headers=a.headers())
+    assert response.status_code == 200, response.text
+    return {"provider": "anthropic"}
+
+
 def _forged_file_link(api: Api, a: User, b: User) -> Any:
     """An archive file exists on disk; B asks for it with a made-up signature. The file route
     answers 404: the signature, not the file's presence, is the check."""
@@ -434,6 +458,11 @@ REGISTRY: Final[dict[Key, Kind]] = {
         202, {"confirm": "delete", "idempotency_key": "isolation-reset-key"}
     ),
     ("GET", "/v1/memory/reset/{reset_id}"): Owned(_reset_of_a),
+    ("GET", "/v1/llm-keys"): OwnOnly(200),
+    ("PUT", "/v1/llm-keys/{provider}"): PreAuth(
+        _learner_key_put_as_b, 200, "B saves B's own key; A's key is untouched"
+    ),
+    ("DELETE", "/v1/llm-keys/{provider}"): Owned(_learner_key_of_a),
     ("GET", "/v1/exports/{export_id}"): Owned(_export_of_a),
     ("GET", "/v1/exports/{export_id}/download"): Owned(_export_of_a, redirects=True),
     ("GET", "/v1/exports/files/{key}"): PreAuth(
@@ -753,7 +782,8 @@ def harness_client(
     stack: Stack, extend: Callable[[FastAPI], None] | None = None, **overrides: str
 ) -> Iterator[Api]:
     """The real app (plus any test routes from `extend`), with email on and a fake mailer."""
-    app = create_app(stack.settings(**EMAIL_SETTINGS, **fake_oauth.OAUTH_SETTINGS, **overrides))
+    values = {**EMAIL_SETTINGS, **fake_oauth.OAUTH_SETTINGS, **LEARNER_KEY_SETTINGS, **overrides}
+    app = create_app(stack.settings(**values))
     if extend is not None:
         extend(app)
     with TestClient(app, base_url=BASE_URL) as client:
