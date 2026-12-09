@@ -414,7 +414,7 @@ LEARNER_KEY_BODY: Final = {
 # Learner keys are on in the harness, with a fake 32-byte key-encryption key.
 LEARNER_KEY_SETTINGS: Final = {
     "feature_byo_keys": "true",
-    "key_encryption_key": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",  # gitleaks:allow (fake test key)
+    "key_encryption_key": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",  # gitleaks:allow
 }
 
 

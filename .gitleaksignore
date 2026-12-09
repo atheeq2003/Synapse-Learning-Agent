@@ -1,3 +1,5 @@
 # Fake canary values in a privacy test, which checks they never reach logs, spans or Sentry.
 79d04dddaf209a95b0974f9b9875815fbc695fa7:apps/api/tests/unit/test_privacy_session.py:generic-api-key:23
 79d04dddaf209a95b0974f9b9875815fbc695fa7:apps/api/tests/unit/test_privacy_session.py:generic-api-key:26
+# Fake master key for the learner-key isolation harness (a test value, not a secret).
+66f1b7dc82e4dd4174eff7c22543d2713d93344c:apps/api/tests/integration/isolation.py:generic-api-key:417
