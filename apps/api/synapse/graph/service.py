@@ -635,3 +635,9 @@ async def request_map_build(
             await budget.claim_new_map(uow, now=now, config=budget_config)
         log.info("map_build_started", build_id=str(build_id))
         return MapBuildRequest("started", build_id, None)
+
+
+async def prerequisite_edges(session: AsyncSession) -> list[tuple[UUID, UUID]]:
+    """Every prerequisite edge in the shared graph, as `(prerequisite, concept that needs it)`.
+    The learning module stores these per `graph_version` to replay evidence exactly."""
+    return await repository.all_prerequisite_edges(session)

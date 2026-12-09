@@ -218,6 +218,15 @@ _PREREQUISITES: Final = text(
 )
 
 
+_ALL_PREREQUISITES: Final = text("SELECT src_id, dst_id FROM edges WHERE type = 'prerequisite_of'")
+
+
+async def all_prerequisite_edges(session: AsyncSession) -> list[tuple[UUID, UUID]]:
+    """Every prerequisite edge as `(prerequisite, concept that needs it)`, for a graph snapshot."""
+    result = await session.execute(_ALL_PREREQUISITES)
+    return [(row.src_id, row.dst_id) for row in result]
+
+
 async def prerequisites_of(session: AsyncSession, start: UUID) -> dict[UUID, set[UUID]]:
     """The prerequisite edges behind `start`, as `concept -> its direct prerequisites`."""
     needs: dict[UUID, set[UUID]] = {}

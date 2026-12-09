@@ -56,7 +56,7 @@ def stored_map(api: Api, root: UUID, held: list[UUID]) -> None:
 def know(api: Api, user: User, concept_id: UUID) -> None:
     api.owner(
         "INSERT INTO knowledge_states (user_id, concept_id, state, config_version, updated_seq,"
-        " updated_at) VALUES (:u, :c, 'known', 1, 1, now())",
+        " updated_at) VALUES (:u, :c, 'known', '1', 1, now())",
         u=user.id,
         c=concept_id,
     )
@@ -122,7 +122,7 @@ def test_a_clear_on_the_surviving_id_beats_an_old_known_row(api: Api, user: User
     )
     api.owner(
         "INSERT INTO knowledge_states (user_id, concept_id, state, config_version, updated_seq,"
-        " updated_at) VALUES (:u, :c, 'unknown', 1, 2, now())",
+        " updated_at) VALUES (:u, :c, 'unknown', '1', 2, now())",
         u=user.id,
         c=survivor,
     )

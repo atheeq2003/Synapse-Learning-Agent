@@ -20,7 +20,11 @@ from synapse.budget.config import load_budget_config
 from synapse.budget.errors import BudgetConfigError
 from synapse.cli.smoke import main as smoke_main
 from synapse.identity.core.emails import normalize
-from synapse.platform.db import Database, UnitOfWork, UserScope
+from synapse.learning import config as mastery_config
+from synapse.learning import rescore
+from synapse.learning.config import MasteryConfigError
+from synapse.learning.core.mastery import Rules
+from synapse.platform.db import Database, MaintDatabase, UnitOfWork, UserScope
 from synapse.platform.llm.prompt_check import DEFAULT_BASE, PromptCheckError, check_prompts
 from synapse.platform.maint import delete_user, migrate_url_from_env
 from synapse.platform.roles import bootstrap_roles
@@ -73,6 +77,19 @@ def _parser() -> argparse.ArgumentParser:
     check.add_argument(
         "--skip-history", action="store_true", help="only check the files, not what changed"
     )
+    rescore = groups.add_parser(
+        "rescore",
+        help="replay learners under config/mastery.yaml after a weight change "
+        "(connects as MAINT_DATABASE_URL)",
+    )
+    rescore.add_argument(
+        "--concept",
+        action="append",
+        type=UUID,
+        metavar="ID",
+        help="only learners with evidence on this concept or on one that depends on it "
+        "(repeat for more); without it, every learner",
+    )
     openapi = groups.add_parser(
         "openapi", help="print the OpenAPI document (needs no settings or services)"
     )
@@ -94,6 +111,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _sweep_budget()
     if args.group == "maint":
         return _delete_user(args.email)
+    if args.group == "rescore":
+        return _rescore(args.concept)
     return _bootstrap_roles()
 
 
@@ -124,6 +143,34 @@ def _check_prompts(base: str | None) -> int:
     if not problems:
         print("Prompt files are fine.")
     return 1 if problems else 0
+
+
+def _rescore(concepts: list[UUID] | None) -> int:
+    try:
+        url = load_settings().require("maint_database_url")
+        rules = mastery_config.current()
+    except (SettingsError, MasteryConfigError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    outcome = asyncio.run(_run_rescore(url, rules, concepts))
+    if outcome.status == "failed":
+        print(f"Rescore failed: {outcome.error_code}.", file=sys.stderr)
+        return 1
+    print(f"Rescore {outcome.status}: {outcome.users_done} learner(s) replayed.")
+    return 0
+
+
+async def _run_rescore(url: str, rules: Rules, concepts: list[UUID] | None) -> rescore.Outcome:
+    maint = MaintDatabase(url)
+    try:
+        return await rescore.request_and_run(
+            maint,
+            rules=rules,
+            concept_ids=None if not concepts else frozenset(concepts),
+            now=datetime.now(UTC),
+        )
+    finally:
+        await maint.dispose()
 
 
 def _delete_user(email: str) -> int:

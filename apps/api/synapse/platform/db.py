@@ -131,6 +131,14 @@ class MaintDatabase:
             await session.execute(_SCOPE_TO_USER, {"user_id": str(user_id)})
             yield MaintUnitOfWork(session=session, scope=UserScope(user_id=user_id))
 
+    @asynccontextmanager
+    async def system_tx(self) -> AsyncIterator[SystemUnitOfWork]:
+        """One transaction with no user scope, for job rows and the id-only index of learners
+        with evidence. It touches no user's rows except through those id-only views and tables
+        (the rescore job's `rescores` row). Each learner's own work still runs in `maint_tx`."""
+        async with self._sessions() as session, session.begin():
+            yield SystemUnitOfWork(session=session)
+
     async def dispose(self) -> None:
         await self.engine.dispose()
 
