@@ -7,6 +7,7 @@ from fastapi import APIRouter
 from synapse.http.problems import Problem
 from synapse.http.v1 import (
     answers,
+    audit,
     auth,
     exports,
     instance,
@@ -37,6 +38,7 @@ router.include_router(auth.router)
 router.include_router(oauth.router)
 router.include_router(me.router)
 router.include_router(sessions.router)
+router.include_router(audit.router)
 router.include_router(status.router)
 router.include_router(map_stream.router)
 router.include_router(topics.router)
