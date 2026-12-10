@@ -23,6 +23,8 @@ from uuid import UUID
 State = Literal["unknown", "learning", "fading", "learned"]
 UNKNOWN: Final[State] = "unknown"
 LEARNED: Final[State] = "learned"
+# A faded concept was Learned: it is known on the path (its review is due, which is not a re-learn).
+KNOWN: Final[frozenset[State]] = frozenset({"fading", "learned"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,14 +92,14 @@ def personal_map(
         NodeView(
             n.id,
             state_of(n.id),
-            n.id in within and (n.id == base_map.root_id or state_of(n.id) != LEARNED),
-            n.id in within and n.id != base_map.root_id and state_of(n.id) == LEARNED,
+            n.id in within and (n.id == base_map.root_id or state_of(n.id) not in KNOWN),
+            n.id in within and n.id != base_map.root_id and state_of(n.id) in KNOWN,
         )
         for n in nodes
     )
     on_path = {v.id for v in views if v.visible and v.id != base_map.root_id}
     order = topological_order(list(within.values()), edges)
-    known_hidden = sum(1 for n in within if n != base_map.root_id and state_of(n) == LEARNED)
+    known_hidden = sum(1 for n in within if n != base_map.root_id and state_of(n) in KNOWN)
     return PersonalMap(views, tuple(n for n in order if n in on_path), known_hidden)
 
 
