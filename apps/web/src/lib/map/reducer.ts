@@ -22,6 +22,8 @@ export type NodeKnowledge = {
   revealable: boolean;
   /** An open misconception flag on the concept (the API sends it only when one is open). */
   misconception?: boolean;
+  /** The learner's score, when the API sent one to show. */
+  score?: number | null;
 };
 
 export type MapStatus = "building" | "done" | "failed";
@@ -126,6 +128,7 @@ function apply(state: MapState, event: MapEvent, delivery?: Delivery): MapState 
               visible: node.visible,
               revealable: node.revealable,
               misconception: node.misconception,
+              score: node.score,
             },
           ]),
         ),

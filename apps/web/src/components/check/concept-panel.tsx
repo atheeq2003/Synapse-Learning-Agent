@@ -15,6 +15,8 @@ export type PanelConcept = {
   conceptId: string;
   state: ConceptState;
   misconception?: boolean;
+  /** The score the API sent, when there is one to show. */
+  score?: number | null;
 };
 
 type Phase =
@@ -37,6 +39,7 @@ export function ConceptPanel({
   onChip,
   onChanged,
   onClose,
+  onOpenScore,
 }: {
   concept: PanelConcept;
   /** The words for the concept's chip ("Preparing questions", "Verifying"), or null. */
@@ -44,6 +47,8 @@ export function ConceptPanel({
   /** The API may have changed a state: load the map again. */
   onChanged: () => void;
   onClose: () => void;
+  /** "Why this score?": the chip was clicked. */
+  onOpenScore?: () => void;
 }) {
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [error, setError] = useState<string | null>(null);
@@ -212,6 +217,8 @@ export function ConceptPanel({
           <StateChip
             state={concept.state}
             misconception={concept.misconception}
+            score={concept.score}
+            onOpenScore={onOpenScore}
             testId="panel-state-chip"
           />
         </div>

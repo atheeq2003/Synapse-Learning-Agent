@@ -4,7 +4,13 @@ import { memo } from "react";
 
 import { StateGlyph } from "@/components/states/state-chip";
 import { UNFOLD_STAGGER_MS } from "@/lib/probe/probe";
-import { type ConceptState, MISCONCEPTION_LABEL, STATE_LABEL } from "@/lib/states";
+import {
+  type ConceptState,
+  MISCONCEPTION_LABEL,
+  STATE_LABEL,
+  scoreText,
+  showsScore,
+} from "@/lib/states";
 import { cn } from "@/lib/utils";
 
 /** The state the API gives the concept: Unknown, Learning, Fading or Learned. */
@@ -16,6 +22,10 @@ export type ConceptData = {
   knowledge: ConceptKnowledge;
   /** An open misconception flag: a rose dot on the node, "Misconception" in its label. */
   misconception?: boolean;
+  /** The learner's score, when the API sent one to show. */
+  score?: number | null;
+  /** "Why this score?": the node's number was clicked. */
+  onOpenScore?: () => void;
   /** The build stopped before the map was stored (dotted border, retry icon). */
   incomplete: boolean;
   onPath: boolean;
@@ -39,9 +49,10 @@ export type ConceptFlowNode = Node<ConceptData, "concept">;
 
 /** The screen-reader label from the Concept State Language table. */
 export function conceptLabel(
-  data: Pick<ConceptData, "name" | "knowledge" | "incomplete" | "onPath" | "next" | "misconception"> & { chip?: string },
+  data: Pick<ConceptData, "name" | "knowledge" | "incomplete" | "onPath" | "next" | "misconception" | "score"> & { chip?: string },
 ): string {
   const parts = [data.name, STATE_LABEL[data.knowledge]];
+  if (data.score != null && showsScore(data.knowledge)) parts.push(`mastery ${scoreText(data.score)}`);
   if (data.misconception) parts.push(`${MISCONCEPTION_LABEL.toLowerCase()} open`);
   if (data.incomplete) parts.push("incomplete");
   if (data.onPath) parts.push("on the learning path");
@@ -100,6 +111,25 @@ function ConceptNodeView({ data }: NodeProps<ConceptFlowNode>) {
       <span className="map-node-label truncate" title={data.description}>
         {data.name}
       </span>
+      {data.score != null && showsScore(data.knowledge) && (
+        // Shown on hover or focus. Its click and keys stay here, so they open the explainer
+        // instead of only selecting the node.
+        <button
+          type="button"
+          data-testid="node-score"
+          aria-label={`Why this score? ${data.name}, ${scoreText(data.score)}`}
+          className="map-node-score nodrag nopan pointer-events-auto ml-auto shrink-0 rounded-sm px-1 font-mono text-score focus-visible:outline-2 focus-visible:outline-ring"
+          onClick={(event) => {
+            event.stopPropagation();
+            data.onOpenScore?.();
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") event.stopPropagation();
+          }}
+        >
+          {scoreText(data.score)}
+        </button>
+      )}
       {data.chip && (
         <span
           data-testid="node-chip"

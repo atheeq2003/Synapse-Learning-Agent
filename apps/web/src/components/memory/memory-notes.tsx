@@ -35,6 +35,7 @@ export function MemoryNotes({
   onStatus,
   onChanged,
   onClose,
+  onOpenScore,
 }: {
   concept: MemoryItem;
   /** A delete went through: how many notes are left, and the words to announce. */
@@ -43,6 +44,7 @@ export function MemoryNotes({
   /** The API may have changed the concept's state: load the list again. */
   onChanged: () => void;
   onClose: () => void;
+  onOpenScore?: () => void;
 }) {
   const [notes, setNotes] = useState<MemoryNote[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -192,7 +194,9 @@ export function MemoryNotes({
           conceptId,
           state: concept.state,
           misconception: concept.misconception,
+          score: concept.score,
         }}
+        onOpenScore={onOpenScore}
         onChip={noChip}
         onChanged={changed}
         onClose={onClose}

@@ -16,8 +16,10 @@ import {
 import { ExportPanel } from "@/components/memory/export-panel";
 import { MemoryNotes } from "@/components/memory/memory-notes";
 import { ResetPanel } from "@/components/memory/reset-panel";
+import { ScoreExplainer } from "@/components/score/score-explainer";
 import { SignedInPage } from "@/components/signed-in-page";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api, type MemoryItem } from "@/lib/api";
@@ -40,8 +42,15 @@ export function MemoryScreen() {
 }
 
 /** The state chip of a memory row: the state the API computed, and the misconception pill. */
-export function MemoryStateChip({ item }: { item: MemoryItem }) {
-  return <StateChip state={item.state} misconception={item.misconception} />;
+export function MemoryStateChip({ item, onOpenScore }: { item: MemoryItem; onOpenScore?: () => void }) {
+  return (
+    <StateChip
+      state={item.state}
+      misconception={item.misconception}
+      score={item.score}
+      onOpenScore={onOpenScore}
+    />
+  );
 }
 
 function topicsText(item: MemoryItem): string {
@@ -63,6 +72,14 @@ export function MemoryList() {
   const [attempt, setAttempt] = useState(0);
   const [open, setOpen] = useState<string | null>(null);
   const toggles = useRef(new Map<string, HTMLButtonElement>());
+  // The row whose score is being explained, and what to give focus back to.
+  const [explaining, setExplaining] = useState<MemoryItem | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const explain = useCallback((item: MemoryItem) => {
+    opener.current = document.activeElement as HTMLElement | null;
+    setExplaining(item);
+  }, []);
+  const closeExplainer = useCallback(() => setExplaining(null), []);
   const cursor = cursors[cursors.length - 1];
 
   useEffect(() => {
@@ -278,7 +295,7 @@ export function MemoryList() {
                       {topicsText(item)}
                     </td>
                     <td className="py-2 pr-2">
-                      <MemoryStateChip item={item} />
+                      <MemoryStateChip item={item} onOpenScore={() => explain(item)} />
                     </td>
                     <td className="hidden py-2 text-muted-foreground sm:table-cell">
                       <time dateTime={item.last_activity}>{when}</time>
@@ -295,6 +312,7 @@ export function MemoryList() {
                           onStatus={setStatus}
                           onChanged={stateChanged}
                           onClose={() => collapse(item.concept_id)}
+                          onOpenScore={() => explain(item)}
                         />
                       </td>
                     </tr>
@@ -329,6 +347,32 @@ export function MemoryList() {
           </Button>
         </nav>
       ) : null}
+      {/* A sheet at the side of the list, the whole screen on small ones. Focus stays inside. */}
+      <Dialog open={explaining !== null} onOpenChange={(open) => !open && closeExplainer()}>
+        <DialogContent
+          data-testid="score-sheet"
+          aria-describedby={undefined}
+          className="left-0 top-0 h-dvh w-full max-w-none translate-x-0 translate-y-0 space-y-2 overflow-y-auto rounded-none border-0 p-4 md:left-auto md:right-0 md:w-tutor-panel-width md:border-l"
+          // Radix returns focus only to a Dialog.Trigger; this sheet has none, so do it here.
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            opener.current?.focus();
+          }}
+        >
+          {explaining !== null && (
+            <>
+              <DialogTitle className="truncate text-sm text-muted-foreground">
+                {explaining.name}
+              </DialogTitle>
+              <ScoreExplainer
+                conceptId={explaining.concept_id}
+                name={explaining.name}
+                onClose={closeExplainer}
+              />
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }

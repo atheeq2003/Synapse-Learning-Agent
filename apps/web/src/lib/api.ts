@@ -38,6 +38,8 @@ export type MemoryItem = components["schemas"]["MemoryItem"];
 export type MemoryNote = components["schemas"]["MemoryNote"];
 export type MemoryNotes = components["schemas"]["MemoryNotes"];
 export type NotesDeleted = components["schemas"]["NotesDeleted"];
+export type ScoreExplanation = components["schemas"]["ScoreExplanation"];
+export type ScoreEvent = ScoreExplanation["events"][number];
 export type ExportStatus = components["schemas"]["ExportStatus"];
 export type ResetStatus = components["schemas"]["ResetStatus"];
 export type LearnerKey = components["schemas"]["KeyOut"];
@@ -406,6 +408,13 @@ export function createWebApi(options: WebApiOptions = {}) {
     /** One page of the Memory list, newest activity first; `q` searches concept names. */
     memory: (query: { q?: string; cursor?: string; limit?: number } = {}) =>
       toResult<MemoryList>(client.GET("/v1/memory", { params: { query } })),
+    /** Why the learner's score on a concept is what it is. 404 when they have none. */
+    conceptScore: (conceptId: string) =>
+      toResult<ScoreExplanation>(
+        client.GET("/v1/concepts/{concept_id}/score", {
+          params: { path: { concept_id: conceptId } },
+        }),
+      ),
     memoryNotes: (conceptId: string) =>
       toResult<MemoryNotes>(
         client.GET("/v1/memory/concepts/{concept_id}/notes", {
