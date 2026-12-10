@@ -290,6 +290,26 @@ async def breaker_status(uow: UnitOfWork, *, now: datetime, config: BudgetConfig
     )
 
 
+@dataclass(frozen=True)
+class LlmCapacity:
+    """Whether a model call on the instance key can run now, and when it can next, if not."""
+
+    available: bool
+    resets_on: date | None
+
+
+async def llm_capacity(uow: UnitOfWork, *, now: datetime, config: BudgetConfig) -> LlmCapacity:
+    """Not available while the instance breaker is open or the learner's monthly limit is used up.
+    `resets_on` is the day that clears the refusal (UTC for the breaker)."""
+    breaker = await breaker_status(uow, now=now, config=config)
+    if breaker.is_open:
+        return LlmCapacity(False, breaker.resets_at.date())
+    used = await usage(uow, now=now, config=config)
+    if used.used_micro_usd >= used.limit_micro_usd:
+        return LlmCapacity(False, used.resets_on)
+    return LlmCapacity(True, None)
+
+
 async def claim_new_map(uow: UnitOfWork, *, now: datetime, config: BudgetConfig) -> None:
     """Count one new uncached map against the caller's allowance for today (UTC). Raises
     `MapAllowanceExceededError` with the reset time when the allowance is used up. Cached maps
