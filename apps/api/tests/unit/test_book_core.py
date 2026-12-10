@@ -1,6 +1,7 @@
 """Replay of the evidence log: a rebuild gives the same knowledge as the live writes, and a
 retraction gives the knowledge of a log without the retracted question's answers."""
 
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from hypothesis import given
@@ -8,7 +9,16 @@ from hypothesis import strategies as st
 
 from synapse.learning.core import book as replay
 from synapse.learning.core import mastery as scoring
-from synapse.learning.core.knowledge import Book, Evidence, KnowledgeState, advance
+from synapse.learning.core.knowledge import (
+    FADING,
+    LEARNED,
+    LEARNING,
+    Book,
+    Evidence,
+    KnowledgeState,
+    advance,
+    effective_state,
+)
 from synapse.learning.core.mastery import SCALE, SIGNALS, Rules
 
 A, B, C = UUID(int=1), UUID(int=2), UUID(int=3)
@@ -207,3 +217,136 @@ def test_retracting_a_question_gives_the_knowledge_of_a_log_without_it(
     assert scores_with == scores_without
     assert standing(with_retraction) == standing(reference)
     assert open_flags(with_retraction) == open_flags(reference)
+
+
+# --- Review cards: the replay folds reviews into the cards ---------------------------------
+
+
+T0 = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+DAY = timedelta(days=1)
+REVIEW_Q = UUID(int=104)
+
+
+def stamped(
+    seq: int,
+    concept: UUID,
+    *,
+    kind: str = "check_answer",
+    passed: bool = True,
+    at: datetime,
+    question: UUID = QUESTIONS[0],
+) -> Evidence:
+    return Evidence(
+        seq=seq,
+        concept_id=concept,
+        kind=kind,
+        passed=passed,
+        level="apply",
+        question_id=question,
+        recorded_at=at,
+    )
+
+
+def timed_by_event(concept: UUID, event: Evidence) -> datetime:
+    assert event.recorded_at is not None
+    return event.recorded_at
+
+
+def learned_b(at: list[datetime]) -> list[Evidence]:
+    """Three applied passes on B (mastery 0.5, 0.75, 0.875): B turns Learned at the third."""
+    return [stamped(i + 1, B, at=when) for i, when in enumerate(at)]
+
+
+def test_a_concept_that_turns_learned_gets_a_card_timed_by_that_event() -> None:
+    times = [T0, T0 + DAY, T0 + 2 * DAY]
+    book, _ = replay.rebuild(learned_b(times), RULES, SNAPSHOTS, start_of=timed_by_event)
+    card = book.concepts[B].card
+    assert card is not None
+    assert card.started_at == times[2]
+    assert book.concepts[A].card is None  # A is not Learned here: it has no card
+
+
+def test_without_a_start_rule_a_replay_makes_no_cards() -> None:
+    book, _ = replay.rebuild(learned_b([T0, T0 + DAY, T0 + 2 * DAY]), RULES, SNAPSHOTS)
+    assert book.concepts[B].once_learned
+    assert book.concepts[B].card is None
+
+
+def test_a_pass_on_a_faded_concept_makes_it_learned_again() -> None:
+    times = [T0, T0 + DAY, T0 + 2 * DAY]
+    later = T0 + 90 * DAY
+    events = [*learned_b(times), stamped(4, B, kind="review", at=later, question=REVIEW_Q)]
+    before_review, _ = replay.rebuild(events[:3], RULES, SNAPSHOTS, start_of=timed_by_event)
+    faded = before_review.concepts[B]
+    assert effective_state(faded, later) == FADING
+    after_review, _ = replay.rebuild(events, RULES, SNAPSHOTS, start_of=timed_by_event)
+    assert effective_state(after_review.concepts[B], later) == LEARNED
+
+
+def test_a_fail_is_a_strong_negative_event_and_a_lapse_of_the_card() -> None:
+    times = [T0, T0 + DAY, T0 + 2 * DAY]
+    later = T0 + 10 * DAY
+    before, _ = replay.rebuild(learned_b(times), RULES, SNAPSHOTS, start_of=timed_by_event)
+    failed_events = [*learned_b(times), stamped(4, B, kind="review", passed=False, at=later)]
+    after, _ = replay.rebuild(failed_events, RULES, SNAPSHOTS, start_of=timed_by_event)
+    old, new = before.concepts[B], after.concepts[B]
+    assert new.mastery < old.mastery
+    assert new.card is not None and old.card is not None
+    assert new.card.stability_days < old.card.stability_days
+    assert new.card.due_at == later + DAY
+    assert effective_state(new, later) == LEARNING
+
+
+def test_a_review_of_a_concept_without_a_card_moves_mastery_only() -> None:
+    event = stamped(1, C, kind="review", at=T0)
+    book, scores = replay.rebuild([event], RULES, SNAPSHOTS, start_of=timed_by_event)
+    assert book.concepts[C].card is None
+    assert scores[C] > 0
+
+
+def test_a_review_before_the_card_started_is_not_applied() -> None:
+    times = [T0, T0 + DAY, T0 + 2 * DAY]
+    early_review = stamped(4, B, kind="review", at=T0 + DAY + timedelta(seconds=1))
+    late_start = T0 + 30 * DAY
+
+    def start_later(concept: UUID, event: Evidence) -> datetime:
+        return late_start
+
+    book, _ = replay.rebuild(
+        [*learned_b(times), early_review], RULES, SNAPSHOTS, start_of=start_later
+    )
+    card = book.concepts[B].card
+    assert card is not None
+    assert card.started_at == late_start
+    assert card.last_review == late_start
+
+
+def test_a_review_recorded_before_the_last_one_is_timed_at_the_last_one() -> None:
+    times = [T0, T0 + DAY, T0 + 2 * DAY]
+    first = stamped(4, B, kind="review", at=T0 + 9 * DAY)
+    stepped_back = stamped(5, B, kind="review", at=T0 + 8 * DAY)
+    book, _ = replay.rebuild(
+        [*learned_b(times), first, stepped_back], RULES, SNAPSHOTS, start_of=timed_by_event
+    )
+    card = book.concepts[B].card
+    assert card is not None
+    assert card.last_review == T0 + 9 * DAY
+
+
+def test_retracting_the_question_of_a_review_undoes_its_card_change() -> None:
+    times = [T0, T0 + DAY, T0 + 2 * DAY]
+    review_at = T0 + 20 * DAY
+    with_review = [*learned_b(times), stamped(4, B, kind="review", passed=False, at=review_at)]
+    retract = Evidence(
+        seq=5, concept_id=B, kind="question_retracted", passed=False, question_id=REVIEW_Q
+    )
+    marked = [
+        *learned_b(times),
+        stamped(4, B, kind="review", passed=False, at=review_at, question=REVIEW_Q),
+        retract,
+    ]
+    plain, _ = replay.rebuild(learned_b(times), RULES, SNAPSHOTS, start_of=timed_by_event)
+    undone, _ = replay.rebuild(marked, RULES, SNAPSHOTS, start_of=timed_by_event)
+    reviewed, _ = replay.rebuild(with_review, RULES, SNAPSHOTS, start_of=timed_by_event)
+    assert undone.concepts[B].card == plain.concepts[B].card
+    assert reviewed.concepts[B].card != plain.concepts[B].card

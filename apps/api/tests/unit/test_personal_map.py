@@ -154,3 +154,10 @@ def test_only_known_concepts_within_the_shown_depth_can_be_revealed() -> None:
     revealable = {v.id.int - 1: v.revealable for v in result.nodes}
     assert revealable == {0: False, 1: True, 2: False, 3: False, 4: False, 5: False}
     assert result.known_hidden == 1
+
+
+def test_a_faded_concept_is_known_on_the_path_like_a_learned_one() -> None:
+    states: dict[UUID, State] = {cid(3): "fading"}
+    result = personal_map(MAP, PrivateExtensions(), states, Calibration(3), NOW)
+    assert [i.int - 1 for i in result.path] == [5, 4, 1, 2]
+    assert result.known_hidden == 1

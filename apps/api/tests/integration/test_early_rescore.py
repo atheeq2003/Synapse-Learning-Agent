@@ -185,7 +185,16 @@ def test_an_early_log_is_rescored_and_reviews_start_at_rescore_time(api: Api, st
 
     for user in (a, b):
         held = cards(api, user)
-        assert set(held) == {applied}
+        # A card is made when a concept turns Learned in the replay, and kept after that.
+        turned_learned = {
+            row[0]
+            for row in api.owner(
+                "SELECT concept_id FROM knowledge_states WHERE user_id = :u AND once_learned",
+                u=user.id,
+            )
+        }
+        assert set(held) == turned_learned
+        assert applied in held
         last_review, due = held[applied]
         assert last_review == NOW
         assert due >= NOW + timedelta(days=1)
