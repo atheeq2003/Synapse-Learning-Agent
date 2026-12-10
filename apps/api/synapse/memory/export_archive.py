@@ -28,7 +28,8 @@ _TOPICS: Final = text(
 )
 _STATES: Final = text(
     """
-    SELECT s.concept_id, c.name AS concept, s.updated_at
+    SELECT s.concept_id, c.name AS concept, s.updated_at, s.stability_days, s.fsrs_difficulty,
+           s.due_at, s.last_review, s.card_started_at
     FROM knowledge_states s JOIN concepts c ON c.id = s.concept_id
     WHERE s.user_id = :user_id ORDER BY c.name, s.concept_id
     """
@@ -93,13 +94,29 @@ async def _topics(session: AsyncSession, user_id: UUID) -> list[dict[str, Any]]:
 
 
 async def _states(uow: UnitOfWork, now: datetime) -> list[dict[str, Any]]:
-    """The learner's state of each concept they have a row for, as `learning` decides it."""
+    """The learner's state of each concept they have a row for, as `learning` decides it, and its
+    review card when it has one."""
     rows = list((await uow.session.execute(_STATES, {"user_id": uow.scope.user_id})).all())
     states = await learning.states_for(uow, [r.concept_id for r in rows], now=now)
     return [
-        {"concept": r.concept, "state": states[r.concept_id], "updated_at": _iso(r.updated_at)}
+        {
+            "concept": r.concept,
+            "state": states[r.concept_id],
+            "updated_at": _iso(r.updated_at),
+            "review": None if r.due_at is None else _card(r),
+        }
         for r in rows
     ]
+
+
+def _card(row: Any) -> dict[str, Any]:
+    return {
+        "started_at": _iso(row.card_started_at),
+        "last_review": _iso(row.last_review),
+        "due_at": _iso(row.due_at),
+        "stability_days": row.stability_days,
+        "difficulty": row.fsrs_difficulty,
+    }
 
 
 async def _evidence(session: AsyncSession, user_id: UUID) -> list[dict[str, Any]]:
