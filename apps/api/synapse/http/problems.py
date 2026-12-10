@@ -50,6 +50,7 @@ STATUS_BY_CODE: Final[Mapping[str, int]] = {
     "topic_unavailable": 503,
     "invalid_answer": 422,
     "probe_not_ready": 409,
+    "quick_check_closed": 409,
     "stream_in_progress": 409,
     "retry_not_possible": 409,
     "message_not_finished": 409,

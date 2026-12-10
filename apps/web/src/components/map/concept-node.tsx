@@ -42,6 +42,8 @@ export type ConceptData = {
   leaving?: { dx: number; dy: number };
   /** The probe opened this concept: it unfolds after `unfold` x 60 ms. */
   unfold?: number;
+  /** A quick check moved this concept's state: Learned rings and glows, Fading crossfades. */
+  arrival?: "learned" | "fading";
   [key: string]: unknown;
 };
 
@@ -86,6 +88,7 @@ function ConceptNodeView({ data }: NodeProps<ConceptFlowNode>) {
       data-incomplete={data.incomplete || undefined}
       data-leaving={leaving !== undefined || undefined}
       data-unfold={unfold}
+      data-arrival={data.arrival}
       style={style}
       className={cn(
         leaving !== undefined ? "map-node-leave" : unfold !== undefined ? "map-node-unfold" : "map-node-in",
@@ -97,6 +100,17 @@ function ConceptNodeView({ data }: NodeProps<ConceptFlowNode>) {
         data.pruned && "opacity-40",
       )}
     >
+      {data.arrival !== undefined && (
+        <span
+          aria-hidden
+          data-testid="arrival-ring"
+          data-arrival={data.arrival}
+          className={cn(
+            "pointer-events-none absolute -inset-px rounded-lg",
+            data.arrival === "learned" ? "map-arrive-learned" : "map-arrive-fading",
+          )}
+        />
+      )}
       {data.onPath && (
         <span
           aria-hidden

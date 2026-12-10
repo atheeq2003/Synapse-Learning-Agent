@@ -291,6 +291,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/concepts/{concept_id}/quick-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Quick Check
+         * @description Start a quick check on a concept. 403 `email_not_confirmed`, 404 for a concept that does
+         *     not exist.
+         */
+        post: operations["post_quick_check"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/concepts/{concept_id}/score": {
         parameters: {
             query?: never;
@@ -684,6 +705,54 @@ export interface paths {
          *     not fit the question.
          */
         post: operations["post_answer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/quick-checks/{check_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Quick Check
+         * @description The check now. A `preparing` one looks for questions again. 404 for an id that is not
+         *     yours.
+         */
+        get: operations["get_quick_check"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Quick Check
+         * @description "Skip check": end the check. Answers already graded stay; nothing else changes. Safe to
+         *     repeat. 404 for an id that is not yours.
+         */
+        delete: operations["delete_quick_check"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/quick-checks/{check_id}/questions/{question_id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Quick Check Answer
+         * @description Answer one question of the check. A repeated answer returns the first result. 403
+         *     `email_not_confirmed`, 404 for a check or question that is not yours, 409 `quick_check_closed`
+         *     once the check has ended, 422 `invalid_answer` for an option that does not exist.
+         */
+        post: operations["post_quick_check_answer"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1827,6 +1896,103 @@ export interface components {
             /** Type */
             type: string;
         };
+        /** QuickCheckAnswer */
+        QuickCheckAnswer: {
+            /**
+             * Confidence
+             * @description How sure the learner was. A wrong answer sent as `sure` opens a misconception flag on the question's key points.
+             */
+            confidence?: ("sure" | "unsure") | null;
+            /** Idempotency Key */
+            idempotency_key: string;
+            /** Selected Index */
+            selected_index: number;
+        };
+        /** QuickCheckAnswerOut */
+        QuickCheckAnswerOut: {
+            check: components["schemas"]["QuickCheckOut"];
+            /** Passed */
+            passed: boolean;
+        };
+        /**
+         * QuickCheckOut
+         * @description `status`: `preparing` (questions are being made; poll `GET`), `active`, `done` or `dropped`.
+         *     `position` is the question to show next, 1-based ("2 of 4"). `start_state` and `state` are the
+         *     concept's state when the check began and now; `changed` says whether they differ. `score` is
+         *     the mastery to show (0 to 1), or null while the concept is Unknown.
+         */
+        QuickCheckOut: {
+            /** Changed */
+            changed: boolean;
+            /**
+             * Concept Id
+             * Format: uuid
+             */
+            concept_id: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Position */
+            position: number;
+            /** Questions */
+            questions: components["schemas"]["QuickCheckQuestion"][];
+            /** Score */
+            score: number | null;
+            /**
+             * Start State
+             * @enum {string}
+             */
+            start_state: "unknown" | "learning" | "fading" | "learned";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "unknown" | "learning" | "fading" | "learned";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "preparing" | "active" | "done" | "dropped";
+            /** Total */
+            total: number;
+        };
+        /**
+         * QuickCheckQuestion
+         * @description A question as the learner sees it: never the key. `passed` is null until it is graded.
+         */
+        QuickCheckQuestion: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "mcq" | "free_text";
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "recall" | "apply" | "transfer";
+            /** Options */
+            options: string[];
+            /** Passed */
+            passed: boolean | null;
+            /** Stem */
+            stem: string;
+        };
+        /**
+         * QuickCheckStart
+         * @description The `idempotency_key` makes a retry safe: the same key returns the first check.
+         */
+        QuickCheckStart: {
+            /** Idempotency Key */
+            idempotency_key: string;
+        };
         /** RatingOut */
         RatingOut: {
             /** Block Id */
@@ -2656,6 +2822,44 @@ export interface operations {
             };
         };
     };
+    post_quick_check: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The value of the `synapse_csrf` cookie. */
+                "X-Synapse-CSRF": string;
+            };
+            path: {
+                concept_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuickCheckStart"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuickCheckOut"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_concept_score: {
         parameters: {
             query?: never;
@@ -3331,6 +3535,110 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AnswerResult"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_quick_check: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                check_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuickCheckOut"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_quick_check: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The value of the `synapse_csrf` cookie. */
+                "X-Synapse-CSRF": string;
+            };
+            path: {
+                check_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuickCheckOut"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_quick_check_answer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The value of the `synapse_csrf` cookie. */
+                "X-Synapse-CSRF": string;
+            };
+            path: {
+                check_id: string;
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuickCheckAnswer"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuickCheckAnswerOut"];
                 };
             };
             /** @description Problem (RFC 9457 problem+json) */

@@ -12,6 +12,8 @@ CLEARED = {
     "memory_extractions",
     "probe_items",
     "probes",
+    "quick_check_items",
+    "quick_checks",
     "check_answers",
     "verifications",
     "pending_grades",

@@ -193,6 +193,7 @@ def purge_concepts(api: Api, ids: list[UUID]) -> None:
         "episodic_entries",
         "tutor_threads",  # its messages go with it
         "probe_items",
+        "quick_checks",  # its items go with it
         "verifications",
         "check_answers",
         "pending_grades",
@@ -272,6 +273,48 @@ def _verification_of_a(api: Api, a: User) -> dict[str, Any]:
     return {"verification_id": response.json()["id"]}
 
 
+def _quick_check_concept(api: Api) -> UUID:
+    """A shared concept with three checked MCQs, enough for a quick check to start."""
+    concept = uuid4()
+    MADE_CONCEPTS.append(concept)
+    api.owner(
+        "INSERT INTO concepts (id, name, description, embedding, created_at)"
+        " VALUES (:id, :n, 'About it', CAST(:v AS vector), now())",
+        id=concept,
+        n=f"Quick check {concept.hex[:8]}",
+        v="[" + ",".join(["1"] + ["0"] * (EMBEDDING_DIM - 1)) + "]",
+    )
+    for level in ("recall", "apply", "transfer"):
+        api.owner(
+            "INSERT INTO questions (id, concept_id, status, level, kind, stem, options,"
+            " answer_index, rubric, key_point_ids, prompt_id, model, created_at, checked_at)"
+            " VALUES (:id, :c, 'checked', :level, 'mcq', 'Quick?', '[\"a\",\"b\"]', 1, '[]',"
+            " ARRAY['kp_quick'], 'question_generate@v1', 'fixture', now(), now())",
+            id=uuid4(),
+            c=concept,
+            level=level,
+        )
+    return UUID(str(concept))
+
+
+def _start_quick_check(api: Api, user: User, concept: UUID) -> dict[str, Any]:
+    response = api.client.post(
+        f"/v1/concepts/{concept}/quick-check",
+        json={"idempotency_key": uuid4().hex},
+        headers=user.headers(),
+    )
+    assert response.status_code == 200, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+def _quick_check_of_a(api: Api, a: User) -> dict[str, Any]:
+    """A's active quick check and one of its questions."""
+    started = _start_quick_check(api, a, _quick_check_concept(api))
+    assert started["status"] == "active", started
+    return {"check_id": started["id"], "question_id": started["questions"][0]["id"]}
+
+
 def _probe_ready_topic_of_a(api: Api, a: User) -> dict[str, Any]:
     """A's topic with a stored map and checked questions, so A can start the check."""
     from tests.integration.test_probes_api import world
@@ -337,6 +380,15 @@ def _self_report_as_b(api: Api, a: User, b: User) -> Any:
     assert _post(api, b, "confirm-email", {"token": b.confirm_token}).status_code == 204
     return api.client.post(
         f"/v1/concepts/{_concept_with_questions(api)}/know",
+        json={"idempotency_key": uuid4().hex},
+        headers=b.headers(),
+    )
+
+
+def _quick_check_as_b(api: Api, a: User, b: User) -> Any:
+    assert _post(api, b, "confirm-email", {"token": b.confirm_token}).status_code == 204
+    return api.client.post(
+        f"/v1/concepts/{_quick_check_concept(api)}/quick-check",
         json={"idempotency_key": uuid4().hex},
         headers=b.headers(),
     )
@@ -506,6 +558,19 @@ REGISTRY: Final[dict[Key, Kind]] = {
         "questions are shared; the answer, grade and evidence are the caller's own rows",
     ),
     ("GET", "/v1/verifications/{verification_id}"): Owned(_verification_of_a),
+    ("GET", "/v1/quick-checks/{check_id}"): Owned(_quick_check_of_a),
+    ("DELETE", "/v1/quick-checks/{check_id}"): Owned(_quick_check_of_a),
+    (
+        "POST",
+        "/v1/quick-checks/{check_id}/questions/{question_id}/answer",
+    ): Owned(
+        _quick_check_of_a, {"idempotency_key": "isolation-quick-answer-1", "selected_index": 1}
+    ),
+    ("POST", "/v1/concepts/{concept_id}/quick-check"): PreAuth(
+        _quick_check_as_b,
+        200,
+        "concepts are shared; the quick check and its answers are the caller's own rows",
+    ),
     ("DELETE", "/v1/verifications/{verification_id}"): Owned(_verification_of_a),
     ("POST", "/v1/concepts/{concept_id}/know"): PreAuth(
         _self_report_as_b,

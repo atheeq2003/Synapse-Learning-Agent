@@ -121,4 +121,4 @@ async def test_success_commits(database: Database) -> None:
 
 async def test_schema_is_at_head(database: Database) -> None:
     assert await database.ping() is True
-    assert await database.schema_revision() == migrations_head() == "0028"
+    assert await database.schema_revision() == migrations_head() == "0029"

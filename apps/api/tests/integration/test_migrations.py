@@ -33,6 +33,8 @@ LEARNING_TABLES = {
     "episodic_entries",  # so does the memory table (0020)
     "memory_extractions",  # and the extraction rows (0021)
     "misconception_flags",  # concept states and misconception flags (0027)
+    "quick_checks",  # quick checks and their items (0029)
+    "quick_check_items",
 }
 GRAPH_TABLES = {"concepts", "concept_aliases", "edges", "base_maps", "base_map_nodes"}
 HEAD_TABLES = IDENTITY_TABLES | {
@@ -57,6 +59,8 @@ HEAD_TABLES = IDENTITY_TABLES | {
     "verifications",
     "probes",
     "probe_items",
+    "quick_checks",
+    "quick_check_items",
     "tutor_threads",
     "messages",
     "deletion_tombstones",

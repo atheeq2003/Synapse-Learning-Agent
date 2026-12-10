@@ -55,6 +55,8 @@ type CanvasProps = {
   leaving?: Readonly<Record<string, string>>;
   /** Nodes the probe opened, by ref, with their place in the 60 ms stagger. */
   unfold?: Readonly<Record<string, number>>;
+  /** Nodes whose state a quick check moved, by ref: Learned or Fading arrives on the node. */
+  arrivals?: Readonly<Record<string, "learned" | "fading">>;
 };
 
 /** How far a leaving node travels to sit on the node it shrinks toward (a straight line). */
@@ -78,7 +80,7 @@ export function MapCanvas(props: CanvasProps) {
   );
 }
 
-function Canvas({ state, reducedMotion, createWorker, reveal = false, focus = null, onOpenRoot, onSelect, selected = null, chips, leaving, unfold, onOpenScore }: CanvasProps) {
+function Canvas({ state, reducedMotion, createWorker, reveal = false, focus = null, onOpenRoot, onSelect, selected = null, chips, leaving, unfold, arrivals, onOpenScore }: CanvasProps) {
   const positions = useLayout(state, createWorker);
   const { fitView } = useReactFlow();
   const [moved, setMoved] = useState(false);
@@ -132,11 +134,12 @@ function Canvas({ state, reducedMotion, createWorker, reveal = false, focus = nu
           chip: chips?.[node.ref],
           leaving: leavingOffset(node.ref, leaving, positions),
           unfold: unfold?.[node.ref],
+          arrival: arrivals?.[node.ref],
         },
       });
     });
     return out;
-  }, [state.nodes, state.knowledge, state.status, path, positions, root, incomplete, snapshot, reveal, onOpenRoot, chips, selected, leaving, unfold, onOpenScore]);
+  }, [state.nodes, state.knowledge, state.status, path, positions, root, incomplete, snapshot, reveal, onOpenRoot, chips, selected, leaving, unfold, arrivals, onOpenScore]);
 
   const edges = useMemo<PrerequisiteEdgeType[]>(
     () =>

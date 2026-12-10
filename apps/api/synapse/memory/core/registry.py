@@ -36,6 +36,8 @@ ENTRIES: Final[tuple[Entry, ...]] = (
     Entry("tutor_threads", "user_id", 20, "tutor_threads", reset_clears=True),
     Entry("probe_items", "user_id", 30, None, reset_clears=True),
     Entry("probes", "user_id", 40, None, reset_clears=True),
+    Entry("quick_check_items", "user_id", 45, None, reset_clears=True),
+    Entry("quick_checks", "user_id", 47, None, reset_clears=True),
     Entry("pending_grades", "user_id", 50, None, reset_clears=True),
     # Graded answers: the open misconception flags are read from them, so they go with a reset.
     Entry("check_answers", "user_id", 60, None, reset_clears=True),

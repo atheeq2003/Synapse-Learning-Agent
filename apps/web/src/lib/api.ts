@@ -27,6 +27,8 @@ export type TopicResolved = components["schemas"]["TopicResolved"];
 export type CalibrationSaved = components["schemas"]["CalibrationSaved"];
 export type VerificationOut = components["schemas"]["VerificationOut"];
 export type DontKnowOut = components["schemas"]["DontKnowOut"];
+export type QuickCheckOut = components["schemas"]["QuickCheckOut"];
+export type QuickCheckAnswerOut = components["schemas"]["QuickCheckAnswerOut"];
 export type AnswerResult = components["schemas"]["AnswerResult"];
 export type ProbeOffer = components["schemas"]["ProbeOffer"];
 export type ProbeOut = components["schemas"]["ProbeOut"];
@@ -274,6 +276,53 @@ export function createWebApi(options: WebApiOptions = {}) {
         client.DELETE("/v1/verifications/{verification_id}", {
           params: {
             path: { verification_id: id },
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
+        }),
+      ),
+    /** "Check me": starts a quick check of 3 to 5 questions on the concept. State is unchanged. */
+    startQuickCheck: (conceptId: string) =>
+      toResult<QuickCheckOut>(
+        client.POST("/v1/concepts/{concept_id}/quick-check", {
+          body: { idempotency_key: crypto.randomUUID() },
+          params: {
+            path: { concept_id: conceptId },
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
+        }),
+      ),
+    quickCheck: (id: string) =>
+      toResult<QuickCheckOut>(
+        client.GET("/v1/quick-checks/{check_id}", {
+          params: { path: { check_id: id } },
+        }),
+      ),
+    /** Answer one question of the check; the answer is graded in code and recorded as evidence. */
+    answerQuickCheck: (
+      checkId: string,
+      questionId: string,
+      selectedIndex: number,
+      confidence: "sure" | "unsure",
+    ) =>
+      toResult<QuickCheckAnswerOut>(
+        client.POST("/v1/quick-checks/{check_id}/questions/{question_id}/answer", {
+          body: {
+            idempotency_key: crypto.randomUUID(),
+            selected_index: selectedIndex,
+            confidence,
+          },
+          params: {
+            path: { check_id: checkId, question_id: questionId },
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
+        }),
+      ),
+    /** "Skip check": ends the quick check. Answers already given stay; nothing else changes. */
+    dropQuickCheck: (id: string) =>
+      toResult<QuickCheckOut>(
+        client.DELETE("/v1/quick-checks/{check_id}", {
+          params: {
+            path: { check_id: id },
             header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
           },
         }),
