@@ -69,6 +69,18 @@ vulnerability that has a fix (Trivy, `image-scan`).
    | Variable | `RAILWAY_SERVICE` | the API service name (default `api`) |
    | Variable | `DEPLOY_ENABLED` | `true`, once everything above exists |
 
+## Upgrading to mastery scores (v0.3)
+
+Evidence recorded before v0.3 has to be replayed once under the mastery rules. After the new
+release is live (its migrations applied), run `synapse rescore` with `MAINT_DATABASE_URL` set. It
+keeps every event and rebuilds each learner's scores and states from them. A concept that comes
+out Learned gets its first review a few days after the run, however old the evidence is. If the
+run fails, fix the cause and run the same command again.
+
+Some concepts that earlier releases showed as known are not Learned under the new rules, and go
+back on the learning path. The command prints how many (it is also stored in
+`rescores.known_not_learned`). Put that number in the v0.3 release notes.
+
 ## When a deploy fails
 
 - **Migration fails.** Nothing else has run. Fix forward with a new migration.
