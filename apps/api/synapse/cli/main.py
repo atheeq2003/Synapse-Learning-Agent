@@ -212,7 +212,14 @@ def _rescore(concepts: list[UUID] | None) -> int:
     if outcome.status == "failed":
         print(f"Rescore failed: {outcome.error_code}.", file=sys.stderr)
         return 1
-    print(f"Rescore {outcome.status}: {outcome.users_done} learner(s) replayed.")
+    if outcome.status == "skipped":
+        print("Rescore skipped: this config_version and scope were already rescored.")
+    else:
+        print(f"Rescore done: {outcome.users_done} learner(s) replayed.")
+    print(
+        f"{outcome.known_not_learned} concept(s) that were known before mastery scores are not "
+        "Learned now and are back on the path."
+    )
     return 0
 
 

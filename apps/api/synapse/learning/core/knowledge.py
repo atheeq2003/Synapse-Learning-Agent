@@ -11,8 +11,8 @@ A concept's state is `effective_state(ks, now)`. The first matching rule wins:
    has been seen, and no misconception is open;
 5. Learning otherwise.
 
-Rule 3 needs a review history (`stability_days`, `last_review`) from the review scheduler; until
-that is recorded, it never applies.
+Rule 3 needs a review history (`stability_days`, `last_review`) from the review scheduler. The
+stored standings are not read with it yet, so for now it never applies.
 
 `advance` takes the knowledge after some events and one more event and returns the knowledge after
 it. `learning.core.book.rebuild` folds a whole log with the same function, so a replay and the live

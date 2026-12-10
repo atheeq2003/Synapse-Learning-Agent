@@ -8,7 +8,9 @@ the graph snapshot of each event's `graph_version`, and stores the scores. Each 
 `maint_tx`, so a failure keeps every learner already done and the rerun repeats the rest.
 
 Evidence rows are never changed; the learner's stored standings and misconception flags are
-rebuilt from them (`learning.service.rebuild_user`).
+rebuilt from them (`learning.service.rebuild_user`). This also covers evidence from before
+mastery scores: each concept that comes out Learned gets a review card starting at the time of
+the rescore, and the row keeps the count of concepts that were Known then and are not Learned now.
 """
 
 from collections.abc import Collection
@@ -42,6 +44,7 @@ class Outcome:
     status: Status
     users_done: int = 0
     error_code: str | None = None
+    known_not_learned: int = 0
 
 
 def scope_key(concept_ids: Collection[UUID] | None) -> str:
@@ -90,10 +93,12 @@ async def _affected_users(
     return await repository.evidence_users(session, wanted | dependents)
 
 
-async def _replay_user(maint: MaintDatabase, user_id: UUID, rules: Rules, now: datetime) -> None:
+async def _replay_user(maint: MaintDatabase, user_id: UUID, rules: Rules, now: datetime) -> int:
     async with maint.maint_tx(user_id) as uow:
         await repository.lock_user(uow.session, user_id)
-        await service.rebuild_user(uow.session, user_id, rules=rules, now=now)
+        return await service.rebuild_user(
+            uow.session, user_id, rules=rules, now=now, start_cards=True
+        )
 
 
 async def run(
@@ -108,8 +113,10 @@ async def run(
         async with maint.system_tx() as system:
             row = await repository.rescore_by_id(system.session, rescore_id)
             # A failed row runs again: its learners already done keep the same scores on a rerun.
-            if row is None or row.status == "done":
+            if row is None:
                 return Outcome("skipped")
+            if row.status == "done":
+                return Outcome("skipped", row.users_done, None, row.known_not_learned)
             if row.config_version != rules.version:
                 raise ValueError("the rescore row is for another config_version")
             await repository.set_rescore(
@@ -117,30 +124,36 @@ async def run(
                 rescore_id,
                 status="running",
                 users_done=0,
+                known_not_learned=0,
                 error_code=None,
                 ended_at=None,
             )
             users = await _affected_users(system.session, row.concept_ids)
 
-        done = 0
+        done = lost = 0
         try:
             for user_id in users:
-                await _replay_user(maint, user_id, rules, now)
+                lost += await _replay_user(maint, user_id, rules, now)
                 done += 1
         except SnapshotMissingError:
-            return await _finish(maint, rescore_id, done, "graph_snapshot_missing", now)
+            return await _finish(maint, rescore_id, done, lost, "graph_snapshot_missing", now)
         except Exception as error:
             # Only the class name goes to the log: database error text can quote statements.
             report_exception(error)
             log.warning(
                 "rescore_failed", config_version=rules.version, error_class=type(error).__name__
             )
-            return await _finish(maint, rescore_id, done, "replay_failed", now)
-        return await _finish(maint, rescore_id, done, None, now)
+            return await _finish(maint, rescore_id, done, lost, "replay_failed", now)
+        return await _finish(maint, rescore_id, done, lost, None, now)
 
 
 async def _finish(
-    maint: MaintDatabase, rescore_id: UUID, done: int, error_code: str | None, now: datetime
+    maint: MaintDatabase,
+    rescore_id: UUID,
+    done: int,
+    known_not_learned: int,
+    error_code: str | None,
+    now: datetime,
 ) -> Outcome:
     status: Literal["done", "failed"] = "failed" if error_code else "done"
     async with maint.system_tx() as system:
@@ -149,11 +162,18 @@ async def _finish(
             rescore_id,
             status=status,
             users_done=done,
+            known_not_learned=known_not_learned,
             error_code=error_code,
             ended_at=now,
         )
-    log.info("rescore_ended", status=status, users_done=done, error_code=error_code)
-    return Outcome(status, done, error_code)
+    log.info(
+        "rescore_ended",
+        status=status,
+        users_done=done,
+        known_not_learned=known_not_learned,
+        error_code=error_code,
+    )
+    return Outcome(status, done, error_code, known_not_learned)
 
 
 async def request_and_run(

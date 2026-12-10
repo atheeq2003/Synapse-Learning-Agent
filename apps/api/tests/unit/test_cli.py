@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy.exc import DBAPIError
 
 from synapse.cli.main import main
+from synapse.learning.rescore import Outcome
 from synapse.platform import roles
 from synapse.platform.settings import Settings, SettingsError
 
@@ -233,3 +234,29 @@ def test_questions_retract_says_what_is_missing(
     env.delenv("CONTENT_DATABASE_URL", raising=False)
     assert main(["questions", "retract", "00000000-0000-4000-8000-000000000001"]) == 1
     assert "CONTENT_DATABASE_URL" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("status", "first_line"),
+    [
+        ("done", "Rescore done: 4 learner(s) replayed."),
+        ("skipped", "Rescore skipped: this config_version and scope were already rescored."),
+    ],
+)
+def test_rescore_prints_the_count_for_the_release_notes(
+    env: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    status: str,
+    first_line: str,
+) -> None:
+    async def ran(url: str, rules: object, concepts: object) -> Outcome:
+        return Outcome(status, users_done=4, known_not_learned=7)  # type: ignore[arg-type]
+
+    env.setenv("MAINT_DATABASE_URL", "postgresql+asyncpg://synapse_maint:pw@localhost:5432/synapse")
+    env.setattr("synapse.cli.main._run_rescore", ran)
+    assert main(["rescore"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        first_line,
+        "7 concept(s) that were known before mastery scores are not Learned now and are back on"
+        " the path.",
+    ]
