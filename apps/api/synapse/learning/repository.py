@@ -3,7 +3,7 @@ Everything runs under the caller's `user_tx` or `maint_tx` (row-level security) 
 user. The app role can insert events, never change one."""
 
 import json
-from collections.abc import Collection, Mapping
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final
@@ -47,7 +47,7 @@ _EVENTS: Final = text(
     SELECT e.seq, e.concept_id, e.kind, e.passed, e.difficulty, e.graph_version,
            coalesce(e.question_id, a.question_id) AS question_id,
            coalesce(e.level, q.level) AS level, e.sure, e.key_point_ids, e.config_version,
-           coalesce(q.status = 'rejected', false) AS withdrawn
+           coalesce(q.status = 'rejected', false) AS withdrawn, e.created_at
     FROM evidence_events e
     LEFT JOIN check_answers a
         ON e.config_version = '0' AND a.user_id = e.user_id AND a.evidence_seq = e.seq
@@ -66,22 +66,26 @@ _ORIGINS: Final = text(
     """
 ).bindparams(bindparam("seqs", type_=ARRAY(BigInteger)))
 _STANDINGS: Final = text(
-    "SELECT concept_id, mastery, cleared, applied, once_learned, updated_seq FROM knowledge_states"
+    "SELECT concept_id, mastery, cleared, applied, once_learned, updated_seq, stability_days,"
+    " fsrs_difficulty, due_at, last_review, card_started_at FROM knowledge_states"
     " WHERE user_id = :user_id AND concept_id = ANY(:ids)"
 ).bindparams(bindparam("ids", type_=ARRAY(PG_UUID(as_uuid=True))))
 _UPSERT_STANDING: Final = text(
     """
     INSERT INTO knowledge_states
         (user_id, concept_id, mastery, cleared, applied, once_learned, config_version,
-         updated_seq, updated_at)
+         updated_seq, updated_at, stability_days, fsrs_difficulty, due_at, last_review,
+         card_started_at)
     VALUES
         (:user_id, :concept_id, :mastery, :cleared, :applied, :once_learned, :config_version,
-         :seq, :now)
+         :seq, :now, :stability_days, :difficulty, :due_at, :last_review, :card_started_at)
     ON CONFLICT (user_id, concept_id) DO UPDATE
         SET mastery = EXCLUDED.mastery, cleared = EXCLUDED.cleared,
             applied = EXCLUDED.applied, once_learned = EXCLUDED.once_learned,
             config_version = EXCLUDED.config_version, updated_seq = EXCLUDED.updated_seq,
-            updated_at = EXCLUDED.updated_at
+            updated_at = EXCLUDED.updated_at, stability_days = EXCLUDED.stability_days,
+            fsrs_difficulty = EXCLUDED.fsrs_difficulty, due_at = EXCLUDED.due_at,
+            last_review = EXCLUDED.last_review, card_started_at = EXCLUDED.card_started_at
     """
 )
 _FLAGS: Final = text(
@@ -106,16 +110,8 @@ _OPEN_KEYS: Final = text(
 _DELETE_STANDINGS: Final = text("DELETE FROM knowledge_states WHERE user_id = :user_id")
 _DELETE_FLAGS: Final = text("DELETE FROM misconception_flags WHERE user_id = :user_id")
 _CARDS: Final = text(
-    "SELECT concept_id, stability_days, fsrs_difficulty, due_at, last_review FROM knowledge_states"
-    " WHERE user_id = :user_id AND due_at IS NOT NULL"
-)
-_SET_CARD: Final = text(
-    """
-    UPDATE knowledge_states
-    SET stability_days = :stability_days, fsrs_difficulty = :difficulty, due_at = :due_at,
-        last_review = :last_review
-    WHERE user_id = :user_id AND concept_id = :concept_id
-    """
+    "SELECT concept_id, stability_days, fsrs_difficulty, due_at, last_review, card_started_at"
+    " FROM knowledge_states WHERE user_id = :user_id AND due_at IS NOT NULL"
 )
 _QUESTION_USERS: Final = text(
     "SELECT user_id FROM question_evidence_index WHERE question_id = :question_id ORDER BY user_id"
@@ -136,6 +132,7 @@ class EventRow:
     key_point_ids: tuple[str, ...] = ()
     config_version: str = ""
     withdrawn: bool = False
+    recorded_at: datetime | None = None
 
 
 async def lock_user(session: AsyncSession, user_id: UUID) -> None:
@@ -206,6 +203,7 @@ async def events(session: AsyncSession, user_id: UUID) -> list[EventRow]:
             tuple(r.key_point_ids or ()),
             r.config_version,
             r.withdrawn,
+            r.created_at,
         )
         for r in result
     ]
@@ -245,10 +243,48 @@ async def stored_standings(
                 cleared=r.cleared,
                 applied=r.applied,
                 once_learned=r.once_learned,
+                card=_card_of(r),
             ),
             r.updated_seq,
         )
         for r in result
+    }
+
+
+def _card_of(row: Row[Any]) -> Card | None:
+    """The review card of a stored row, or None: the five card columns are set together or not."""
+    if row.due_at is None:
+        return None
+    return Card(
+        row.stability_days, row.fsrs_difficulty, row.due_at, row.last_review, row.card_started_at
+    )
+
+
+def _standing_params(
+    user_id: UUID,
+    concept_id: UUID,
+    ks: KnowledgeState,
+    *,
+    config_version: str,
+    seq: int,
+    now: datetime,
+) -> dict[str, Any]:
+    card = ks.card
+    return {
+        "user_id": user_id,
+        "concept_id": concept_id,
+        "mastery": ks.mastery,
+        "cleared": ks.cleared,
+        "applied": ks.applied,
+        "once_learned": ks.once_learned,
+        "config_version": config_version,
+        "seq": seq,
+        "now": now,
+        "stability_days": None if card is None else card.stability_days,
+        "difficulty": None if card is None else card.difficulty,
+        "due_at": None if card is None else card.due_at,
+        "last_review": None if card is None else card.last_review,
+        "card_started_at": None if card is None else card.started_at,
     }
 
 
@@ -283,17 +319,7 @@ async def write_book(
     """Store the standing of the concepts given and the flags that changed from `before` to
     `after`. Rows that did not change are not written."""
     standings = [
-        {
-            "user_id": user_id,
-            "concept_id": concept_id,
-            "mastery": ks.mastery,
-            "cleared": ks.cleared,
-            "applied": ks.applied,
-            "once_learned": ks.once_learned,
-            "config_version": config_version,
-            "seq": seq,
-            "now": now,
-        }
+        _standing_params(user_id, concept_id, ks, config_version=config_version, seq=seq, now=now)
         for concept_id in concept_ids
         for ks in [after.concepts.get(concept_id, KnowledgeState())]
         # An event that moved nothing writes nothing: no row appears for a concept with no state.
@@ -327,17 +353,9 @@ async def replace_book(
         await session.execute(
             _UPSERT_STANDING,
             [
-                {
-                    "user_id": user_id,
-                    "concept_id": concept_id,
-                    "mastery": ks.mastery,
-                    "cleared": ks.cleared,
-                    "applied": ks.applied,
-                    "once_learned": ks.once_learned,
-                    "config_version": config_version,
-                    "seq": seq,
-                    "now": now,
-                }
+                _standing_params(
+                    user_id, concept_id, ks, config_version=config_version, seq=seq, now=now
+                )
                 for concept_id, ks in book.concepts.items()
             ],
         )
@@ -349,32 +367,9 @@ async def replace_book(
 
 
 async def cards(session: AsyncSession, user_id: UUID) -> dict[UUID, Card]:
-    """The learner's review cards, by concept."""
+    """The learner's review cards, by concept (the rows that hold one)."""
     result = await session.execute(_CARDS, {"user_id": user_id})
-    return {
-        r.concept_id: Card(r.stability_days, r.fsrs_difficulty, r.due_at, r.last_review)
-        for r in result
-    }
-
-
-async def set_cards(session: AsyncSession, user_id: UUID, cards: Mapping[UUID, Card]) -> None:
-    """Put each card on its concept's stored standing, which must exist."""
-    if not cards:
-        return
-    await session.execute(
-        _SET_CARD,
-        [
-            {
-                "user_id": user_id,
-                "concept_id": concept_id,
-                "stability_days": card.stability_days,
-                "difficulty": card.difficulty,
-                "due_at": card.due_at,
-                "last_review": card.last_review,
-            }
-            for concept_id, card in cards.items()
-        ],
-    )
+    return {r.concept_id: card for r in result if (card := _card_of(r)) is not None}
 
 
 def _flag_params(

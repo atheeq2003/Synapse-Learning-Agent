@@ -21,7 +21,7 @@ from synapse.learning import config as mastery_config
 from synapse.learning import fills, repository
 from synapse.learning.core import book as replay
 from synapse.learning.core import explain as explaining
-from synapse.learning.core import knowledge, legacy, questions, scheduling
+from synapse.learning.core import knowledge, legacy, questions
 from synapse.learning.core import mastery as scoring
 from synapse.learning.core.knowledge import EffectiveState as EffectiveState
 from synapse.learning.core.knowledge import KnowledgeState
@@ -161,6 +161,24 @@ class QuestionRetracted:
 
 
 @dataclass(frozen=True, slots=True)
+class Review:
+    """A scheduled review of a concept: a checked question served again when the card was due.
+    A pass on a concept that is Fading makes it Learned again; a fail is a strong negative event and
+    an FSRS lapse of the card. The review is timed by when it is recorded."""
+
+    concept_id: UUID
+    passed: bool
+    idempotency_key: str
+    occurred_at: datetime
+    kind: Literal["review"] = "review"
+    difficulty: Difficulty = "medium"
+    question_id: UUID | None = None
+    level: str | None = None
+    sure: bool = False
+    key_point_ids: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class ExplainBack:
     """A learner's explanation of a concept, graded against its key points. The strongest
     evidence there is; `key_point_ids` are the points the explanation bears on."""
@@ -174,7 +192,6 @@ class ExplainBack:
     key_point_ids: tuple[str, ...] = ()
 
 
-# The other kinds of evidence (review, ...) join this union with the stories that make them.
 EvidenceInput = (
     CheckAnswer
     | ProbeAnswer
@@ -185,6 +202,7 @@ EvidenceInput = (
     | DownstreamMistake
     | QuestionRetracted
     | ExplainBack
+    | Review
 )
 
 
@@ -197,7 +215,7 @@ class Recorded:
 def _question_fields(evidence: EvidenceInput) -> dict[str, Any]:
     """The question an answer or a retraction names, and the answer's tags (`knowledge.Evidence`
     takes the same names)."""
-    if isinstance(evidence, CheckAnswer | ProbeAnswer):
+    if isinstance(evidence, CheckAnswer | ProbeAnswer | Review):
         return {
             "question_id": evidence.question_id,
             "level": evidence.level,
@@ -285,6 +303,7 @@ async def record_evidence(
             passed=evidence.passed,
             difficulty=evidence.difficulty,
             graph_version=graph_version,
+            recorded_at=now,
             **_question_fields(evidence),
         )
         touched = {concept_id, *knowledge.prerequisite_closure(concept_id, graph_map)}
@@ -304,6 +323,7 @@ async def record_evidence(
             graph_map,
         )
         after = knowledge.advance(before, event, graph_map, moved)
+        after = replay.advance_cards(before, after, event, touched, lambda _c, _e: now)
         await repository.write_book(
             session,
             user_id,
@@ -330,9 +350,10 @@ async def rebuild_user(
     under `rules`. The caller holds the learner's lock. Evidence rows are never changed. A learner
     with no evidence keeps no rows.
 
-    A review card stays on a concept that was Learned in the replay, with its dates. With
-    `start_cards`, each concept that is Learned and has no card gets one starting at `now`, not at
-    the time of the old evidence, so no review is overdue on the day of the rescore.
+    The review cards are folded again from the log: each card keeps the start it was stored with,
+    and every review after that start is applied to it (see `learning.core.book.advance_cards`). A
+    concept Learned with no stored card, such as one learned before cards existed, starts its card
+    at `now` when `start_cards` is set, and at its own Learned event otherwise.
 
     Returns how many concepts the learner's early events made Known under the old rule that are
     not Learned now.
@@ -344,8 +365,16 @@ async def rebuild_user(
     snapshots = await _snapshots(session, rows, store_early_at=now)
     events = [_evidence(row) for row in rows]
     withdrawn = {row.seq for row in rows if row.withdrawn}
-    book, _ = replay.rebuild((e for e in events if e.seq not in withdrawn), rules, snapshots)
     held = await repository.cards(session, user_id)
+
+    def start_of(concept_id: UUID, event: knowledge.Evidence) -> datetime:
+        if concept_id in held:
+            return held[concept_id].started_at
+        return now if start_cards or event.recorded_at is None else event.recorded_at
+
+    book, _ = replay.rebuild(
+        (e for e in events if e.seq not in withdrawn), rules, snapshots, start_of=start_of
+    )
     await repository.replace_book(
         session,
         user_id,
@@ -354,21 +383,12 @@ async def rebuild_user(
         seq=max(row.seq for row in rows),
         now=now,
     )
-    cards = {
-        concept: card
-        for concept, card in held.items()
-        if concept in book.concepts and book.concepts[concept].once_learned
-    }
 
     def learned(concept_id: UUID) -> bool:
         ks = book.concepts.get(concept_id, KnowledgeState())
-        return knowledge.effective_state(ks, now) == knowledge.LEARNED
+        # A faded concept was Learned, so it is not counted as moved off the path.
+        return knowledge.effective_state(ks, now) in (knowledge.LEARNED, knowledge.FADING)
 
-    if start_cards:
-        for concept_id in book.concepts:
-            if concept_id not in cards and learned(concept_id):
-                cards[concept_id] = scheduling.first_card(now)
-    await repository.set_cards(session, user_id, cards)
     was_known = legacy.known((e for e in events if e.seq in early), snapshots)
     if not was_known:
         return 0
@@ -414,6 +434,7 @@ async def _snapshots(
 
 def _evidence(row: repository.EventRow) -> knowledge.Evidence:
     return knowledge.Evidence(
+        recorded_at=row.recorded_at,
         seq=row.seq,
         concept_id=row.concept_id,
         kind=row.kind,
