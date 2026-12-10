@@ -221,7 +221,7 @@ class Rig:
         """Known states written. Mastery scores (a row with a score and no state change) are
         not counted: a chat signal may move a score, never a state."""
         rows = await self.owner(
-            "SELECT count(*) AS n FROM knowledge_states WHERE user_id = :u AND state = 'known'",
+            "SELECT count(*) AS n FROM knowledge_states WHERE user_id = :u AND applied",
             u=user_id,
         )
         return int(rows[0].n)
@@ -246,6 +246,7 @@ async def rig(stack: Stack, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Ri
         "tutor_threads",
         "evidence_events",
         "knowledge_states",
+        "misconception_flags",
     ):
         await the_rig.owner(f"DELETE FROM {table} WHERE user_id = ANY(:ids)", ids=users)  # noqa: S608
     await the_rig.owner("DELETE FROM concepts WHERE id = ANY(:ids)", ids=concepts)

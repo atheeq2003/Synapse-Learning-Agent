@@ -1,8 +1,5 @@
 """The tutor's level block and the open-misconception rule: pure text and set work."""
 
-from uuid import UUID
-
-from synapse.learning.core.misconceptions import MAX_FLAGS_PER_CONCEPT, GradedPoint, open_flags
 from synapse.tutor.core import level
 from synapse.tutor.core.level import Prerequisite, build_level
 
@@ -71,54 +68,3 @@ def test_the_block_names_only_the_concept_and_its_prerequisites() -> None:
     block = build_level("Derivatives", CALIBRATION, FIXED)
     for other in ("Integrals", "Chain rule"):
         assert other not in block
-
-
-A, B = UUID(int=1), UUID(int=2)
-Q1, Q2 = UUID(int=11), UUID(int=12)
-
-
-def point(
-    concept: UUID, key: str, result: str, mid: str | None = None, question: UUID = Q1
-) -> GradedPoint:
-    return GradedPoint(concept, question, key, result, mid)
-
-
-def test_a_misconception_is_open_until_a_later_grade_of_the_same_point() -> None:
-    flags = open_flags(
-        [
-            point(A, "kp_one", "misconception", "wrong_one"),
-            point(A, "kp_two", "misconception", "wrong_two"),
-            point(B, "kp_one", "misconception", "wrong_b"),
-            point(A, "kp_one", "covered"),  # closes wrong_one
-            point(
-                B, "kp_one", "missed"
-            ),  # closes wrong_b: the mistake is gone, the gap is not a flag
-        ]
-    )
-    assert flags == {A: ("wrong_two",)}
-
-
-def test_a_grade_on_another_question_does_not_close_a_flag() -> None:
-    # The model names key points per question, so two questions can both say "definition".
-    flags = open_flags(
-        [
-            point(A, "definition", "misconception", "wrong_term", question=Q1),
-            point(A, "definition", "covered", question=Q2),
-        ]
-    )
-    assert flags == {A: ("wrong_term",)}
-    closed = open_flags(
-        [
-            point(A, "definition", "misconception", "wrong_term", question=Q1),
-            point(A, "definition", "covered", question=Q1),
-        ]
-    )
-    assert closed == {}
-
-
-def test_flags_are_sorted_unique_and_capped() -> None:
-    points = [point(A, f"kp_{n}", "misconception", f"m_{n:02d}") for n in range(9)]
-    points.append(point(A, "kp_dup", "misconception", "m_00"))
-    flags = open_flags(points)
-    assert flags[A] == tuple(f"m_{n:02d}" for n in range(MAX_FLAGS_PER_CONCEPT))
-    assert open_flags([]) == {}

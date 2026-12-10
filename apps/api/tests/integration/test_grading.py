@@ -185,10 +185,10 @@ class Rig:
             sched_db=self.sched, database=self.app, gateway=llm, now=self.now
         )
 
-    async def known(self, user_id: UUID, concept_id: UUID) -> bool:
+    async def state(self, user_id: UUID, concept_id: UUID) -> str:
         async with self.app.user_tx(user_id) as uow:
             states = await service.states_for(uow, [concept_id], now=self.now)
-        return states[concept_id] == "known"
+        return states[concept_id]
 
 
 @pytest.fixture
@@ -198,7 +198,13 @@ async def rig(stack: Stack) -> AsyncIterator[Rig]:
     await the_rig.owner("DELETE FROM pending_grades WHERE status = 'pending'")
     yield the_rig
     users, concepts = the_rig.users, the_rig.concepts
-    for table in ("check_answers", "pending_grades", "evidence_events", "knowledge_states"):
+    for table in (
+        "check_answers",
+        "pending_grades",
+        "evidence_events",
+        "knowledge_states",
+        "misconception_flags",
+    ):
         await the_rig.owner(f"DELETE FROM {table} WHERE user_id = ANY(:ids)", ids=users)  # noqa: S608
     await the_rig.owner("DELETE FROM questions WHERE concept_id = ANY(:ids)", ids=concepts)
     await the_rig.owner("DELETE FROM concepts WHERE id = ANY(:ids)", ids=concepts)
@@ -219,7 +225,7 @@ async def test_a_right_mcq_answer_is_graded_in_code_and_recorded(rig: Rig) -> No
     events = await rig.events(user)
     assert [e.passed for e in events] == [True]
     assert rows[0].evidence_seq == events[0].seq
-    assert await rig.known(user, concept)
+    assert await rig.state(user, concept) == "learning"
 
 
 async def test_a_wrong_mcq_answer_is_recorded_but_changes_no_state(rig: Rig) -> None:
@@ -227,7 +233,7 @@ async def test_a_wrong_mcq_answer_is_recorded_but_changes_no_state(rig: Rig) -> 
     question = await rig.question(concept)
     assert not (await rig.mcq(user, question, 0, "key-wrong-1")).passed
     assert [e.passed for e in await rig.events(user)] == [False]
-    assert not await rig.known(user, concept)
+    assert await rig.state(user, concept) == "unknown"
 
 
 async def test_a_repeated_key_adds_nothing(rig: Rig) -> None:
@@ -301,7 +307,7 @@ async def test_an_injection_is_never_graded_correct_even_when_the_model_obeys(ri
     )
     assert isinstance(result, grading.Graded)
     assert not result.passed
-    assert not await rig.known(user, concept)
+    assert await rig.state(user, concept) == "unknown"
 
 
 @pytest.mark.parametrize(
@@ -373,7 +379,7 @@ async def test_a_pending_answer_is_graded_by_the_sweeper_once_it_is_due(rig: Rig
     events = await rig.events(user)
     assert [e.passed for e in events] == [True]
     assert events[0].occurred_at == T0  # the moment it was answered, not graded
-    assert await rig.known(user, concept)
+    assert await rig.state(user, concept) == "learning"
 
     calls = adapter.calls
     assert await rig.sweep(llm) == 0  # nothing left to do, nothing written twice

@@ -217,3 +217,19 @@ def test_rescore_takes_repeated_concept_ids_and_none_means_everyone() -> None:
     )
     assert scoped.concept == [UUID(int=1), UUID(int=2)]
     assert _parser().parse_args(["rescore"]).concept is None
+
+
+def test_questions_retract_needs_a_question_id(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as refused:
+        main(["questions", "retract", "not-an-id"])
+    assert refused.value.code == 2
+    assert "invalid UUID value" in capsys.readouterr().err
+
+
+def test_questions_retract_says_what_is_missing(
+    env: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Without the content database URL the command names the setting and stops before any write.
+    env.delenv("CONTENT_DATABASE_URL", raising=False)
+    assert main(["questions", "retract", "00000000-0000-4000-8000-000000000001"]) == 1
+    assert "CONTENT_DATABASE_URL" in capsys.readouterr().err

@@ -7,7 +7,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 from pydantic import ValidationError
 
-from synapse.learning.core.knowledge import Evidence, step
+from synapse.learning.core.knowledge import Book, Evidence, advance
 from synapse.memory.core import extraction as rules
 from synapse.memory.core.extraction import Extraction, MemoryNote, Turn
 from synapse.platform.llm.schema_guard import forbidden_fields
@@ -94,8 +94,8 @@ def test_the_retry_delay_grows_and_stops_at_the_cap() -> None:
 
 
 @given(st.lists(st.booleans(), max_size=8), st.booleans())
-def test_a_chat_signal_never_changes_the_known_set(passes: list[bool], signal: bool) -> None:
+def test_a_chat_signal_never_changes_the_knowledge(passes: list[bool], signal: bool) -> None:
     concept = UUID(int=1)
-    known = frozenset({UUID(int=2)})
+    book = Book()
     event = Evidence(seq=len(passes) + 1, concept_id=concept, kind="chat_signal", passed=signal)
-    assert step(known, event, {concept: [UUID(int=2)]}) == known
+    assert advance(book, event, {concept: [UUID(int=2)]}, {}) == book

@@ -219,8 +219,14 @@ def seed(api: Api, user: User) -> None:
         k=uuid4().hex,
     )
     api.owner(
-        "INSERT INTO knowledge_states (user_id, concept_id, state, config_version, updated_seq,"
-        " updated_at) VALUES (:u, :c, 'known', '1', 1, now())",
+        "INSERT INTO knowledge_states (user_id, concept_id, mastery, applied,"
+        " config_version, updated_seq, updated_at) VALUES (:u, :c, 900000, true, '1', 1, now())",
+        u=uid,
+        c=concept,
+    )
+    api.owner(
+        "INSERT INTO misconception_flags (user_id, concept_id, key_point_id, status, updated_seq,"
+        " updated_at) VALUES (:u, :c, 'kp_seed', 'open', 1, now())",
         u=uid,
         c=concept,
     )

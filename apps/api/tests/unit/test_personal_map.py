@@ -7,7 +7,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from synapse.graph.core.personal_map import (
-    KNOWN,
+    LEARNED,
     UNKNOWN,
     BaseMap,
     BaseNode,
@@ -35,7 +35,7 @@ def build(
 
 
 def view(base: BaseMap, known: set[int], depth: int = 3) -> tuple[list[int], dict[int, bool], int]:
-    states: dict[UUID, State] = {cid(n): KNOWN for n in known}
+    states: dict[UUID, State] = {cid(n): LEARNED for n in known}
     result = personal_map(base, PrivateExtensions(), states, Calibration(depth), NOW)
     path = [i.int - 1 for i in result.path]
     visible = {v.id.int - 1: v.visible for v in result.nodes}
@@ -122,7 +122,7 @@ def test_no_concept_on_the_path_comes_before_one_of_its_prerequisites(
     drawn: tuple[BaseMap, set[int], int],
 ) -> None:
     base, known, depth = drawn
-    states: dict[UUID, State] = {cid(n): KNOWN for n in known}
+    states: dict[UUID, State] = {cid(n): LEARNED for n in known}
     result = personal_map(base, PrivateExtensions(), states, Calibration(depth), NOW)
     position = {node: i for i, node in enumerate(result.path)}
     assert len(position) == len(result.path)  # each once
@@ -136,11 +136,11 @@ def test_the_path_holds_exactly_the_visible_concepts_but_the_root(
     drawn: tuple[BaseMap, set[int], int],
 ) -> None:
     base, known, depth = drawn
-    states: dict[UUID, State] = {cid(n): KNOWN for n in known}
+    states: dict[UUID, State] = {cid(n): LEARNED for n in known}
     result = personal_map(base, PrivateExtensions(), states, Calibration(depth), NOW)
     shown = {v.id for v in result.nodes if v.visible and v.id != base.root_id}
     assert set(result.path) == shown
-    assert all(v.state == (KNOWN if v.id.int - 1 in known else UNKNOWN) for v in result.nodes)
+    assert all(v.state == (LEARNED if v.id.int - 1 in known else UNKNOWN) for v in result.nodes)
 
 
 def test_a_cycle_does_not_hang_the_order() -> None:
@@ -149,7 +149,7 @@ def test_a_cycle_does_not_hang_the_order() -> None:
 
 
 def test_only_known_concepts_within_the_shown_depth_can_be_revealed() -> None:
-    states: dict[UUID, State] = {cid(1): KNOWN, cid(5): KNOWN}  # 5 is deeper than depth 2
+    states: dict[UUID, State] = {cid(1): LEARNED, cid(5): LEARNED}  # 5 is deeper than depth 2
     result = personal_map(MAP, PrivateExtensions(), states, Calibration(2), NOW)
     revealable = {v.id.int - 1: v.revealable for v in result.nodes}
     assert revealable == {0: False, 1: True, 2: False, 3: False, 4: False, 5: False}

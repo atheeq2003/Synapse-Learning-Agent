@@ -1,5 +1,5 @@
-"""Evidence and the Known rule on real Postgres: one writer, replayable, per user (AD-3), and the
-personal map it feeds through the map stream (AD-11)."""
+"""Evidence and concept states on real Postgres: one writer, replayable, per user, and the
+personal map it feeds through the map stream."""
 
 import asyncio
 from collections.abc import Awaitable, Callable, Iterator
@@ -16,8 +16,10 @@ from sqlalchemy.exc import DBAPIError
 from synapse.graph.core.dedup import name_key
 from synapse.learning import config as mastery_config
 from synapse.learning import repository, service
+from synapse.learning.core import book as replay
 from synapse.learning.core import knowledge
-from synapse.learning.core.knowledge import State
+from synapse.learning.core import mastery as scoring
+from synapse.learning.core.knowledge import EffectiveState
 from synapse.learning.service import CheckAnswer, ProbeAnswer
 from synapse.platform.db import Database, UnitOfWork
 from tests.integration.conftest import Stack
@@ -90,15 +92,23 @@ class Db:
 
 
 def record(
-    database: Db, user: User, concept: UUID, key: str, *, passed: bool = True
+    database: Db,
+    user: User,
+    concept: UUID,
+    key: str,
+    *,
+    passed: bool = True,
+    level: str | None = None,
 ) -> service.Recorded:
     return database.run(
         user,
-        lambda uow: service.record_evidence(uow, CheckAnswer(concept, passed, key, NOW), now=NOW),
+        lambda uow: service.record_evidence(
+            uow, CheckAnswer(concept, passed, key, NOW, level=level), now=NOW
+        ),
     )
 
 
-def states(database: Db, user: User, ids: list[UUID]) -> dict[UUID, State]:
+def states(database: Db, user: User, ids: list[UUID]) -> dict[UUID, EffectiveState]:
     return database.run(user, lambda uow: service.states_for(uow, ids, now=NOW))
 
 
@@ -107,25 +117,25 @@ def database(stack: Stack) -> Db:
     return Db(stack.app_url)
 
 
-def test_a_pass_makes_the_concept_and_its_prerequisites_known(api: Api, database: Db) -> None:
+def test_a_pass_moves_mastery_and_two_applied_passes_make_a_concept_learned(
+    api: Api, database: Db
+) -> None:
     a, _ = two_users(api)
     c = chain(api)
-    recorded = record(database, a, c[2], "k1")
+    recorded = record(database, a, c[2], "k1", level="apply")
     assert (recorded.seq, recorded.duplicate) == (1, False)
-    assert recorded.newly_known == set(c[:3])
-    assert states(database, a, c) == {
-        c[0]: "known",
-        c[1]: "known",
-        c[2]: "known",
-        c[3]: "unknown",
-    }
+    # One checked pass is a medium step (0.6 of the way): applied, but not yet mastered.
+    assert states(database, a, c)[c[2]] == "learning"
+    record(database, a, c[2], "k2", level="apply")  # 0.6 + 0.4 x 0.6 = 0.84
+    assert states(database, a, c)[c[2]] == "learned"
+    # A pass proves nothing about the prerequisites: only a probe credits them.
+    assert {states(database, a, c)[x] for x in c[:2]} == {"unknown"}
 
 
 def test_a_failed_answer_changes_no_state_but_is_logged(api: Api, database: Db) -> None:
     a, _ = two_users(api)
     c = chain(api, 2)
-    recorded = record(database, a, c[1], "k1", passed=False)
-    assert recorded.newly_known == frozenset()
+    record(database, a, c[1], "k1", passed=False)
     assert set(states(database, a, c).values()) == {"unknown"}
     assert api.owner("SELECT count(*) FROM evidence_events WHERE user_id = :u", u=a.id)[0][0] == 1
 
@@ -136,9 +146,7 @@ def test_the_same_key_adds_nothing_and_returns_the_first_seq(api: Api, database:
     first = record(database, a, c[0], "same")
     again = record(database, a, c[1], "same")  # a retry, even with other content
     assert (first.seq, again.seq, again.duplicate) == (1, 1, True)
-    assert again.newly_known == frozenset()
     assert api.owner("SELECT count(*) FROM evidence_events WHERE user_id = :u", u=a.id)[0][0] == 1
-    assert states(database, a, c)[c[1]] == "unknown"
 
 
 def test_the_app_role_cannot_change_or_delete_an_event(api: Api, database: Db) -> None:
@@ -177,26 +185,46 @@ def test_parallel_writers_get_distinct_consecutive_seqs(api: Api, stack: Stack) 
 
 
 def test_replaying_the_events_gives_the_stored_states(api: Api, database: Db) -> None:
-    """The replay test for `config_version: 0` (AD-3)."""
+    """A rebuild from the log gives the states that the live writes stored."""
     a, _ = two_users(api)
     c = chain(api, 6)
-    for i, concept in enumerate([c[1], c[4], c[2], c[0]]):
-        record(database, a, concept, f"k{i}", passed=i != 2)
+    for i, concept in enumerate([c[1], c[4], c[2], c[0], c[4]]):
+        record(database, a, concept, f"k{i}", passed=i != 2, level="apply")
 
-    async def read(uow: UnitOfWork) -> set[UUID]:
+    async def read(uow: UnitOfWork) -> dict[UUID, EffectiveState]:
         rows = await repository.events(uow.session, a.id)
-        graph: dict[UUID, set[UUID]] = {}
-        for row in await uow.session.execute(
-            text("SELECT src_id, dst_id FROM edges WHERE type = 'prerequisite_of'")
-        ):
-            graph.setdefault(row.dst_id, set()).add(row.src_id)
-        events_ = [knowledge.Evidence(r.seq, r.concept_id, r.kind, r.passed) for r in rows]
-        return set(knowledge.replay(events_, graph))
+        events_ = [
+            knowledge.Evidence(
+                r.seq,
+                r.concept_id,
+                r.kind,
+                r.passed,
+                r.difficulty,
+                r.graph_version,
+                r.question_id,
+                r.level,
+                r.sure,
+                r.key_point_ids,
+            )
+            for r in rows
+        ]
+        snapshots = {}
+        for version in {e.graph_version for e in events_}:
+            edges = await repository.snapshot(uow.session, version)
+            assert edges is not None
+            snapshots[version] = scoring.prerequisite_map(edges)
+        book, _ = replay.rebuild(events_, mastery_config.current(), snapshots)
+        return {
+            concept: knowledge.effective_state(
+                book.concepts.get(concept, knowledge.KnowledgeState()), NOW
+            )
+            for concept in c
+        }
 
-    replayed: set[UUID] = database.run(a, read)
-    stored = {k for k, v in states(database, a, c).items() if v == "known"}
-    assert replayed & set(c) == stored
-    assert stored == set(c[:5])  # c1 and c4 passed (c2 failed), so c0..c4 are known; c5 is not
+    replayed: dict[UUID, EffectiveState] = database.run(a, read)
+    assert replayed == states(database, a, c)
+    assert replayed[c[4]] == "learned"  # two applied passes on c4 (one failed in between)
+    assert replayed[c[2]] == "unknown"  # its one answer failed
 
 
 def test_events_store_the_versions_they_were_scored_under(api: Api, database: Db) -> None:
@@ -242,13 +270,14 @@ def test_the_stream_hides_known_concepts_and_sends_the_path(
     assert states_a["known_hidden"] == 0
 
     prereq_id = api.owner("SELECT id FROM concepts WHERE name = :n", n=prereq)[0][0]
-    record(database, a, prereq_id, "pass-prereq")
+    record(database, a, prereq_id, "pass-prereq-1", level="apply")
+    record(database, a, prereq_id, "pass-prereq-2", level="apply")  # Learned: mastery 0.84
 
     states_a, path_a = personal_view(sse(api, a, topic_a["topic_id"])[0])
     assert path_a["order"] == []  # "Everything known"
     assert {n["ref"]: (n["state"], n["visible"]) for n in states_a["nodes"]} == {
         name_key(name): ("unknown", True),
-        name_key(prereq): ("known", False),
+        name_key(prereq): ("learned", False),
     }
     assert states_a["known_hidden"] == 1
 

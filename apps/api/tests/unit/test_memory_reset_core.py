@@ -7,6 +7,7 @@ from synapse.memory.core.registry import ENTRIES, IDENTIFIER, RESET_CANCELS, res
 CLEARED = {
     "evidence_events",
     "knowledge_states",
+    "misconception_flags",
     "episodic_entries",
     "memory_extractions",
     "probe_items",

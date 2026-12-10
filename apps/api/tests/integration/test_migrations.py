@@ -32,6 +32,7 @@ LEARNING_TABLES = {
     "deletion_tombstones",  # account deletion (0019) goes with the same later migrations
     "episodic_entries",  # so does the memory table (0020)
     "memory_extractions",  # and the extraction rows (0021)
+    "misconception_flags",  # concept states and misconception flags (0027)
 }
 GRAPH_TABLES = {"concepts", "concept_aliases", "edges", "base_maps", "base_map_nodes"}
 HEAD_TABLES = IDENTITY_TABLES | {
@@ -124,7 +125,9 @@ def test_identity_migration_downgrades_and_upgrades_on_a_fresh_database(stack: S
             "byo_keys",
             "graph_snapshots",
             "rescores",
-        }  # exports arrive in 0023, memory resets in 0024, learner keys in 0025, mastery in 0026
+            "misconception_flags",
+        }  # exports arrive in 0023, memory resets in 0024, learner keys in 0025, mastery in 0026,
+        # and the misconception flags in 0027
         command.downgrade(config, "0010")
         assert (
             asyncio.run(tables(fresh.migrate_url)) == HEAD_TABLES - {"map_builds"} - LEARNING_TABLES
@@ -148,7 +151,9 @@ def test_identity_migration_downgrades_and_upgrades_on_a_fresh_database(stack: S
             "byo_keys",
             "graph_snapshots",
             "rescores",
-        }  # exports arrive in 0023, memory resets in 0024, learner keys in 0025, mastery in 0026
+            "misconception_flags",
+        }  # exports arrive in 0023, memory resets in 0024, learner keys in 0025, mastery in 0026,
+        # and the misconception flags in 0027
         command.downgrade(config, "base")
     finally:
         asyncio.run(run_sql_autocommit(stack.admin_url, f"DROP DATABASE {name} WITH (FORCE)"))
