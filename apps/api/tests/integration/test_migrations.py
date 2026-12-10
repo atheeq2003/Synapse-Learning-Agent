@@ -35,6 +35,7 @@ LEARNING_TABLES = {
     "misconception_flags",  # concept states and misconception flags (0027)
     "quick_checks",  # quick checks and their items (0029)
     "quick_check_items",
+    "explain_backs",  # explain it back (0030)
 }
 GRAPH_TABLES = {"concepts", "concept_aliases", "edges", "base_maps", "base_map_nodes"}
 HEAD_TABLES = IDENTITY_TABLES | {
@@ -61,6 +62,7 @@ HEAD_TABLES = IDENTITY_TABLES | {
     "probe_items",
     "quick_checks",
     "quick_check_items",
+    "explain_backs",
     "tutor_threads",
     "messages",
     "deletion_tombstones",

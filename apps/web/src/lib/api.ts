@@ -29,6 +29,7 @@ export type VerificationOut = components["schemas"]["VerificationOut"];
 export type DontKnowOut = components["schemas"]["DontKnowOut"];
 export type QuickCheckOut = components["schemas"]["QuickCheckOut"];
 export type QuickCheckAnswerOut = components["schemas"]["QuickCheckAnswerOut"];
+export type ExplainBackOut = components["schemas"]["ExplainBackOut"];
 export type AnswerResult = components["schemas"]["AnswerResult"];
 export type ProbeOffer = components["schemas"]["ProbeOffer"];
 export type ProbeOut = components["schemas"]["ProbeOut"];
@@ -323,6 +324,19 @@ export function createWebApi(options: WebApiOptions = {}) {
         client.DELETE("/v1/quick-checks/{check_id}", {
           params: {
             path: { check_id: id },
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
+        }),
+      ),
+    /** "Explain it back": the explanation is graded against the concept's key points. Nothing is
+     * recorded when grading cannot run. The key makes a retry of the same text safe: the caller
+     * keeps it for one text and sends a new one when the text changes. */
+    explainBack: (conceptId: string, text: string, idempotencyKey: string) =>
+      toResult<ExplainBackOut>(
+        client.POST("/v1/concepts/{concept_id}/explain-back", {
+          body: { idempotency_key: idempotencyKey, text },
+          params: {
+            path: { concept_id: conceptId },
             header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
           },
         }),

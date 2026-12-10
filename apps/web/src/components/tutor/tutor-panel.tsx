@@ -12,6 +12,9 @@ import { useOnline } from "@/hooks/use-online";
 import type { ConceptState } from "@/lib/states";
 import { type Thread, useThread } from "@/lib/tutor/use-thread";
 
+/** A question for the message box, for one concept. `seq` changes with each new draft. */
+export type TutorDraft = { text: string; seq: number; conceptId: string };
+
 /**
  * The tutor beside the map: 440 px (520 px from 1440 px) on the right, a full-screen sheet on small
  * screens. It shows the thread the API holds and streams the reply; it decides nothing.
@@ -26,6 +29,7 @@ export function TutorPanel({
   explaining = false,
   onExplain,
   focusMessage = null,
+  draft = null,
 }: {
   conceptId: string;
   name: string;
@@ -39,6 +43,8 @@ export function TutorPanel({
   onExplain?: (open: boolean, messageId?: string) => void;
   /** A message to bring into view, once the thread has it. */
   focusMessage?: string | null;
+  /** Text for the message box (not sent): the learner reviews it and sends it. */
+  draft?: TutorDraft | null;
 }) {
   const panel = useRef<HTMLElement>(null);
 
@@ -102,7 +108,13 @@ export function TutorPanel({
       )}
       {/* The thread stays mounted behind the explainer, so a reply keeps streaming. */}
       <div className={explaining ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
-        <TutorThread key={conceptId} conceptId={conceptId} name={name} focusMessage={explaining ? null : focusMessage} />
+        <TutorThread
+          key={conceptId}
+          conceptId={conceptId}
+          name={name}
+          focusMessage={explaining ? null : focusMessage}
+          draft={draft?.conceptId === conceptId ? draft : null}
+        />
       </div>
     </aside>
   );
@@ -112,10 +124,12 @@ function TutorThread({
   conceptId,
   name,
   focusMessage,
+  draft,
 }: {
   conceptId: string;
   name: string;
   focusMessage: string | null;
+  draft: TutorDraft | null;
 }) {
   const thread = useThread(conceptId, name);
   const online = useOnline();
@@ -176,7 +190,12 @@ function TutorThread({
       <p role="status" className="sr-only" data-testid="tutor-live">
         {finished?.content ?? ""}
       </p>
-      <Composer disabled={!online || thread.phase !== "ready"} waiting={thread.busy} onSend={(text) => void thread.send(text)} />
+      <Composer
+        disabled={!online || thread.phase !== "ready"}
+        waiting={thread.busy}
+        onSend={(text) => void thread.send(text)}
+        draft={draft}
+      />
     </>
   );
 }

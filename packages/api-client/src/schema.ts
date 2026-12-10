@@ -269,6 +269,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/concepts/{concept_id}/explain-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Explain Back
+         * @description Grade an explanation of a concept. 403 `email_not_confirmed`, 404 for a concept that does not
+         *     exist, 422 `invalid_answer` for an empty or one-word explanation (no model call), 409
+         *     `explain_back_unavailable` when the concept has no key points yet, 503 `grader_unavailable`
+         *     when grading cannot run (nothing is recorded).
+         */
+        post: operations["post_explain_back"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/concepts/{concept_id}/know": {
         parameters: {
             query?: never;
@@ -1233,6 +1256,64 @@ export interface components {
             items: components["schemas"]["EventItem"][];
             /** Next Cursor */
             next_cursor: string | null;
+        };
+        /**
+         * ExplainBackOut
+         * @description `points`: one per key point, in rubric order. `start_state` and `state` are the concept's
+         *     state before and after this explanation was recorded; `changed` says whether they differ.
+         */
+        ExplainBackOut: {
+            /** Changed */
+            changed: boolean;
+            /**
+             * Concept Id
+             * Format: uuid
+             */
+            concept_id: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Points */
+            points: components["schemas"]["ExplainBackPoint"][];
+            /**
+             * Start State
+             * @enum {string}
+             */
+            start_state: "unknown" | "learning" | "fading" | "learned";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "unknown" | "learning" | "fading" | "learned";
+        };
+        /** ExplainBackPoint */
+        ExplainBackPoint: {
+            /** Key Point Id */
+            key_point_id: string;
+            /** Misconception Id */
+            misconception_id: string | null;
+            /**
+             * Result
+             * @enum {string}
+             */
+            result: "covered" | "missed" | "misconception";
+            /** Text */
+            text: string;
+        };
+        /**
+         * ExplainBackRequest
+         * @description The `idempotency_key` makes a retry safe: the same key returns the first result.
+         */
+        ExplainBackRequest: {
+            /** Idempotency Key */
+            idempotency_key: string;
+            /**
+             * Text
+             * @description The explanation in the learner's own words. One word or less is refused.
+             */
+            text: string;
         };
         /**
          * ExportStatus
@@ -2771,6 +2852,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DontKnowOut"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_explain_back: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The value of the `synapse_csrf` cookie. */
+                "X-Synapse-CSRF": string;
+            };
+            path: {
+                concept_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExplainBackRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExplainBackOut"];
                 };
             };
             /** @description Problem (RFC 9457 problem+json) */

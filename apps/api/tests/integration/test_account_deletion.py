@@ -140,6 +140,16 @@ def seed(api: Api, user: User) -> None:
         question=question,
     )
     api.owner(
+        "INSERT INTO explain_backs (id, user_id, concept_id, idempotency_key, answer_text, grade,"
+        " passed, grader_prompt_id, grader_model, evidence_seq, created_at)"
+        " VALUES (:id, :u, :c, :k, 'An explanation in my own words.', CAST('[]' AS jsonb), true,"
+        " 'grade_answer@v1', 'fixture', 1, now())",
+        id=uuid4(),
+        u=uid,
+        c=concept,
+        k=uuid4().hex,
+    )
+    api.owner(
         "INSERT INTO tutor_threads (id, user_id, concept_id, created_at, updated_at)"
         " VALUES (:t, :u, :c, now(), now())",
         t=thread,

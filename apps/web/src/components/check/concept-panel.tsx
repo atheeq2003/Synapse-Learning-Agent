@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { CheckCard, type CheckOutcome } from "@/components/check/check-card";
+import { ExplainBackPanel } from "@/components/explain-back/explain-back-panel";
 import { QuickCheckPanel } from "@/components/quick-check/quick-check-panel";
 import { StateChip } from "@/components/states/state-chip";
 import { Button } from "@/components/ui/button";
@@ -26,6 +27,7 @@ type Phase =
   | { kind: "starting" }
   | { kind: "verification"; verification: VerificationOut }
   | { kind: "quick"; check: QuickCheckOut }
+  | { kind: "explain" }
   | { kind: "done" }
   | { kind: "dropped" };
 
@@ -44,6 +46,7 @@ export function ConceptPanel({
   onClose,
   onOpenScore,
   onArrive,
+  onAskTutor,
 }: {
   concept: PanelConcept;
   /** The words for the concept's chip ("Preparing questions", "Verifying"), or null. */
@@ -55,6 +58,8 @@ export function ConceptPanel({
   onOpenScore?: () => void;
   /** A quick check moved this concept's state: the map shows it (a Learned or Fading arrival). */
   onArrive?: (ref: string, state: ConceptState) => void;
+  /** "Ask the tutor about this": the question goes into the tutor panel's message box. */
+  onAskTutor?: (question: string) => void;
 }) {
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [error, setError] = useState<string | null>(null);
@@ -164,6 +169,23 @@ export function ConceptPanel({
     [onArrive, ref],
   );
 
+  // "Explain it back": the map loads again when the learner leaves the panel after a recorded
+  // explanation moved the state, as a quick check does.
+  const openExplain = useCallback(() => {
+    setError(null);
+    setPhase({ kind: "explain" });
+  }, []);
+  const onExplainRecorded = useCallback(() => {
+    reloadPending.current = true;
+  }, []);
+  const closeExplain = useCallback(() => {
+    setPhase({ kind: "idle" });
+    if (reloadPending.current) {
+      reloadPending.current = false;
+      onChanged();
+    }
+  }, [onChanged]);
+
   const dontKnow = useCallback(async () => {
     setError(null);
     const open = phaseRef.current;
@@ -201,6 +223,7 @@ export function ConceptPanel({
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (target && /^(input|textarea|select)$/i.test(target.tagName)) return;
       if (phaseRef.current.kind === "verification" || phaseRef.current.kind === "quick") return; // the check card owns the keys
+      if (phaseRef.current.kind === "explain") return; // the explanation panel owns the keys
       const key = event.key.toLowerCase();
       if (key === "k") void know();
       if (key === "u") void dontKnow();
@@ -302,7 +325,20 @@ export function ConceptPanel({
           <Button type="button" variant="outline" size="sm" onClick={() => void dontKnow()}>
             I don&apos;t know this <kbd className="text-xs">U</kbd>
           </Button>
+          <Button type="button" variant="outline" size="sm" onClick={openExplain}>
+            Explain it back
+          </Button>
         </div>
+      )}
+      {phase.kind === "explain" && (
+        <ExplainBackPanel
+          key={concept.conceptId}
+          conceptId={concept.conceptId}
+          conceptName={concept.name}
+          onClose={closeExplain}
+          onRecorded={onExplainRecorded}
+          onAskTutor={onAskTutor}
+        />
       )}
       {phase.kind === "quick" && (
         <QuickCheckPanel

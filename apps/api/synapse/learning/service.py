@@ -160,7 +160,21 @@ class QuestionRetracted:
     difficulty: Difficulty = "medium"
 
 
-# The other kinds of evidence (explain_back, ...) join this union with the stories that make them.
+@dataclass(frozen=True, slots=True)
+class ExplainBack:
+    """A learner's explanation of a concept, graded against its key points. The strongest
+    evidence there is; `key_point_ids` are the points the explanation bears on."""
+
+    concept_id: UUID
+    passed: bool
+    idempotency_key: str
+    occurred_at: datetime
+    kind: Literal["explain_back"] = "explain_back"
+    difficulty: Difficulty = "medium"
+    key_point_ids: tuple[str, ...] = ()
+
+
+# The other kinds of evidence (review, ...) join this union with the stories that make them.
 EvidenceInput = (
     CheckAnswer
     | ProbeAnswer
@@ -170,6 +184,7 @@ EvidenceInput = (
     | MemoryEdit
     | DownstreamMistake
     | QuestionRetracted
+    | ExplainBack
 )
 
 
@@ -191,6 +206,8 @@ def _question_fields(evidence: EvidenceInput) -> dict[str, Any]:
         }
     if isinstance(evidence, QuestionRetracted):
         return {"question_id": evidence.question_id}
+    if isinstance(evidence, ExplainBack):
+        return {"key_point_ids": evidence.key_point_ids}
     return {}
 
 
