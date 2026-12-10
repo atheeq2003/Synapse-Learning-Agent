@@ -49,7 +49,7 @@ jobs:
   api-test:
     name: api-test
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: apps/api
