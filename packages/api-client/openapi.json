@@ -352,6 +352,125 @@
         "title": "EventList",
         "type": "object"
       },
+      "ExplainBackOut": {
+        "description": "`points`: one per key point, in rubric order. `start_state` and `state` are the concept's\nstate before and after this explanation was recorded; `changed` says whether they differ.",
+        "properties": {
+          "changed": {
+            "title": "Changed",
+            "type": "boolean"
+          },
+          "concept_id": {
+            "format": "uuid",
+            "title": "Concept Id",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/ExplainBackPoint"
+            },
+            "title": "Points",
+            "type": "array"
+          },
+          "start_state": {
+            "enum": [
+              "unknown",
+              "learning",
+              "fading",
+              "learned"
+            ],
+            "title": "Start State",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "unknown",
+              "learning",
+              "fading",
+              "learned"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "concept_id",
+          "points",
+          "start_state",
+          "state",
+          "changed"
+        ],
+        "title": "ExplainBackOut",
+        "type": "object"
+      },
+      "ExplainBackPoint": {
+        "properties": {
+          "key_point_id": {
+            "title": "Key Point Id",
+            "type": "string"
+          },
+          "misconception_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Misconception Id"
+          },
+          "result": {
+            "enum": [
+              "covered",
+              "missed",
+              "misconception"
+            ],
+            "title": "Result",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key_point_id",
+          "text",
+          "result",
+          "misconception_id"
+        ],
+        "title": "ExplainBackPoint",
+        "type": "object"
+      },
+      "ExplainBackRequest": {
+        "description": "The `idempotency_key` makes a retry safe: the same key returns the first result.",
+        "properties": {
+          "idempotency_key": {
+            "maxLength": 100,
+            "minLength": 8,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "text": {
+            "description": "The explanation in the learner's own words. One word or less is refused.",
+            "maxLength": 2000,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "idempotency_key",
+          "text"
+        ],
+        "title": "ExplainBackRequest",
+        "type": "object"
+      },
       "ExportStatus": {
         "description": "One archive request. `expires_at` is set once it is ready (24 hours after).",
         "properties": {
@@ -3275,6 +3394,75 @@
         ],
         "summary": "Post Dont Know",
         "x-synapse-effects": [
+          "write"
+        ]
+      }
+    },
+    "/v1/concepts/{concept_id}/explain-back": {
+      "post": {
+        "description": "Grade an explanation of a concept. 403 `email_not_confirmed`, 404 for a concept that does not\nexist, 422 `invalid_answer` for an empty or one-word explanation (no model call), 409\n`explain_back_unavailable` when the concept has no key points yet, 503 `grader_unavailable`\nwhen grading cannot run (nothing is recorded).",
+        "operationId": "post_explain_back",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "concept_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Concept Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExplainBackRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplainBackOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Post Explain Back",
+        "x-synapse-effects": [
+          "llm",
           "write"
         ]
       }
