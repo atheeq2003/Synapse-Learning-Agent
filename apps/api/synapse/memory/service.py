@@ -6,7 +6,7 @@ under `maint_tx` for one user. `request_deletion` runs under the user's own `use
 deletion job (`run_deletion`) opens its own transactions and never one across a Langfuse call.
 """
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Literal
@@ -22,9 +22,9 @@ from synapse.errors import NotFoundError
 from synapse.graph import service as graph
 from synapse.identity import service as identity
 from synapse.learning import service as learning
-from synapse.memory import repository
+from synapse.memory import extraction_rows, repository
 from synapse.memory.core import deletion as rules
-from synapse.memory.core import listing
+from synapse.memory.core import extraction, listing
 from synapse.memory.core.registry import delete_sequence
 from synapse.memory.errors import (
     DeletionNotConfirmedError,
@@ -257,6 +257,7 @@ class MemoryRow:
     topics: list[graph.TopicRef]
     state: learning.EffectiveState
     misconception: bool
+    score: float | None
     last_activity: datetime
     notes: int
 
@@ -313,6 +314,7 @@ async def memory_page(
         ids = [r.concept_id for r in chosen]
         states = await learning.states_for(uow, ids, now=now)
         flagged = await learning.open_misconceptions(uow, ids)
+        scores = await learning.scores_for(uow, ids, now=now)
         topics = await graph.topics_holding(uow, ids)
         items = [
             MemoryRow(
@@ -321,6 +323,7 @@ async def memory_page(
                 topics=topics[r.concept_id],
                 state=states[r.concept_id],
                 misconception=r.concept_id in flagged,
+                score=scores.get(r.concept_id),
                 last_activity=r.last_at,
                 notes=counts.get(r.concept_id, 0),
             )
@@ -411,3 +414,13 @@ async def delete_notes(
             )
     log.info("memory_notes_deleted", count=deleted)
     return deleted
+
+
+async def signal_messages(uow: UnitOfWork, evidence_keys: Collection[str]) -> dict[str, UUID]:
+    """For the evidence keys that name a chat signal: the tutor message it was read from (the
+    newest one of the conversation the extraction read). Other keys are left out."""
+    named = {key: extraction.extraction_of_signal_key(key) for key in evidence_keys}
+    messages = await extraction_rows.last_messages(
+        uow.session, uow.scope.user_id, {i for i in named.values() if i is not None}
+    )
+    return {key: messages[i] for key, i in named.items() if i is not None and i in messages}

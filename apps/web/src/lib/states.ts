@@ -13,3 +13,13 @@ export const STATE_LABEL: Record<ConceptState, string> = {
 
 /** The misconception flag's word, on the pill and in the screen-reader label. */
 export const MISCONCEPTION_LABEL = "Misconception";
+
+/** A score as it is written everywhere: two decimals. The API computes and rounds it. */
+export function scoreText(score: number): string {
+  return score.toFixed(2);
+}
+
+/** The states whose chip and node carry the number (Concept State Language). */
+export function showsScore(state: ConceptState): boolean {
+  return state === "learning" || state === "learned";
+}

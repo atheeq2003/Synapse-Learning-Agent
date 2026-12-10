@@ -360,6 +360,19 @@ def _answer_as_b(api: Api, a: User, b: User) -> Any:
     )
 
 
+def _score_of_a(api: Api, a: User) -> dict[str, Any]:
+    """A concept A has a score on, made by A's own "I don't know this"."""
+    concept = _concept_with_questions(api)
+    response = api.client.post(
+        f"/v1/concepts/{concept}/dont-know",
+        json={"idempotency_key": uuid4().hex},
+        headers=a.headers(),
+    )
+    assert response.status_code == 200, response.text
+    assert api.client.get(f"/v1/concepts/{concept}/score", headers=a.headers()).status_code == 200
+    return {"concept_id": str(concept)}
+
+
 A_NOTE: Final = "A-PRIVATE-NOTE adds the slopes"
 
 
@@ -452,6 +465,8 @@ REGISTRY: Final[dict[Key, Kind]] = {
     ("GET", "/v1/usage"): OwnOnly(200),
     ("GET", "/v1/topics"): OwnOnly(200),
     ("GET", "/v1/memory"): OwnOnly(200),
+    # Concepts are shared, but a score is one learner's: without evidence of their own it is 404.
+    ("GET", "/v1/concepts/{concept_id}/score"): SharedId(_score_of_a, 404, "config_version"),
     ("GET", "/v1/memory/concepts/{concept_id}/notes"): SharedId(_note_of_a, 200, A_NOTE),
     ("DELETE", "/v1/memory/concepts/{concept_id}/notes"): SharedId(_note_of_a, 200, A_NOTE),
     ("DELETE", "/v1/memory/notes/{note_id}"): Owned(_note_of_a),

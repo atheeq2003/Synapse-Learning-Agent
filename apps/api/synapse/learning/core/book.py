@@ -6,7 +6,8 @@ stored rows, and a retraction is just a replay that leaves out the answers of th
 question.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import dataclass
 from uuid import UUID
 
 from synapse.learning.core import knowledge
@@ -23,17 +24,27 @@ def cancelled(events: Iterable[Evidence]) -> frozenset[UUID]:
     )
 
 
-def rebuild(
+@dataclass(frozen=True, slots=True)
+class Scored:
+    """One replayed event: the prerequisites it was scored with, the scores it changed
+    (`concept -> new score`) and what those concepts held before it."""
+
+    event: Evidence
+    prerequisites: scoring.Prerequisites
+    moved: Mapping[UUID, int]
+    before: Mapping[UUID, int]
+
+
+def scored(
     events: Iterable[Evidence],
     rules: scoring.Rules,
     snapshots: Mapping[int, scoring.Prerequisites],
-) -> tuple[Book, dict[UUID, int]]:
-    """The book and the non-zero mastery scores from the events, from empty. Each event is scored
-    with the prerequisite snapshot of its own `graph_version`. A missing snapshot raises
-    `KeyError`: a replay never guesses the graph. Answers to a retracted question add nothing."""
+) -> Iterator[Scored]:
+    """Score the events from empty in `seq` order. Each event is scored with the prerequisite
+    snapshot of its own `graph_version`. A missing snapshot raises `KeyError`: a replay never
+    guesses the graph. Answers to a retracted question are left out."""
     ordered = sorted(events, key=lambda event: event.seq)
     gone = cancelled(ordered)
-    book = Book()
     scores: dict[UUID, int] = {}
     for event in ordered:
         if event.question_id is not None and event.question_id in gone:
@@ -54,6 +65,20 @@ def rebuild(
             rules,
             prerequisites,
         )
+        before = {concept: scores.get(concept, 0) for concept in moved}
         scores.update(moved)
-        book = knowledge.advance(book, event, prerequisites, moved)
+        yield Scored(event, prerequisites, moved, before)
+
+
+def rebuild(
+    events: Iterable[Evidence],
+    rules: scoring.Rules,
+    snapshots: Mapping[int, scoring.Prerequisites],
+) -> tuple[Book, dict[UUID, int]]:
+    """The book and the non-zero mastery scores from the events (see `scored`)."""
+    book = Book()
+    scores: dict[UUID, int] = {}
+    for step in scored(events, rules, snapshots):
+        scores.update(step.moved)
+        book = knowledge.advance(book, step.event, step.prerequisites, step.moved)
     return book, {concept: score for concept, score in scores.items() if score}

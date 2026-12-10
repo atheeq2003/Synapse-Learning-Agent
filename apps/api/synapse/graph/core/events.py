@@ -99,6 +99,7 @@ class NodeState(BaseModel):
         False  # hidden because it is Learned (within the shown depth): Reveal shows it
     )
     misconception: bool = False  # an open misconception flag is on this concept
+    score: float | None = None  # 0 to 1; null when there is none to show
 
 
 class MapStates(_Event):

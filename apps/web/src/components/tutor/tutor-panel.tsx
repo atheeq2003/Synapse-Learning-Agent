@@ -3,10 +3,13 @@
 import { ArrowLeft, X } from "lucide-react";
 import { useEffect, useRef } from "react";
 
+import { ScoreExplainer } from "@/components/score/score-explainer";
+import { StateChip } from "@/components/states/state-chip";
 import { Composer } from "@/components/tutor/composer";
 import { Message } from "@/components/tutor/message";
 import { Button } from "@/components/ui/button";
 import { useOnline } from "@/hooks/use-online";
+import type { ConceptState } from "@/lib/states";
 import { type Thread, useThread } from "@/lib/tutor/use-thread";
 
 /**
@@ -17,25 +20,44 @@ export function TutorPanel({
   conceptId,
   name,
   onClose,
+  state,
+  misconception,
+  score,
+  explaining = false,
+  onExplain,
+  focusMessage = null,
 }: {
   conceptId: string;
   name: string;
   onClose: () => void;
+  /** The concept's state for the header chip; no chip without it. */
+  state?: ConceptState;
+  misconception?: boolean;
+  score?: number | null;
+  /** True while the score explainer is open in place of the thread. */
+  explaining?: boolean;
+  onExplain?: (open: boolean, messageId?: string) => void;
+  /** A message to bring into view, once the thread has it. */
+  focusMessage?: string | null;
 }) {
   const panel = useRef<HTMLElement>(null);
 
   // Focus moves in when the panel opens. Picking another node swaps the thread, not the focus.
+  // The explainer, when the panel opens with it, has already taken focus: leave it there.
   useEffect(() => {
-    panel.current?.focus();
+    if (!panel.current?.contains(document.activeElement)) panel.current?.focus();
   }, []);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) onClose();
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      // One level at a time: the explainer closes before the panel does.
+      if (explaining) onExplain?.(false);
+      else onClose();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, explaining, onExplain]);
 
   return (
     <aside
@@ -51,17 +73,50 @@ export function TutorPanel({
           <span className="sr-only">Back to the map</span>
         </Button>
         <h2 className="min-w-0 flex-1 truncate font-display text-lg">{name}</h2>
+        {state !== undefined && (
+          <StateChip
+            state={state}
+            misconception={misconception}
+            score={score}
+            onOpenScore={onExplain && (() => onExplain(true))}
+            testId="tutor-state-chip"
+          />
+        )}
         <Button type="button" variant="ghost" size="icon" className="max-md:hidden" onClick={onClose}>
           <X aria-hidden />
           <span className="sr-only">Close the tutor</span>
         </Button>
       </header>
-      <TutorThread key={conceptId} conceptId={conceptId} name={name} />
+      {explaining && (
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          <ScoreExplainer
+            conceptId={conceptId}
+            name={name}
+            onClose={() => {
+              onExplain?.(false);
+              panel.current?.focus();
+            }}
+            onOpenMessage={(messageId) => onExplain?.(false, messageId)}
+          />
+        </div>
+      )}
+      {/* The thread stays mounted behind the explainer, so a reply keeps streaming. */}
+      <div className={explaining ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
+        <TutorThread key={conceptId} conceptId={conceptId} name={name} focusMessage={explaining ? null : focusMessage} />
+      </div>
     </aside>
   );
 }
 
-function TutorThread({ conceptId, name }: { conceptId: string; name: string }) {
+function TutorThread({
+  conceptId,
+  name,
+  focusMessage,
+}: {
+  conceptId: string;
+  name: string;
+  focusMessage: string | null;
+}) {
   const thread = useThread(conceptId, name);
   const online = useOnline();
   const scroller = useRef<HTMLDivElement>(null);
@@ -72,6 +127,15 @@ function TutorThread({ conceptId, name }: { conceptId: string; name: string }) {
     const el = scroller.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [thread.messages.length, last?.content]);
+
+  // A "source message" link: bring that message into view. Declared after the follow effect, so
+  // it wins when the thread has just loaded.
+  useEffect(() => {
+    if (focusMessage === null || thread.phase !== "ready") return;
+    const target = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(focusMessage)}"]`);
+    target?.scrollIntoView?.({ block: "start" });
+    target?.focus();
+  }, [focusMessage, thread.phase]);
 
   const firstTutor = thread.messages.find((m) => m.role === "assistant")?.id;
   const finished = thread.messages.find((m) => m.id === thread.finished);
@@ -97,13 +161,14 @@ function TutorThread({ conceptId, name }: { conceptId: string; name: string }) {
         )}
         {thread.phase === "ready" &&
           thread.messages.map((message) => (
-            <Message
-              key={message.id}
-              message={message}
-              first={message.id === firstTutor}
-              canRetry={message.id === last?.id && !thread.busy && online}
-              onRetry={() => void thread.retry(message.id)}
-            />
+            <div key={message.id} data-message-id={message.id} tabIndex={-1}>
+              <Message
+                message={message}
+                first={message.id === firstTutor}
+                canRetry={message.id === last?.id && !thread.busy && online}
+                onRetry={() => void thread.retry(message.id)}
+              />
+            </div>
           ))}
         {thread.notice !== null && <Notice thread={thread} />}
       </div>

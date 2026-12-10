@@ -160,6 +160,31 @@
         "title": "CalibrationSaved",
         "type": "object"
       },
+      "CheckSource": {
+        "description": "The check question the learner answered.",
+        "properties": {
+          "answered_correctly": {
+            "title": "Answered Correctly",
+            "type": "boolean"
+          },
+          "kind": {
+            "const": "check",
+            "default": "check",
+            "title": "Kind",
+            "type": "string"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "answered_correctly"
+        ],
+        "title": "CheckSource",
+        "type": "object"
+      },
       "ConfirmEmail": {
         "properties": {
           "token": {
@@ -890,6 +915,17 @@
             "title": "Notes",
             "type": "integer"
           },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
           "state": {
             "enum": [
               "unknown",
@@ -1075,6 +1111,33 @@
         "title": "MessageOut",
         "type": "object"
       },
+      "MessageSource": {
+        "description": "The tutor message a chat signal was read from, in the concept's thread on a topic map.",
+        "properties": {
+          "kind": {
+            "const": "message",
+            "default": "message",
+            "title": "Kind",
+            "type": "string"
+          },
+          "message_id": {
+            "format": "uuid",
+            "title": "Message Id",
+            "type": "string"
+          },
+          "topic_id": {
+            "format": "uuid",
+            "title": "Topic Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "topic_id",
+          "message_id"
+        ],
+        "title": "MessageSource",
+        "type": "object"
+      },
       "MsgDelta": {
         "additionalProperties": false,
         "properties": {
@@ -1234,6 +1297,18 @@
             "default": false,
             "title": "Revealable",
             "type": "boolean"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Score"
           },
           "state": {
             "enum": [
@@ -1664,6 +1739,116 @@
           "created_at"
         ],
         "title": "ResetStatus",
+        "type": "object"
+      },
+      "ScoreEvent": {
+        "description": "One event that changed the score. `effect` is signed; `raised` gives the direction when it\nrounds to 0. `source` is null when the event has none (a self-report, an inferred pass).",
+        "properties": {
+          "effect": {
+            "title": "Effect",
+            "type": "number"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "boolean"
+          },
+          "raised": {
+            "title": "Raised",
+            "type": "boolean"
+          },
+          "signal": {
+            "enum": [
+              "self_report",
+              "check_answer",
+              "probe_answer",
+              "inferred_pass",
+              "chat_signal",
+              "downstream_mistake",
+              "review",
+              "quick_check",
+              "explain_back"
+            ],
+            "title": "Signal",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessageSource"
+              },
+              {
+                "$ref": "#/components/schemas/CheckSource"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "occurred_at",
+          "signal",
+          "passed",
+          "effect",
+          "raised",
+          "source"
+        ],
+        "title": "ScoreEvent",
+        "type": "object"
+      },
+      "ScoreExplanation": {
+        "description": "`score` is 0 to 1. `events` are newest first and their effects add up to `score`.\n`misconception`: a flag is open on this concept.",
+        "properties": {
+          "concept_id": {
+            "format": "uuid",
+            "title": "Concept Id",
+            "type": "string"
+          },
+          "config_version": {
+            "title": "Config Version",
+            "type": "string"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/ScoreEvent"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "misconception": {
+            "title": "Misconception",
+            "type": "boolean"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "state": {
+            "enum": [
+              "unknown",
+              "learning",
+              "fading",
+              "learned"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "concept_id",
+          "state",
+          "score",
+          "config_version",
+          "misconception",
+          "events"
+        ],
+        "title": "ScoreExplanation",
         "type": "object"
       },
       "SelfReportRequest": {
@@ -2940,6 +3125,55 @@
         "summary": "Post Know",
         "x-synapse-effects": [
           "write"
+        ]
+      }
+    },
+    "/v1/concepts/{concept_id}/score": {
+      "get": {
+        "description": "Why the signed-in learner's score on a concept is what it is: every piece of their\nevidence that changed it. 404 when they have no score on it.",
+        "operationId": "get_concept_score",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "concept_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Concept Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScoreExplanation"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Concept Score",
+        "x-synapse-effects": [
+          "read"
         ]
       }
     },

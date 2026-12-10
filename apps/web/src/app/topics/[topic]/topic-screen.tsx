@@ -58,12 +58,34 @@ function TopicMap({ topicId }: { topicId: string }) {
   // What had focus when the tutor opened, so closing gives focus back to it.
   const opener = useRef<HTMLElement | null>(null);
   const returnTo = useRef<{ ref: string; opener: HTMLElement | null } | null>(null);
+  // The node whose score is being explained, and a tutor message to bring into view.
+  const [explaining, setExplaining] = useState<string | null>(null);
+  const [focusMessage, setFocusMessage] = useState<string | null>(null);
   const select = useCallback((ref: string | null) => {
+    setExplaining(null);
+    setFocusMessage(null);
     setSelected((current) => {
       if (ref !== null && current === null) opener.current = document.activeElement as HTMLElement | null;
       return ref;
     });
   }, []);
+  const openScore = useCallback(
+    (ref: string) => {
+      select(ref);
+      setExplaining(ref);
+    },
+    [select],
+  );
+  // A link to a source message (`?concept=…&message=…`) opens that concept once the map is stored.
+  const [link, setLink] = useState(readMessageLink);
+  if (link !== null && state.status === "done") {
+    const ref = Object.keys(state.knowledge).find((key) => state.knowledge[key]?.conceptId === link.conceptId);
+    setLink(null);
+    if (ref !== undefined) {
+      setSelected(ref);
+      setFocusMessage(link.messageId);
+    }
+  }
   const [chips, setChips] = useState<Readonly<Record<string, string>>>({});
   const setChip = useCallback((ref: string, chip: string | null) => {
     setChips((current) => {
@@ -141,10 +163,14 @@ function TopicMap({ topicId }: { topicId: string }) {
   const openFromChip = (ref: string, chip: HTMLElement) => {
     panTo(ref);
     if (selected === null) opener.current = chip;
+    setExplaining(null);
+    setFocusMessage(null);
     setSelected(ref);
   };
   const closeTutor = useCallback(() => {
     returnTo.current = selected === null ? null : { ref: selected, opener: opener.current };
+    setExplaining(null);
+    setFocusMessage(null);
     setSelected(null);
   }, [selected]);
   // After the panel is gone, focus goes back to the node (or chip) that opened it.
@@ -212,6 +238,7 @@ function TopicMap({ topicId }: { topicId: string }) {
           focus={focus}
           onOpenRoot={openRoot}
           onSelect={select}
+          onOpenScore={state.status === "done" ? openScore : undefined}
           selected={selected}
           chips={chips}
           leaving={leaving}
@@ -243,10 +270,11 @@ function TopicMap({ topicId }: { topicId: string }) {
         // Actions stay off until the map is stored (the API sends each node's concept then).
         <ConceptPanel
           key={chosen.ref}
-          concept={{ ref: chosen.ref, name: chosen.name, conceptId: chosenKnowledge.conceptId, state: chosenKnowledge.state, misconception: chosenKnowledge.misconception }}
+          concept={{ ref: chosen.ref, name: chosen.name, conceptId: chosenKnowledge.conceptId, state: chosenKnowledge.state, misconception: chosenKnowledge.misconception, score: chosenKnowledge.score }}
           onChip={setChip}
           onChanged={restart}
           onClose={closeTutor}
+          onOpenScore={() => setExplaining(chosen.ref)}
         />
       )}
       <TopicSummary
@@ -260,9 +288,33 @@ function TopicMap({ topicId }: { topicId: string }) {
         {live}
       </p>
     </div>
-      {tutorShown && <TutorPanel conceptId={chosenKnowledge.conceptId} name={chosen.name} onClose={closeTutor} />}
+      {tutorShown && (
+        <TutorPanel
+          conceptId={chosenKnowledge.conceptId}
+          name={chosen.name}
+          onClose={closeTutor}
+          state={chosenKnowledge.state}
+          misconception={chosenKnowledge.misconception}
+          score={chosenKnowledge.score}
+          explaining={explaining === chosen.ref}
+          onExplain={(open, messageId) => {
+            setExplaining(open ? chosen.ref : null);
+            setFocusMessage(messageId ?? null);
+          }}
+          focusMessage={focusMessage}
+        />
+      )}
     </div>
   );
+}
+
+/** The concept and tutor message the address names, if it names both. */
+function readMessageLink(): { conceptId: string; messageId: string } | null {
+  if (typeof window === "undefined") return null;
+  const query = new URLSearchParams(window.location.search);
+  const conceptId = query.get("concept");
+  const messageId = query.get("message");
+  return conceptId !== null && messageId !== null ? { conceptId, messageId } : null;
 }
 
 /** The text of the polite live region: new concepts in batches, then "Map ready.". */

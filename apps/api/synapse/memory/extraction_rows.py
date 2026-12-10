@@ -6,12 +6,15 @@ The views are read under `system_tx` (ids and times only); everything else runs 
 """
 
 import json
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Final
 from uuid import UUID
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 _QUIET: Final = text(
@@ -31,6 +34,9 @@ _OLDEST: Final = text("SELECT min(created_at) FROM pending_extractions")
 _LAST_COVERED: Final = text(
     "SELECT max(to_seq) FROM memory_extractions WHERE thread_id = :thread_id AND user_id = :user_id"
 )
+_LAST_MESSAGES: Final = text(
+    "SELECT id, last_message_id FROM memory_extractions WHERE user_id = :user_id AND id = ANY(:ids)"
+).bindparams(bindparam("ids", type_=ARRAY(PG_UUID(as_uuid=True))))
 _INSERT: Final = text(
     """
     INSERT INTO memory_extractions
@@ -127,6 +133,18 @@ async def last_covered_seq(session: AsyncSession, user_id: UUID, thread_id: UUID
     """The newest message position an earlier extraction of this thread covered (0: none)."""
     value = await session.scalar(_LAST_COVERED, {"thread_id": thread_id, "user_id": user_id})
     return int(value or 0)
+
+
+async def last_messages(
+    session: AsyncSession, user_id: UUID, extraction_ids: Collection[UUID]
+) -> dict[UUID, UUID]:
+    """The newest message each of the user's extractions read."""
+    if not extraction_ids:
+        return {}
+    result = await session.execute(
+        _LAST_MESSAGES, {"user_id": user_id, "ids": list(extraction_ids)}
+    )
+    return {r.id: r.last_message_id for r in result}
 
 
 async def insert(

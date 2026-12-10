@@ -45,6 +45,8 @@ type CanvasProps = {
   onOpenRoot?: () => void;
   /** The one concept node selected (click, or Enter on a focused node), or null. */
   onSelect?: (ref: string | null) => void;
+  /** A node's score was clicked. */
+  onOpenScore?: (ref: string) => void;
   /** Chip words by node ref ("Preparing questions", "Verifying"). */
   chips?: Readonly<Record<string, string>>;
   /** The ref of the selected concept node, if any. */
@@ -76,7 +78,7 @@ export function MapCanvas(props: CanvasProps) {
   );
 }
 
-function Canvas({ state, reducedMotion, createWorker, reveal = false, focus = null, onOpenRoot, onSelect, selected = null, chips, leaving, unfold }: CanvasProps) {
+function Canvas({ state, reducedMotion, createWorker, reveal = false, focus = null, onOpenRoot, onSelect, selected = null, chips, leaving, unfold, onOpenScore }: CanvasProps) {
   const positions = useLayout(state, createWorker);
   const { fitView } = useReactFlow();
   const [moved, setMoved] = useState(false);
@@ -119,6 +121,8 @@ function Canvas({ state, reducedMotion, createWorker, reveal = false, focus = nu
           description: node.description,
           knowledge: known?.state ?? "unknown",
           misconception: known?.misconception ?? false,
+          score: known?.score,
+          onOpenScore: onOpenScore && (() => onOpenScore(node.ref)),
           incomplete,
           onPath: step !== undefined,
           next: step === 0,
@@ -132,7 +136,7 @@ function Canvas({ state, reducedMotion, createWorker, reveal = false, focus = nu
       });
     });
     return out;
-  }, [state.nodes, state.knowledge, state.status, path, positions, root, incomplete, snapshot, reveal, onOpenRoot, chips, selected, leaving, unfold]);
+  }, [state.nodes, state.knowledge, state.status, path, positions, root, incomplete, snapshot, reveal, onOpenRoot, chips, selected, leaving, unfold, onOpenScore]);
 
   const edges = useMemo<PrerequisiteEdgeType[]>(
     () =>

@@ -11,6 +11,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -95,6 +96,17 @@ def note_key(extraction_id: object, note: MemoryNote) -> str:
 
 def signal_key(extraction_id: object, index: int) -> str:
     return f"extract:{extraction_id}:signal:{index}"
+
+
+def extraction_of_signal_key(key: str) -> UUID | None:
+    """The extraction a `signal_key` names, or None for any other key."""
+    parts = key.split(":")
+    if len(parts) != 4 or parts[0] != "extract" or parts[2] != "signal":
+        return None
+    try:
+        return UUID(parts[1])
+    except ValueError:
+        return None
 
 
 def transcript(turns: Sequence[Turn]) -> str:

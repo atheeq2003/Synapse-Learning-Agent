@@ -27,6 +27,9 @@ const TEXT: [ColorToken, ColorToken][] = [
   ["background", "foreground"], // the topic root node is inverted
   ["destructive", "background"],
   ["destructive-foreground", "destructive"],
+  ["state-learned-text", "background"], // a score that went up
+  ["misconception", "background"], // a score that went down
+  ["background", "misconception"], // the misconception pill
 ];
 // State colors, flags and edges are non-text UI: 3:1 against the surfaces they sit on.
 const NON_TEXT: ColorToken[] = [

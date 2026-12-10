@@ -14,6 +14,7 @@ export type ColorToken =
   | "state-unknown"
   | "state-learning"
   | "state-learned"
+  | "state-learned-text"
   | "state-fading"
   | "misconception"
   | "edge"
@@ -39,6 +40,8 @@ export const colors: Record<ColorToken, Pair> = {
   "state-unknown": { light: "#7A8496", dark: "#6F7A8E" },
   "state-learning": { light: "#2F7FD8", dark: "#5AA2F0" },
   "state-learned": { light: "#1C8F61", dark: "#3CCB8F" },
+  // The learned green for small text: the one above is only 4.1:1 on a light background.
+  "state-learned-text": { light: "#177A52", dark: "#3CCB8F" },
   "state-fading": { light: "#B8730C", dark: "#F0A935" },
   misconception: { light: "#C93A52", dark: "#FF6B81" },
   edge: { light: "#838BA0", dark: "#5F667D" },

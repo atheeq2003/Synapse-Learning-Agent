@@ -18,6 +18,7 @@
   --state-unknown: #7A8496;
   --state-learning: #2F7FD8;
   --state-learned: #1C8F61;
+  --state-learned-text: #177A52;
   --state-fading: #B8730C;
   --misconception: #C93A52;
   --edge: #838BA0;
@@ -52,6 +53,7 @@
   --state-unknown: #6F7A8E;
   --state-learning: #5AA2F0;
   --state-learned: #3CCB8F;
+  --state-learned-text: #3CCB8F;
   --state-fading: #F0A935;
   --misconception: #FF6B81;
   --edge: #5F667D;
@@ -76,6 +78,7 @@
   --color-state-unknown: var(--state-unknown);
   --color-state-learning: var(--state-learning);
   --color-state-learned: var(--state-learned);
+  --color-state-learned-text: var(--state-learned-text);
   --color-state-fading: var(--state-fading);
   --color-misconception: var(--misconception);
   --color-edge: var(--edge);
@@ -290,3 +293,18 @@
 .dark .tutor-code pre { background: var(--shiki-dark-bg) !important; }
 .tutor-code .shiki, .tutor-code .shiki span { color: var(--shiki-light); }
 .dark .tutor-code .shiki, .dark .tutor-code .shiki span { color: var(--shiki-dark); }
+
+/* A node's score shows on hover or focus; where there is no hover it is always there. */
+.map-node-score {
+  opacity: 0;
+}
+.react-flow__node:hover .map-node-score,
+.react-flow__node:focus .map-node-score,
+.react-flow__node:focus-within .map-node-score {
+  opacity: 1;
+}
+@media (hover: none) {
+  .map-node-score {
+    opacity: 1;
+  }
+}

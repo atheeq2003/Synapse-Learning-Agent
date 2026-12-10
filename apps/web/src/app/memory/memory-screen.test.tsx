@@ -17,6 +17,7 @@ const fake = vi.hoisted(() => ({
   me: vi.fn(),
   memory: vi.fn(),
   memoryNotes: vi.fn(),
+  conceptScore: vi.fn(),
   deleteMemoryNote: vi.fn(),
   deleteMemoryNotes: vi.fn(),
   knowThis: vi.fn(),
@@ -143,6 +144,30 @@ describe("memory page", () => {
     expect(fake.memory).toHaveBeenLastCalledWith({ q: undefined, cursor: "p2", limit: 20 });
     await user.click(screen.getByRole("button", { name: "Previous page" }));
     expect(await screen.findByText("Eigenvectors")).toBeInTheDocument();
+  });
+
+  test("a row's score opens a sheet that Escape closes, giving focus back", async () => {
+    fake.memory.mockResolvedValue(list([item({ score: 0.84 })]));
+    fake.conceptScore.mockResolvedValue({
+      ok: true,
+      data: {
+        concept_id: "c1",
+        state: "learned",
+        score: 0.84,
+        config_version: "1",
+        misconception: false,
+        events: [],
+      },
+    });
+    render(<MemoryScreen />);
+    const chip = await screen.findByRole("button", { name: /Learned 0\.84/ });
+    chip.focus();
+    await userEvent.keyboard("{Enter}");
+    const sheet = await screen.findByRole("dialog", { name: "Eigenvectors" });
+    expect(await within(sheet).findByTestId("score-value")).toHaveTextContent("0.84");
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(chip).toHaveFocus());
   });
 
   test("a row expands to its notes and collapses again", async () => {
