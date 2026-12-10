@@ -40,6 +40,8 @@ ENTRIES: Final[tuple[Entry, ...]] = (
     # Graded answers: the open misconception flags are read from them, so they go with a reset.
     Entry("check_answers", "user_id", 60, None, reset_clears=True),
     Entry("verifications", "user_id", 70, None, reset_clears=True),
+    # Open and closed flags: a reset clears them; the export lists the open ones.
+    Entry("misconception_flags", "user_id", 65, "misconception_flags", reset_clears=True),
     Entry("evidence_events", "user_id", 80, "evidence_log", reset_clears=True),
     Entry("knowledge_states", "user_id", 90, "knowledge_states", reset_clears=True),
     Entry("user_topics", "user_id", 100, "topics"),

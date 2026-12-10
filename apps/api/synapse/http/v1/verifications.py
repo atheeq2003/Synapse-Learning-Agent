@@ -61,7 +61,7 @@ class VerificationOut(BaseModel):
 
 class DontKnowOut(BaseModel):
     concept_id: UUID
-    state: Literal["unknown", "known"]
+    state: Literal["unknown", "learning", "fading", "learned"]
 
 
 def _out(view: verifications.View) -> VerificationOut:

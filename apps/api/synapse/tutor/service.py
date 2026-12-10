@@ -170,7 +170,7 @@ async def _level(uow: UnitOfWork, concept_id: UUID, name: str, *, now: datetime)
         prerequisites = [
             level_core.Prerequisite(
                 names[prerequisite_id],
-                "known" if states[prerequisite_id] == "known" else "unknown",
+                "known" if states[prerequisite_id] in ("learned", "fading") else "unknown",
                 flags.get(prerequisite_id, ()),
             )
             for prerequisite_id in direct

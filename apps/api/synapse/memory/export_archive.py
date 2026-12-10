@@ -28,7 +28,7 @@ _TOPICS: Final = text(
 )
 _STATES: Final = text(
     """
-    SELECT c.name AS concept, s.state, s.updated_at
+    SELECT s.concept_id, c.name AS concept, s.updated_at
     FROM knowledge_states s JOIN concepts c ON c.id = s.concept_id
     WHERE s.user_id = :user_id ORDER BY c.name, s.concept_id
     """
@@ -92,10 +92,13 @@ async def _topics(session: AsyncSession, user_id: UUID) -> list[dict[str, Any]]:
     ]
 
 
-async def _states(session: AsyncSession, user_id: UUID) -> list[dict[str, Any]]:
-    rows = await session.execute(_STATES, {"user_id": user_id})
+async def _states(uow: UnitOfWork, now: datetime) -> list[dict[str, Any]]:
+    """The learner's state of each concept they have a row for, as `learning` decides it."""
+    rows = list((await uow.session.execute(_STATES, {"user_id": uow.scope.user_id})).all())
+    states = await learning.states_for(uow, [r.concept_id for r in rows], now=now)
     return [
-        {"concept": r.concept, "state": r.state, "updated_at": _iso(r.updated_at)} for r in rows
+        {"concept": r.concept, "state": states[r.concept_id], "updated_at": _iso(r.updated_at)}
+        for r in rows
     ]
 
 
@@ -144,7 +147,7 @@ async def _threads(session: AsyncSession, user_id: UUID) -> list[dict[str, Any]]
 
 
 async def _misconceptions(uow: UnitOfWork) -> list[dict[str, Any]]:
-    """Open misconception flags, from the learner's graded answers (`learning` reads them)."""
+    """The learner's open misconception flags, as `learning` reads them (key point ids only)."""
     session = uow.session
     concept_ids = list(await session.scalars(_EVIDENCE_CONCEPTS, {"user_id": uow.scope.user_id}))
     if not concept_ids:
@@ -162,13 +165,13 @@ async def _misconceptions(uow: UnitOfWork) -> list[dict[str, Any]]:
     ]
 
 
-async def collect(uow: UnitOfWork) -> dict[str, list[dict[str, Any]]]:
-    """Every section of the archive for the learner who owns `uow`."""
+async def collect(uow: UnitOfWork, *, now: datetime) -> dict[str, list[dict[str, Any]]]:
+    """Every section of the archive for the learner who owns `uow`, states as of `now`."""
     session, user_id = uow.session, uow.scope.user_id
     return {
         "account": await _account(session, user_id),
         "topics": await _topics(session, user_id),
-        "knowledge_states": await _states(session, user_id),
+        "knowledge_states": await _states(uow, now),
         "evidence_log": await _evidence(session, user_id),
         "episodic_entries": await _notes(session, user_id),
         "tutor_threads": await _threads(session, user_id),

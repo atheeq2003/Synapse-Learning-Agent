@@ -13,7 +13,7 @@ class EventType(StrEnum):
     PASSWORD_CHANGED = "password_changed"  # noqa: S105 (an event name, not a password)
     EMAIL_CHANGED = "email_changed"
     OAUTH_LINKED = "oauth_linked"
-    BREAKER_LIMIT_SET = "breaker_limit_set"  # an operator action (AD-27)
+    BREAKER_LIMIT_SET = "breaker_limit_set"  # an operator action
     ACCOUNT_DELETION_REQUESTED = "account_deletion_requested"
     ACCOUNT_DELETED = "account_deleted"  # written by the deletion job, with no actor
     MEMORY_BULK_EDIT = "memory_bulk_edit"  # several memory notes deleted in one request
@@ -23,6 +23,7 @@ class EventType(StrEnum):
     BYO_KEY_SAVED = "byo_key_saved"  # a learner saved their own provider key (no key in the row)
     BYO_KEY_FIRST_USED = "byo_key_first_used"  # the first call that used that key
     BYO_KEY_DELETED = "byo_key_deleted"
+    QUESTION_RETRACTED = "question_retracted"  # an operator action
 
 
 class Result(StrEnum):

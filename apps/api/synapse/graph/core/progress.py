@@ -19,12 +19,11 @@ class StateCounts:
 
 
 def count_states(states: Iterable[str]) -> StateCounts:
-    """Count states by name. `known` is what learning hands over before the mastery model
-    exists, and it reads as Learned. A word nobody knows counts as Unknown, never dropped, so
-    the counts always add up to the concepts given."""
+    """Count states by name. A word nobody knows counts as Unknown, never dropped, so the counts
+    always add up to the concepts given."""
     learned = fading = learning = unknown = 0
     for state in states:
-        if state in ("known", "learned"):
+        if state == "learned":
             learned += 1
         elif state == "fading":
             fading += 1
