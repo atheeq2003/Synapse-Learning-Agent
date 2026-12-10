@@ -81,6 +81,13 @@ Some concepts that earlier releases showed as known are not Learned under the ne
 back on the learning path. The command prints how many (it is also stored in
 `rescores.known_not_learned`). Put that number in the v0.3 release notes.
 
+## Upgrading to review scheduling
+
+The release that schedules reviews queues the rescore again (its migration does). After that
+release is live, run `synapse rescore` with `MAINT_DATABASE_URL` set, once more. It stores each
+Learned concept's review card and folds every review into the cards. The command is safe to run
+again, as above.
+
 ## When a deploy fails
 
 - **Migration fails.** Nothing else has run. Fix forward with a new migration.
