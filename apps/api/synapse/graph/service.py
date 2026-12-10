@@ -149,6 +149,7 @@ async def maps_of(session: AsyncSession, concept_ids: list[UUID]) -> dict[UUID, 
 class TopicRef:
     topic_id: UUID
     name: str
+    concept_id: UUID  # the topic's own concept: the root of its map
 
 
 # The topics read for "which topics hold this concept": the newest this many of the learner's.
@@ -176,7 +177,9 @@ async def topics_holding(
         on_map = set(maps.get(topic_concept, ()))
         for concept_id in wanted:
             if concept_id in on_map:
-                result[concept_id].append(TopicRef(topic_id, names.get(topic_concept, "")))
+                result[concept_id].append(
+                    TopicRef(topic_id, names.get(topic_concept, ""), topic_concept)
+                )
     return result
 
 

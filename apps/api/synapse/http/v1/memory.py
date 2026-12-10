@@ -34,6 +34,8 @@ class MemoryItem(BaseModel):
     topics: list[MemoryTopic]
     state: Literal["unknown", "learning", "fading", "learned"]
     misconception: bool = False  # an open misconception flag is on this concept
+    # 0 to 1; null when there is none to show (Unknown with no open misconception).
+    score: float | None = None
     last_activity: datetime
     notes: int
 
@@ -85,6 +87,7 @@ async def get_memory(
                 topics=[MemoryTopic(topic_id=t.topic_id, name=t.name) for t in row.topics],
                 state=row.state,
                 misconception=row.misconception,
+                score=row.score,
                 last_activity=row.last_activity,
                 notes=row.notes,
             )

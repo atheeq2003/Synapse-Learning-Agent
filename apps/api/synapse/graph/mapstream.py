@@ -244,6 +244,7 @@ class MapStreamer:
             now = self._now()
             states = await learning.states_for(uow, [n.id for n in nodes], now=now)
             flagged = await learning.open_misconceptions(uow, [n.id for n in nodes])
+            scores = await learning.scores_for(uow, [n.id for n in nodes], now=now)
             by_name = {n.name: n.id for n in nodes}
             depth = (
                 plan.shown_depth
@@ -272,6 +273,7 @@ class MapStreamer:
                         visible=v.visible,
                         revealable=v.revealable,
                         misconception=v.id in flagged,
+                        score=scores.get(v.id),
                     )
                     for v in view.nodes
                 ],
