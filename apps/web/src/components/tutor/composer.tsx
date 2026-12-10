@@ -9,15 +9,25 @@ export function Composer({
   disabled,
   waiting,
   onSend,
+  draft = null,
 }: {
   /** Off for good reasons only: offline, or no thread. */
   disabled: boolean;
   /** A reply is still streaming: the composer waits for `msg.done`. */
   waiting: boolean;
   onSend: (text: string) => void;
+  /** Text to put in the box, unsent, each time `seq` changes. */
+  draft?: { text: string; seq: number } | null;
 }) {
   const [text, setText] = useState("");
   const blocked = disabled || waiting;
+
+  // A new draft replaces the text once (adjusting state while rendering, not in an effect).
+  const [applied, setApplied] = useState<number | null>(null);
+  if (draft !== null && draft.seq !== applied) {
+    setApplied(draft.seq);
+    setText(draft.text);
+  }
 
   function submit() {
     const content = text.trim();

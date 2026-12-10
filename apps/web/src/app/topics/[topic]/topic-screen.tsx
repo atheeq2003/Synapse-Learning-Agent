@@ -10,7 +10,7 @@ import { ProbePanel } from "@/components/probe/probe-panel";
 import { type Focus, MapCanvas } from "@/components/map/map-canvas";
 import { MapToolbar } from "@/components/map/map-toolbar";
 import { EverythingKnown, PathRail } from "@/components/map/path-rail";
-import { TutorPanel } from "@/components/tutor/tutor-panel";
+import { type TutorDraft, TutorPanel } from "@/components/tutor/tutor-panel";
 import { TopicSummary } from "@/components/map/topic-summary";
 import { SignedInPage } from "@/components/signed-in-page";
 import { type ProbeOut, api } from "@/lib/api";
@@ -63,6 +63,8 @@ function TopicMap({ topicId }: { topicId: string }) {
   // The node whose score is being explained, and a tutor message to bring into view.
   const [explaining, setExplaining] = useState<string | null>(null);
   const [focusMessage, setFocusMessage] = useState<string | null>(null);
+  // A question sent from the explain-back feedback: the tutor's message box takes it once.
+  const [tutorDraft, setTutorDraft] = useState<TutorDraft | null>(null);
   const select = useCallback((ref: string | null) => {
     setExplaining(null);
     setFocusMessage(null);
@@ -308,6 +310,9 @@ function TopicMap({ topicId }: { topicId: string }) {
           onArrive={onArrive}
           onClose={closeTutor}
           onOpenScore={() => setExplaining(chosen.ref)}
+          onAskTutor={(question) =>
+            setTutorDraft((draft) => ({ text: question, seq: (draft?.seq ?? 0) + 1, conceptId: chosenKnowledge.conceptId }))
+          }
         />
       )}
       <TopicSummary
@@ -335,6 +340,7 @@ function TopicMap({ topicId }: { topicId: string }) {
             setFocusMessage(messageId ?? null);
           }}
           focusMessage={focusMessage}
+          draft={tutorDraft}
         />
       )}
     </div>
