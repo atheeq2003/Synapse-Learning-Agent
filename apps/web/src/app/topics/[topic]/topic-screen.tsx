@@ -14,6 +14,7 @@ import { TutorPanel } from "@/components/tutor/tutor-panel";
 import { TopicSummary } from "@/components/map/topic-summary";
 import { SignedInPage } from "@/components/signed-in-page";
 import { type ProbeOut, api } from "@/lib/api";
+import type { ConceptState } from "@/lib/states";
 import { ANNOUNCE_EVERY_MS, announcement } from "@/lib/map/announce";
 import { pathRefs, shownState } from "@/lib/map/personal";
 import { rootRef } from "@/lib/map/reducer";
@@ -30,6 +31,7 @@ import {
   unfoldOrder,
 } from "@/lib/probe/probe";
 import { useProbeOffer } from "@/lib/probe/use-probe-offer";
+import { ARRIVAL_MS, type Arrival, arrivalFor } from "@/lib/quick-check/quick-check";
 
 /** `/topics/{topic}`: the map, growing as the stream arrives. It only renders what the API sends. */
 export function TopicScreen() {
@@ -87,6 +89,35 @@ function TopicMap({ topicId }: { topicId: string }) {
     }
   }
   const [chips, setChips] = useState<Readonly<Record<string, string>>>({});
+  // Nodes a quick check moved to Learned or Fading: they play their arrival for a moment.
+  const [arrivals, setArrivals] = useState<Readonly<Record<string, Arrival>>>({});
+  // One timer per node: a second arrival replaces the first, and leaving the page clears them all.
+  const arrivalTimers = useRef(new Map<string, number>());
+  useEffect(() => {
+    const timers = arrivalTimers.current;
+    return () => {
+      timers.forEach((timer) => window.clearTimeout(timer));
+      timers.clear();
+    };
+  }, []);
+  const onArrive = useCallback((ref: string, state: ConceptState) => {
+    const arrival = arrivalFor(state);
+    if (arrival === null) return;
+    setArrivals((current) => ({ ...current, [ref]: arrival }));
+    const timers = arrivalTimers.current;
+    window.clearTimeout(timers.get(ref));
+    timers.set(
+      ref,
+      window.setTimeout(() => {
+        timers.delete(ref);
+        setArrivals((current) => {
+          const next = { ...current };
+          delete next[ref];
+          return next;
+        });
+      }, ARRIVAL_MS),
+    );
+  }, []);
   const setChip = useCallback((ref: string, chip: string | null) => {
     setChips((current) => {
       const next = { ...current };
@@ -243,6 +274,7 @@ function TopicMap({ topicId }: { topicId: string }) {
           chips={chips}
           leaving={leaving}
           unfold={unfold}
+          arrivals={arrivals}
         />
         {offerShown && (
           <ProbeOfferCard
@@ -273,6 +305,7 @@ function TopicMap({ topicId }: { topicId: string }) {
           concept={{ ref: chosen.ref, name: chosen.name, conceptId: chosenKnowledge.conceptId, state: chosenKnowledge.state, misconception: chosenKnowledge.misconception, score: chosenKnowledge.score }}
           onChip={setChip}
           onChanged={restart}
+          onArrive={onArrive}
           onClose={closeTutor}
           onOpenScore={() => setExplaining(chosen.ref)}
         />

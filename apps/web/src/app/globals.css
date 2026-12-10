@@ -276,6 +276,64 @@
   }
 }
 
+/* Quick check: a node whose state moved during the check. Learned: the ring fills in
+   500 ms, then one glow pulse. Fading: an amber ring crossfades in 300 ms. Reduced motion: both
+   only crossfade. The overlay is a child of the node, so the entrance animation is not touched. */
+@keyframes map-arrive-ring {
+  from {
+    box-shadow: 0 0 0 0 var(--state-learned);
+  }
+  to {
+    box-shadow: 0 0 0 3px var(--state-learned);
+  }
+}
+@keyframes map-arrive-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 3px var(--state-learned);
+  }
+  50% {
+    box-shadow: 0 0 0 3px var(--state-learned), 0 0 18px 6px var(--state-learned);
+  }
+}
+@keyframes map-arrive-amber {
+  from {
+    box-shadow: 0 0 0 3px transparent;
+  }
+  to {
+    box-shadow: 0 0 0 3px var(--state-fading);
+  }
+}
+@keyframes map-arrive-crossfade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.map-arrive-learned {
+  animation:
+    map-arrive-ring 500ms ease-out both,
+    map-arrive-glow 600ms ease-in-out 500ms both;
+}
+.map-arrive-fading {
+  animation: map-arrive-amber 300ms ease-in-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  /* The crossfade fades opacity, so the ring it shows has to be painted (the span has no fill). */
+  .map-arrive-learned,
+  .map-arrive-fading {
+    animation: map-arrive-crossfade 300ms ease-in-out both;
+  }
+  .map-arrive-learned {
+    box-shadow: 0 0 0 3px var(--state-learned);
+  }
+  .map-arrive-fading {
+    box-shadow: 0 0 0 3px var(--state-fading);
+  }
+}
+
 /* Tutor messages: plain text at measure, code colored by Shiki's light and dark variables. */
 .tutor-prose {
   max-width: var(--spacing-chat-measure);

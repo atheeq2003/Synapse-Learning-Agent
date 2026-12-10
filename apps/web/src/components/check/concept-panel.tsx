@@ -3,10 +3,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { CheckCard, type CheckOutcome } from "@/components/check/check-card";
+import { QuickCheckPanel } from "@/components/quick-check/quick-check-panel";
 import { StateChip } from "@/components/states/state-chip";
 import { Button } from "@/components/ui/button";
-import { type VerificationOut, api } from "@/lib/api";
+import { type QuickCheckOut, type VerificationOut, api } from "@/lib/api";
 import { failureText } from "@/lib/messages";
+import { arrivalFor } from "@/lib/quick-check/quick-check";
 import type { ConceptState } from "@/lib/states";
 
 export type PanelConcept = {
@@ -23,6 +25,7 @@ type Phase =
   | { kind: "idle" }
   | { kind: "starting" }
   | { kind: "verification"; verification: VerificationOut }
+  | { kind: "quick"; check: QuickCheckOut }
   | { kind: "done" }
   | { kind: "dropped" };
 
@@ -40,6 +43,7 @@ export function ConceptPanel({
   onChanged,
   onClose,
   onOpenScore,
+  onArrive,
 }: {
   concept: PanelConcept;
   /** The words for the concept's chip ("Preparing questions", "Verifying"), or null. */
@@ -49,6 +53,8 @@ export function ConceptPanel({
   onClose: () => void;
   /** "Why this score?": the chip was clicked. */
   onOpenScore?: () => void;
+  /** A quick check moved this concept's state: the map shows it (a Learned or Fading arrival). */
+  onArrive?: (ref: string, state: ConceptState) => void;
 }) {
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [error, setError] = useState<string | null>(null);
@@ -63,13 +69,27 @@ export function ConceptPanel({
   const { ref } = concept;
   // The panel goes away when another node is picked or the page is left: end an open check and
   // clear its chip, as Close does.
-  const leaving = useRef({ onChip, ref });
+  const leaving = useRef({ onChip, onChanged, ref });
   useEffect(() => {
-    leaving.current = { onChip, ref };
+    leaving.current = { onChip, onChanged, ref };
   });
+  // A quick check that moved a state reloads the map when the learner leaves the panel: a reload
+  // resets the map, and the summary must stay on screen until then.
+  const reloadPending = useRef(false);
   useEffect(
     () => () => {
       const open = phaseRef.current;
+      if (open.kind === "quick" && (open.check.status === "active" || open.check.status === "preparing")) {
+        // Leaving mid-check ends it here. A state the answers already moved still reloads the map.
+        void api()
+          .dropQuickCheck(open.check.id)
+          .then((result) => {
+            if (reloadPending.current || (result.ok && result.data.changed)) leaving.current.onChanged();
+            reloadPending.current = false;
+          });
+        return;
+      }
+      if (reloadPending.current) leaving.current.onChanged();
       if (open.kind !== "verification") return;
       leaving.current.onChip(leaving.current.ref, null);
       void api().dropVerification(open.verification.id);
@@ -110,6 +130,40 @@ export function ConceptPanel({
     }
   }, [concept.conceptId, show]);
 
+  const checkMe = useCallback(async () => {
+    if (phaseRef.current.kind === "starting" || phaseRef.current.kind === "verification") return;
+    setError(null);
+    cancelStart.current = false;
+    setPhase({ kind: "starting" });
+    const result = await api().startQuickCheck(concept.conceptId);
+    if (result.ok && cancelStart.current) {
+      void api().dropQuickCheck(result.data.id);
+      return;
+    }
+    if (result.ok) setPhase({ kind: "quick", check: result.data });
+    else {
+      setPhase({ kind: "idle" });
+      setError(failureText(result));
+    }
+  }, [concept.conceptId]);
+
+  // The quick check reports each view so the unmount above drops the right check.
+  const onQuickView = useCallback((check: QuickCheckOut) => {
+    setPhase((current) => (current.kind === "quick" ? { kind: "quick", check } : current));
+  }, []);
+
+  // The check ended: when its state moved, the node arrives now and the map is loaded again when
+  // the learner leaves this panel.
+  const onQuickEnd = useCallback(
+    (check: QuickCheckOut) => {
+      if (!check.changed) return;
+      const arrival = arrivalFor(check.state);
+      if (arrival !== null) onArrive?.(ref, check.state);
+      reloadPending.current = true;
+    },
+    [onArrive, ref],
+  );
+
   const dontKnow = useCallback(async () => {
     setError(null);
     const open = phaseRef.current;
@@ -146,7 +200,7 @@ export function ConceptPanel({
       const target = event.target as HTMLElement | null;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (target && /^(input|textarea|select)$/i.test(target.tagName)) return;
-      if (phaseRef.current.kind === "verification") return; // the check card owns the keys
+      if (phaseRef.current.kind === "verification" || phaseRef.current.kind === "quick") return; // the check card owns the keys
       const key = event.key.toLowerCase();
       if (key === "k") void know();
       if (key === "u") void dontKnow();
@@ -198,6 +252,17 @@ export function ConceptPanel({
 
   async function close() {
     if (phase.kind === "verification") await skip();
+    if (phase.kind === "quick" && (phase.check.status === "active" || phase.check.status === "preparing")) {
+      // Ended here: mark it so the unmount does not drop it or reload the map a second time.
+      phaseRef.current = { kind: "dropped" };
+      setPhase({ kind: "dropped" });
+      const result = await api().dropQuickCheck(phase.check.id);
+      if (result.ok) onQuickEnd(result.data);
+    }
+    if (reloadPending.current) {
+      reloadPending.current = false;
+      onChanged();
+    }
     onClose();
   }
 
@@ -228,6 +293,9 @@ export function ConceptPanel({
       </div>
       {(phase.kind === "idle" || phase.kind === "dropped" || phase.kind === "done") && (
         <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="default" size="sm" onClick={() => void checkMe()}>
+            Check me
+          </Button>
           <Button type="button" variant="outline" size="sm" onClick={() => void know()}>
             I know this <kbd className="text-xs">K</kbd>
           </Button>
@@ -235,6 +303,17 @@ export function ConceptPanel({
             I don&apos;t know this <kbd className="text-xs">U</kbd>
           </Button>
         </div>
+      )}
+      {phase.kind === "quick" && (
+        <QuickCheckPanel
+          key={phase.check.id}
+          conceptName={concept.name}
+          check={phase.check}
+          onView={onQuickView}
+          onEnd={onQuickEnd}
+          onAgain={() => void checkMe()}
+          onOpenScore={onOpenScore}
+        />
       )}
       {phase.kind === "starting" && (
         <div className="flex items-center gap-2">
