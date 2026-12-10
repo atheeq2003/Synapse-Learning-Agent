@@ -130,7 +130,7 @@ def events(api: Api, user: User) -> list[tuple[str, UUID, bool]]:
 
 def known(api: Api, user: User) -> set[UUID]:
     rows = api.owner(
-        "SELECT concept_id FROM knowledge_states WHERE user_id = :u AND state = 'known'",
+        "SELECT concept_id FROM knowledge_states WHERE user_id = :u AND applied",
         u=user.id,
     )
     return {r.concept_id for r in rows}
@@ -237,6 +237,20 @@ def test_a_failed_answer_changes_no_state_and_the_concepts_below_stay_open(api: 
     below = {UUID(c) for c in failed["opened_concept_ids"]}
     assert below  # the concepts below it, still Unknown
     assert not any(i["outcome"] == "skipped" for i in after["items"])
+
+
+def test_a_failed_probe_answer_tagged_sure_opens_a_misconception_flag(api: Api) -> None:
+    user = Harness(api).user(confirm=True)
+    w = world(api, user)
+    body = start(api, user, w.topic_id).json()
+    first = body["items"][0]
+    result = answer(api, user, body["id"], first["question"]["id"], 0, confidence="sure")
+    assert result.json()["passed"] is False
+    flags = api.owner(
+        "SELECT concept_id, status FROM misconception_flags WHERE user_id = :u", u=user.id
+    )
+    assert flags, "a wrong probe answer tagged sure opens its key points"
+    assert {(r.concept_id, r.status) for r in flags} == {(UUID(first["concept_id"]), "open")}
 
 
 def test_the_probe_ends_when_every_question_is_settled(api: Api) -> None:

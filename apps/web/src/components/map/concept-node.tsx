@@ -1,17 +1,21 @@
 import { Handle, type Node, type NodeProps, Position } from "@xyflow/react";
-import { Check, RotateCw } from "lucide-react";
+import { RotateCw } from "lucide-react";
 import { memo } from "react";
 
+import { StateGlyph } from "@/components/states/state-chip";
 import { UNFOLD_STAGGER_MS } from "@/lib/probe/probe";
+import { type ConceptState, MISCONCEPTION_LABEL, STATE_LABEL } from "@/lib/states";
 import { cn } from "@/lib/utils";
 
-/** Before v0.3 a concept is Unknown or Known; the API says which (nothing sets Known yet). */
-export type ConceptKnowledge = "unknown" | "known";
+/** The state the API gives the concept: Unknown, Learning, Fading or Learned. */
+export type ConceptKnowledge = ConceptState;
 
 export type ConceptData = {
   name: string;
   description: string;
   knowledge: ConceptKnowledge;
+  /** An open misconception flag: a rose dot on the node, "Misconception" in its label. */
+  misconception?: boolean;
   /** The build stopped before the map was stored (dotted border, retry icon). */
   incomplete: boolean;
   onPath: boolean;
@@ -34,9 +38,11 @@ export type ConceptData = {
 export type ConceptFlowNode = Node<ConceptData, "concept">;
 
 /** The screen-reader label from the Concept State Language table. */
-export function conceptLabel(data: Pick<ConceptData, "name" | "knowledge" | "incomplete" | "onPath" | "next"> & { chip?: string }): string {
-  const state = data.knowledge === "known" ? "Known" : "Unknown";
-  const parts = [data.name, state];
+export function conceptLabel(
+  data: Pick<ConceptData, "name" | "knowledge" | "incomplete" | "onPath" | "next" | "misconception"> & { chip?: string },
+): string {
+  const parts = [data.name, STATE_LABEL[data.knowledge]];
+  if (data.misconception) parts.push(`${MISCONCEPTION_LABEL.toLowerCase()} open`);
   if (data.incomplete) parts.push("incomplete");
   if (data.onPath) parts.push("on the learning path");
   if (data.next) parts.push("next");
@@ -44,8 +50,15 @@ export function conceptLabel(data: Pick<ConceptData, "name" | "knowledge" | "inc
   return parts.join(", ");
 }
 
+/** The outline of each state (Concept State Language): dashed for Unknown, solid for the rest. */
+const BORDER: Record<ConceptState, string> = {
+  unknown: "border-dashed border-state-unknown",
+  learning: "border-solid border-state-learning",
+  fading: "border-solid border-state-fading",
+  learned: "border-solid border-state-learned",
+};
+
 function ConceptNodeView({ data }: NodeProps<ConceptFlowNode>) {
-  const known = data.knowledge === "known";
   const leaving = data.leaving;
   const unfold = data.unfold;
   const style: React.CSSProperties =
@@ -58,6 +71,7 @@ function ConceptNodeView({ data }: NodeProps<ConceptFlowNode>) {
       aria-label={conceptLabel(data)}
       data-testid="concept-node"
       data-knowledge={data.knowledge}
+      data-misconception={data.misconception || undefined}
       data-incomplete={data.incomplete || undefined}
       data-leaving={leaving !== undefined || undefined}
       data-unfold={unfold}
@@ -65,7 +79,7 @@ function ConceptNodeView({ data }: NodeProps<ConceptFlowNode>) {
       className={cn(
         leaving !== undefined ? "map-node-leave" : unfold !== undefined ? "map-node-unfold" : "map-node-in",
         "relative flex h-[52px] w-[208px] items-center gap-2 rounded-lg border-[1.5px] bg-canvas px-3 text-node-label shadow-[var(--node-shadow)]",
-        known ? "border-solid border-state-learned" : "border-dashed border-state-unknown",
+        BORDER[data.knowledge],
         data.incomplete && "border-dotted",
         data.onPath && "ring-4 ring-path-glow",
         data.next && "border-primary bg-primary text-primary-foreground",
@@ -82,17 +96,7 @@ function ConceptNodeView({ data }: NodeProps<ConceptFlowNode>) {
         />
       )}
       <Handle type="target" position={Position.Left} className="map-handle" isConnectable={false} />
-      <span
-        aria-hidden
-        className={cn(
-          "flex size-5 shrink-0 items-center justify-center rounded-full",
-          known
-            ? "bg-state-learned text-canvas"
-            : "border-[1.5px] border-dashed border-state-unknown",
-        )}
-      >
-        {known && <Check className="size-3" />}
-      </span>
+      <StateGlyph state={data.knowledge} className="size-5" />
       <span className="map-node-label truncate" title={data.description}>
         {data.name}
       </span>
@@ -103,6 +107,13 @@ function ConceptNodeView({ data }: NodeProps<ConceptFlowNode>) {
         >
           {data.chip}
         </span>
+      )}
+      {data.misconception && (
+        <span
+          aria-hidden
+          data-testid="misconception-dot"
+          className="pointer-events-none absolute -right-1 -top-1 size-1.5 rounded-full bg-misconception"
+        />
       )}
       {data.incomplete && <RotateCw aria-hidden className="ml-auto size-3.5 shrink-0 text-muted-foreground" />}
       <Handle type="source" position={Position.Right} className="map-handle" isConnectable={false} />

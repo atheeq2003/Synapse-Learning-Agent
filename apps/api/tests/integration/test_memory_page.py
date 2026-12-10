@@ -265,13 +265,13 @@ def test_i_dont_know_this_from_a_row_uses_the_map_route_and_the_row_reloads(api:
     user = Harness(api).user(confirm=True)
     target = concept(api, unique("Target"))
     api.owner(
-        "INSERT INTO knowledge_states (user_id, concept_id, state, config_version, updated_seq,"
-        " updated_at) VALUES (:u, :c, 'known', '0', 1, now())",
+        "INSERT INTO knowledge_states (user_id, concept_id, mastery, applied,"
+        " config_version, updated_seq, updated_at) VALUES (:u, :c, 900000, true, '0', 1, now())",
         u=user.id,
         c=target,
     )
     note(api, user, target, "x")
-    assert page(api, user).json()["items"][0]["state"] == "known"
+    assert page(api, user).json()["items"][0]["state"] == "learned"
     dont_know(api, user, target)
     assert page(api, user).json()["items"][0]["state"] == "unknown"
 

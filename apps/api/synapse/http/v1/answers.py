@@ -36,6 +36,11 @@ class AnswerRequest(BaseModel):
         description="Set when the question is one of an open probe's: the answer is recorded as"
         " a probe answer. Probe questions are multiple choice, so send `selected_index`.",
     )
+    confidence: Literal["sure", "unsure"] | None = Field(
+        default=None,
+        description="How sure the learner was. A wrong answer sent as `sure` opens a"
+        " misconception flag on the question's key points (until a later correct answer on one).",
+    )
 
     @model_validator(mode="after")
     def _one_of(self) -> Self:
@@ -81,6 +86,7 @@ async def post_answer(
             selected_index=body.selected_index,
             key=body.idempotency_key,
             now=now,
+            sure=body.confidence == "sure",
         )
         return AnswerResult(answer_id=answered.answer_id, status="graded", passed=answered.passed)
     if body.selected_index is not None:
@@ -90,6 +96,7 @@ async def post_answer(
             selected_index=body.selected_index,
             key=body.idempotency_key,
             now=now,
+            sure=body.confidence == "sure",
         )
         return AnswerResult(answer_id=done.answer_id, status="graded", passed=done.passed)
     if body.text is None:  # unreachable: the model needs one of the two
@@ -104,6 +111,7 @@ async def post_answer(
         now=now,
         traceparent=headers.get("traceparent"),
         request_id=headers.get("request_id"),
+        sure=body.confidence == "sure",
     )
     if isinstance(outcome, grading.Graded):
         return AnswerResult(

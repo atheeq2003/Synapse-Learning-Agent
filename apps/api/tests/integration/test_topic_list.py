@@ -55,8 +55,8 @@ def stored_map(api: Api, root: UUID, held: list[UUID]) -> None:
 
 def know(api: Api, user: User, concept_id: UUID) -> None:
     api.owner(
-        "INSERT INTO knowledge_states (user_id, concept_id, state, config_version, updated_seq,"
-        " updated_at) VALUES (:u, :c, 'known', '1', 1, now())",
+        "INSERT INTO knowledge_states (user_id, concept_id, mastery, applied,"
+        " config_version, updated_seq, updated_at) VALUES (:u, :c, 900000, true, '1', 1, now())",
         u=user.id,
         c=concept_id,
     )
@@ -85,7 +85,7 @@ def test_a_concept_known_under_one_topic_is_the_same_on_every_map(api: Api, user
     view_a = personal_view(api, user, topic_a)
     view_b = personal_view(api, user, topic_b)
     for view, other in ((view_a, only_a), (view_b, only_b)):
-        assert view[shared]["state"] == "known" and view[shared]["visible"] is False
+        assert view[shared]["state"] == "learned" and view[shared]["visible"] is False
         assert view[other]["state"] == "unknown" and view[other]["visible"] is True
 
 
@@ -103,11 +103,11 @@ def test_a_concept_known_under_an_older_merged_id_still_counts(api: Api, user: U
     topic, _ = topic_with(api, user, [survivor, other])
 
     view = personal_view(api, user, topic)
-    assert view[survivor]["state"] == "known" and view[survivor]["visible"] is False
+    assert view[survivor]["state"] == "learned" and view[survivor]["visible"] is False
     assert view[other]["state"] == "unknown"
     # A map that still stores the old id shows the same state under it.
     topic_old, _ = topic_with(api, user, [old])
-    assert personal_view(api, user, topic_old)[old]["state"] == "known"
+    assert personal_view(api, user, topic_old)[old]["state"] == "learned"
 
 
 def test_a_clear_on_the_surviving_id_beats_an_old_known_row(api: Api, user: User) -> None:
@@ -120,9 +120,11 @@ def test_a_clear_on_the_surviving_id_beats_an_old_known_row(api: Api, user: User
         n=survivor,
         a=unique("merged").lower(),
     )
+    # A clear on the surviving id (a later "I don't know this") beats the older learned row.
     api.owner(
-        "INSERT INTO knowledge_states (user_id, concept_id, state, config_version, updated_seq,"
-        " updated_at) VALUES (:u, :c, 'unknown', '1', 2, now())",
+        "INSERT INTO knowledge_states (user_id, concept_id, mastery, applied, cleared,"
+        " config_version, updated_seq, updated_at)"
+        " VALUES (:u, :c, 900000, true, true, '1', 2, now())",
         u=user.id,
         c=survivor,
     )
@@ -271,4 +273,4 @@ def test_a_two_step_merge_still_finds_what_was_known_on_the_first_id(api: Api, u
         )
     know(api, user, first)
     topic, _ = topic_with(api, user, [last])
-    assert personal_view(api, user, topic)[last]["state"] == "known"
+    assert personal_view(api, user, topic)[last]["state"] == "learned"

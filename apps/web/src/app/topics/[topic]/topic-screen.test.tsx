@@ -144,7 +144,7 @@ describe("TopicScreen", () => {
           root: { conceptId: "00000000-0000-4000-8000-000000000001", state: "unknown", visible: true, revealable: false },
           a: { conceptId: "00000000-0000-4000-8000-000000000002", state: "unknown", visible: true, revealable: false },
           b: { conceptId: "00000000-0000-4000-8000-000000000003", state: "unknown", visible: true, revealable: false },
-          k: { conceptId: "00000000-0000-4000-8000-000000000005", state: "known", visible: false, revealable: true },
+          k: { conceptId: "00000000-0000-4000-8000-000000000005", state: "learned", visible: false, revealable: true },
         },
         path: ["a", "b"],
         knownHidden: 1,

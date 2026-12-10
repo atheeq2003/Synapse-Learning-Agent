@@ -142,7 +142,7 @@ def test_a_reset_clears_the_memory_and_keeps_the_account(api: Api, logs: LogCapt
     assert status["ended_at"] is not None
 
     # Every concept is Unknown again, and the Memory page is empty.
-    async def states() -> dict[UUID, learning.State]:
+    async def states() -> dict[UUID, learning.EffectiveState]:
         database = Database(api.stack.app_url)
         try:
             async with database.user_tx(a.id) as uow:

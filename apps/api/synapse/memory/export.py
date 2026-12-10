@@ -173,7 +173,7 @@ async def run(
             return Attempt("failed")
         try:
             async with database.user_tx(owner) as uow:
-                sections = await archive.collect(uow)
+                sections = await archive.collect(uow, now=now)
             body = rules.build_archive(sections, now)
             key = rules.storage_key(export_id)
             await store.put(key, body, now=now)

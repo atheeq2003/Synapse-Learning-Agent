@@ -2,6 +2,7 @@
 // It holds only what the stream sent. State, the path and pruning are decided by the API and
 // arrive as `map.states` and `map.path`; nothing here computes them.
 import type { FailureReason, MapEvent } from "@/lib/map/events";
+import type { ConceptState } from "@/lib/states";
 
 export type MapNodeView = {
   ref: string;
@@ -16,9 +17,11 @@ export type MapEdgeView = { id: string; src: string; dst: string };
 export type NodeKnowledge = {
   /** The shared concept the node stands for; what the learner's actions send. */
   conceptId: string;
-  state: "unknown" | "known";
+  state: ConceptState;
   visible: boolean;
   revealable: boolean;
+  /** An open misconception flag on the concept (the API sends it only when one is open). */
+  misconception?: boolean;
 };
 
 export type MapStatus = "building" | "done" | "failed";
@@ -117,7 +120,13 @@ function apply(state: MapState, event: MapEvent, delivery?: Delivery): MapState 
         knowledge: Object.fromEntries(
           event.nodes.map((node) => [
             node.ref,
-            { conceptId: node.concept_id, state: node.state, visible: node.visible, revealable: node.revealable },
+            {
+              conceptId: node.concept_id,
+              state: node.state,
+              visible: node.visible,
+              revealable: node.revealable,
+              misconception: node.misconception,
+            },
           ]),
         ),
         knownHidden: event.known_hidden,

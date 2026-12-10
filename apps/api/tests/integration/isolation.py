@@ -198,6 +198,7 @@ def purge_concepts(api: Api, ids: list[UUID]) -> None:
         "pending_grades",
         "evidence_events",
         "knowledge_states",
+        "misconception_flags",
     ):
         api.owner(f"DELETE FROM {table} WHERE concept_id = ANY(:ids)", ids=ids)  # noqa: S608
     api.owner("DELETE FROM questions WHERE concept_id = ANY(:ids)", ids=ids)

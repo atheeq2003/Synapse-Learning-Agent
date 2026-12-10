@@ -985,6 +985,11 @@ export interface components {
          *     `idempotency_key` makes a retry safe: the same key returns the first result.
          */
         AnswerRequest: {
+            /**
+             * Confidence
+             * @description How sure the learner was. A wrong answer sent as `sure` opens a misconception flag on the question's key points (until a later correct answer on one).
+             */
+            confidence?: ("sure" | "unsure") | null;
             /** Idempotency Key */
             idempotency_key: string;
             /**
@@ -1077,7 +1082,7 @@ export interface components {
              * State
              * @enum {string}
              */
-            state: "unknown" | "known";
+            state: "unknown" | "learning" | "fading" | "learned";
         };
         /** DroppedEdge */
         DroppedEdge: {
@@ -1353,7 +1358,7 @@ export interface components {
         };
         /**
          * MapStates
-         * @description The learner's state for every node and how many Known concepts they can reveal. It is
+         * @description The learner's state for every node and how many Learned concepts they can reveal. It is
          *     sent once the map is stored, before `map.done`; the web app only renders it.
          */
         MapStates: {
@@ -1411,6 +1416,11 @@ export interface components {
              * Format: date-time
              */
             last_activity: string;
+            /**
+             * Misconception
+             * @default false
+             */
+            misconception: boolean;
             /** Name */
             name: string;
             /** Notes */
@@ -1419,7 +1429,7 @@ export interface components {
              * State
              * @enum {string}
              */
-            state: "unknown" | "known";
+            state: "unknown" | "learning" | "fading" | "learned";
             /** Topics */
             topics: components["schemas"]["MemoryTopic"][];
         };
@@ -1605,6 +1615,11 @@ export interface components {
              * Format: uuid
              */
             concept_id: string;
+            /**
+             * Misconception
+             * @default false
+             */
+            misconception: boolean;
             /** Ref */
             ref: string;
             /**
@@ -1616,7 +1631,7 @@ export interface components {
              * State
              * @enum {string}
              */
-            state: "unknown" | "known";
+            state: "unknown" | "learning" | "fading" | "learned";
             /** Visible */
             visible: boolean;
         };

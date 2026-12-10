@@ -308,7 +308,7 @@ def test_the_archive_has_a_section_for_every_registered_export(stack: Stack) -> 
 
     async def collect(database: Database, sched: SchedDatabase) -> dict[str, Any]:
         async with database.user_tx(user) as uow:
-            return await export_archive.collect(uow)
+            return await export_archive.collect(uow, now=datetime.now(UTC))
 
     sections: dict[str, Any] = run_async(with_databases(stack, collect))
     assert sorted(sections) == sorted(rules.ARCHIVE_SECTIONS)

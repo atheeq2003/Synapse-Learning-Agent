@@ -65,12 +65,14 @@ def answer(api: Api, user: User, question: str | UUID, index: int) -> Any:
 
 
 def known(api: Api, user: User, concept: UUID) -> bool:
+    """Whether the learner's stored mastery on the concept is at least a medium step (0.6): one
+    checked pass gives that. A self-report alone gives 0.1, which is not known."""
     rows = api.owner(
-        "SELECT state FROM knowledge_states WHERE user_id = :u AND concept_id = :c",
+        "SELECT mastery FROM knowledge_states WHERE user_id = :u AND concept_id = :c",
         u=user.id,
         c=concept,
     )
-    return bool(rows) and rows[0].state == "known"
+    return bool(rows) and rows[0].mastery >= 600_000
 
 
 def kinds(api: Api, user: User) -> list[str]:

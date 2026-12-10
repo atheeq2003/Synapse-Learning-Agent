@@ -107,6 +107,22 @@ def passed(grade: GradeResult, rubric_key_points: Sequence[str], answer: str) ->
     return all(point.result == "covered" for point in grade.points)
 
 
+def touched_key_points(
+    grade: GradeResult | None, rubric_key_points: Sequence[str], passed: bool
+) -> tuple[str, ...]:
+    """The key points an answer bears on, for misconception flags. A multiple-choice
+    answer (`grade` None) bears on all of its question's key points. A free-text answer bears on
+    the points it covered when it passed, and on the points it missed when it did not; a wrong
+    answer that covered every point still bears on all of them."""
+    everything = tuple(rubric_key_points)
+    if grade is None:
+        return everything
+    if passed:
+        return tuple(p.key_point_id for p in grade.points if p.result == "covered") or everything
+    missed = tuple(p.key_point_id for p in grade.points if p.result != "covered")
+    return missed or everything
+
+
 def rubric_version(prompt_id: str, rubric: Sequence[dict[str, str]]) -> str:
     """Names the exact rubric a grade used: the grader prompt and a hash of the rubric's content."""
     canonical = json.dumps(sorted(rubric, key=lambda p: p["key_point_id"]), sort_keys=True)

@@ -17,7 +17,7 @@ function frames() {
   const state = (ref: keyof typeof CONCEPT) => ({
     ref,
     concept_id: CONCEPT[ref],
-    state: pruned && ref !== "root" ? "known" : "unknown",
+    state: pruned && ref !== "root" ? "learned" : "unknown",
     visible: !(pruned && ref !== "root"),
     revealable: pruned && ref !== "root",
   });

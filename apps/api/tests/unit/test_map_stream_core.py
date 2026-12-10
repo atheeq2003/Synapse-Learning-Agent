@@ -83,7 +83,7 @@ def test_every_event_round_trips_through_its_stored_form() -> None:
         MapStates(
             nodes=[
                 NodeState(
-                    ref="a", concept_id=UUID(int=1), state="known", visible=False, revealable=True
+                    ref="a", concept_id=UUID(int=1), state="learned", visible=False, revealable=True
                 )
             ],
             known_hidden=1,

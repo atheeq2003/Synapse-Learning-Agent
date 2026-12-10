@@ -16,7 +16,7 @@ const base: MapState = {
   knowledge: {
     root: { conceptId: "00000000-0000-4000-8000-000000000001", state: "unknown", visible: true, revealable: false },
     a: { conceptId: "00000000-0000-4000-8000-000000000002", state: "unknown", visible: true, revealable: false },
-    b: { conceptId: "00000000-0000-4000-8000-000000000003", state: "known", visible: false, revealable: true },
+    b: { conceptId: "00000000-0000-4000-8000-000000000003", state: "learned", visible: false, revealable: true },
     c: { conceptId: "00000000-0000-4000-8000-000000000004", state: "unknown", visible: false, revealable: false }, // deeper than the shown depth
   },
   path: ["a"],
@@ -40,7 +40,7 @@ describe("shownState", () => {
     const deep: MapState = {
       ...base,
       nodes: [...base.nodes, n("d", 3)],
-      knowledge: { ...base.knowledge, d: { conceptId: "00000000-0000-4000-8000-000000000006", state: "known", visible: false, revealable: false } },
+      knowledge: { ...base.knowledge, d: { conceptId: "00000000-0000-4000-8000-000000000006", state: "learned", visible: false, revealable: false } },
     };
     expect(shownState(deep, true).nodes.map((x) => x.ref)).toEqual(["root", "a", "b"]);
   });

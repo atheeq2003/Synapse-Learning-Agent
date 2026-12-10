@@ -189,9 +189,11 @@ async def answer(
     selected_index: int,
     key: str,
     now: datetime,
+    sure: bool = False,
 ) -> grading.Graded:
     """Answer a probe question through the grading path (a `probe_answer` is recorded). A pass also
     records an `inferred_pass` on each prerequisite and skips the questions it makes unnecessary.
+    `sure` is the learner's confidence tag (a wrong sure answer opens a misconception flag).
     Raises `NotFoundError` for a probe that is not the caller's or a question not waiting in it."""
     with tracer.start_as_current_span("learning.probe_answer"):
         user_id = uow.scope.user_id
@@ -214,6 +216,7 @@ async def answer(
             key=key,
             now=now,
             evidence="probe",
+            sure=sure,
         )
         if graded.passed:
             await _record_pass(uow, row, items, item, key=key, now=now)
@@ -299,7 +302,7 @@ async def _view(uow: UnitOfWork, row: probe_rows.Row, *, now: datetime) -> View:
                 inferred = tuple(sorted(below, key=str))
             else:
                 states = await service.states_for(uow, list(below), now=now)
-                known = [c for c, state in states.items() if state == knowledge.KNOWN]
+                known = [c for c, state in states.items() if state != knowledge.UNKNOWN]
                 opened = tuple(rules.opened_after_fail(below, known))
         items.append(Item(item.concept_id, outcome, question, inferred, opened))
     return View(row.id, row.topic_id, row.status, items)  # type: ignore[arg-type]

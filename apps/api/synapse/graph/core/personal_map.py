@@ -18,10 +18,11 @@ from datetime import datetime
 from typing import Final, Literal
 from uuid import UUID
 
-# The states `learning` hands over. The two modules agree on these words, not on imports.
-State = Literal["unknown", "known"]
+# The states `learning` hands over. The two modules agree on these words, not on imports. A
+# Learned concept is pruned from the map (shown again by Reveal); the others stay visible.
+State = Literal["unknown", "learning", "fading", "learned"]
 UNKNOWN: Final[State] = "unknown"
-KNOWN: Final[State] = "known"
+LEARNED: Final[State] = "learned"
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,7 +57,7 @@ class NodeView:
     id: UUID
     state: State
     visible: bool
-    revealable: bool = False  # hidden only because it is Known, within the shown depth
+    revealable: bool = False  # hidden only because it is Learned, within the shown depth
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,7 +75,7 @@ def personal_map(
     now: datetime,
 ) -> PersonalMap:
     """The learner's view. `states` holds effective states at `now`; a missing one is Unknown."""
-    del now  # Fading (a later config) will need it; the Known rule does not
+    del now  # Fading is decided by `learning` from the clock, not here
     nodes = [*base_map.nodes, *private_extensions.nodes]
     edges = [*base_map.edges, *private_extensions.edges]
     within = {n.id: n for n in nodes if n.depth <= calibration.shown_depth}
@@ -83,20 +84,20 @@ def personal_map(
     )
 
     def state_of(node_id: UUID) -> State:
-        return KNOWN if states.get(node_id, UNKNOWN) == KNOWN else UNKNOWN
+        return states.get(node_id, UNKNOWN)
 
     views = tuple(
         NodeView(
             n.id,
             state_of(n.id),
-            n.id in within and (n.id == base_map.root_id or state_of(n.id) != KNOWN),
-            n.id in within and n.id != base_map.root_id and state_of(n.id) == KNOWN,
+            n.id in within and (n.id == base_map.root_id or state_of(n.id) != LEARNED),
+            n.id in within and n.id != base_map.root_id and state_of(n.id) == LEARNED,
         )
         for n in nodes
     )
     on_path = {v.id for v in views if v.visible and v.id != base_map.root_id}
     order = topological_order(list(within.values()), edges)
-    known_hidden = sum(1 for n in within if n != base_map.root_id and state_of(n) == KNOWN)
+    known_hidden = sum(1 for n in within if n != base_map.root_id and state_of(n) == LEARNED)
     return PersonalMap(views, tuple(n for n in order if n in on_path), known_hidden)
 
 

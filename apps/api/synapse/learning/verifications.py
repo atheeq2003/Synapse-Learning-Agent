@@ -21,7 +21,7 @@ from synapse.errors import NotFoundError
 from synapse.graph import service as graph
 from synapse.learning import fills, service, verification_rows
 from synapse.learning.core import verification
-from synapse.learning.core.knowledge import State
+from synapse.learning.core.knowledge import EffectiveState
 from synapse.learning.core.questions import History
 from synapse.learning.core.verification import Status
 from synapse.platform.db import UnitOfWork
@@ -52,7 +52,7 @@ class View:
 @dataclass(frozen=True, slots=True)
 class Unknown:
     concept_id: UUID
-    state: State
+    state: EffectiveState
 
 
 async def _require_concept(uow: UnitOfWork, concept_id: UUID) -> UUID:
@@ -110,10 +110,12 @@ async def _serve(
     previous = await verification_rows.previous_question_ids(
         uow.session, uow.scope.user_id, concept_id
     )
+    # An open misconception flag on the concept: the picker serves its key point first.
+    open_keys = (await service.open_misconceptions(uow, [concept_id])).get(concept_id, ())
     return await service.serve_questions(
         uow,
         concept_id=concept_id,
-        history=History(previous_attempt=previous),
+        history=History(previous_attempt=previous, open_key_points=open_keys),
         level_mix=verification.LEVEL_MIX,
         llm_available=llm_available,
         seed=verification.seed_for(verification_id),

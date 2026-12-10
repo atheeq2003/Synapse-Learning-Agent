@@ -4,6 +4,22 @@
       "AnswerRequest": {
         "description": "Send `selected_index` for a multiple-choice question, `text` for a free-text one. The\n`idempotency_key` makes a retry safe: the same key returns the first result.",
         "properties": {
+          "confidence": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sure",
+                  "unsure"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How sure the learner was. A wrong answer sent as `sure` opens a misconception flag on the question's key points (until a later correct answer on one).",
+            "title": "Confidence"
+          },
           "idempotency_key": {
             "maxLength": 100,
             "minLength": 8,
@@ -198,7 +214,9 @@
           "state": {
             "enum": [
               "unknown",
-              "known"
+              "learning",
+              "fading",
+              "learned"
             ],
             "title": "State",
             "type": "string"
@@ -739,7 +757,7 @@
       },
       "MapStates": {
         "additionalProperties": false,
-        "description": "The learner's state for every node and how many Known concepts they can reveal. It is\nsent once the map is stored, before `map.done`; the web app only renders it.",
+        "description": "The learner's state for every node and how many Learned concepts they can reveal. It is\nsent once the map is stored, before `map.done`; the web app only renders it.",
         "properties": {
           "known_hidden": {
             "minimum": 0,
@@ -859,6 +877,11 @@
             "title": "Last Activity",
             "type": "string"
           },
+          "misconception": {
+            "default": false,
+            "title": "Misconception",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -870,7 +893,9 @@
           "state": {
             "enum": [
               "unknown",
-              "known"
+              "learning",
+              "fading",
+              "learned"
             ],
             "title": "State",
             "type": "string"
@@ -1196,6 +1221,11 @@
             "title": "Concept Id",
             "type": "string"
           },
+          "misconception": {
+            "default": false,
+            "title": "Misconception",
+            "type": "boolean"
+          },
           "ref": {
             "title": "Ref",
             "type": "string"
@@ -1208,7 +1238,9 @@
           "state": {
             "enum": [
               "unknown",
-              "known"
+              "learning",
+              "fading",
+              "learned"
             ],
             "title": "State",
             "type": "string"

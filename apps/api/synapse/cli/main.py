@@ -15,16 +15,19 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from synapse.audit import service as audit
+from synapse.audit.core.events import Actor, EventType, Result
 from synapse.budget import service as budget_service
 from synapse.budget.config import load_budget_config
 from synapse.budget.errors import BudgetConfigError
 from synapse.cli.smoke import main as smoke_main
+from synapse.errors import NotFoundError
 from synapse.identity.core.emails import normalize
 from synapse.learning import config as mastery_config
-from synapse.learning import rescore
+from synapse.learning import rescore, retraction
 from synapse.learning.config import MasteryConfigError
 from synapse.learning.core.mastery import Rules
-from synapse.platform.db import Database, MaintDatabase, UnitOfWork, UserScope
+from synapse.platform.db import ContentDatabase, Database, MaintDatabase, UnitOfWork, UserScope
 from synapse.platform.llm.prompt_check import DEFAULT_BASE, PromptCheckError, check_prompts
 from synapse.platform.maint import delete_user, migrate_url_from_env
 from synapse.platform.roles import bootstrap_roles
@@ -90,6 +93,15 @@ def _parser() -> argparse.ArgumentParser:
         help="only learners with evidence on this concept or on one that depends on it "
         "(repeat for more); without it, every learner",
     )
+    questions = groups.add_parser("questions", help="the shared question bank")
+    question_actions = questions.add_subparsers(dest="action", required=True, metavar="ACTION")
+    retract_cmd = question_actions.add_parser(
+        "retract",
+        help="a checked question was found wrong after use: reject it and replay the learners "
+        "who answered it (connects as CONTENT_DATABASE_URL, MAINT_DATABASE_URL and the migrate "
+        "role; audited as an operator action)",
+    )
+    retract_cmd.add_argument("question_id", type=UUID, metavar="ID", help="the question's id")
     openapi = groups.add_parser(
         "openapi", help="print the OpenAPI document (needs no settings or services)"
     )
@@ -113,6 +125,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _delete_user(args.email)
     if args.group == "rescore":
         return _rescore(args.concept)
+    if args.group == "questions":
+        return _retract_question(args.question_id)
     return _bootstrap_roles()
 
 
@@ -143,6 +157,48 @@ def _check_prompts(base: str | None) -> int:
     if not problems:
         print("Prompt files are fine.")
     return 1 if problems else 0
+
+
+def _retract_question(question_id: UUID) -> int:
+    try:
+        settings = load_settings()
+        content_url = settings.require("content_database_url")
+        maint_url = settings.require("maint_database_url")
+    except SettingsError as error:
+        print(error, file=sys.stderr)
+        return 1
+    try:
+        replayed = asyncio.run(_run_retraction(content_url, maint_url, question_id))
+    except NotFoundError:
+        print("No shared question has that id.", file=sys.stderr)
+        return 1
+    except (DBAPIError, OSError) as error:
+        # Only the class name: database error text can quote statements.
+        cause = error.orig if isinstance(error, DBAPIError) and error.orig else error
+        print(f"Retraction failed: {type(cause).__name__}.", file=sys.stderr)
+        return 1
+    print(f"Question {question_id} is rejected; {replayed} learner(s) replayed.")
+    return 0
+
+
+async def _run_retraction(content_url: str, maint_url: str, question_id: UUID) -> int:
+    content = ContentDatabase(content_url)
+    maint = MaintDatabase(maint_url)
+    engine = create_async_engine(migrate_url_from_env(), poolclass=NullPool)
+    try:
+        now = datetime.now(UTC)
+        replayed = await retraction.retract(content, maint, question_id, now=now)
+        async with AsyncSession(engine) as session, session.begin():
+            # No user acts here: the operator does, and the audit row says so.
+            uow = UnitOfWork(session=session, scope=UserScope(user_id=UUID(int=0)))
+            await audit.record(
+                uow, EventType.QUESTION_RETRACTED, Actor.operator(), Result.SUCCESS, None, now=now
+            )
+        return replayed
+    finally:
+        await content.dispose()
+        await maint.dispose()
+        await engine.dispose()
 
 
 def _rescore(concepts: list[UUID] | None) -> int:

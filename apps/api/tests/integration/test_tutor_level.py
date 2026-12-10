@@ -9,7 +9,7 @@ import pytest
 from tests.integration.conftest import Stack
 from tests.integration.isolation import Harness, User, harness_client
 from tests.integration.test_identity import Api
-from tests.integration.test_probes_api import concept, question
+from tests.integration.test_probes_api import concept
 from tests.integration.test_tutor_api import Tutor, events, open_thread, send, use
 from tests.integration.topic_fakes import unique
 
@@ -67,40 +67,28 @@ def topic_on(api: Api, user: User, root: UUID, held: list[UUID], answers: str) -
 
 def know(api: Api, user: User, concept_id: UUID) -> None:
     api.owner(
-        "INSERT INTO knowledge_states (user_id, concept_id, state, config_version, updated_seq,"
-        " updated_at) VALUES (:u, :c, 'known', '1', 1, now())",
+        "INSERT INTO knowledge_states (user_id, concept_id, mastery, applied,"
+        " config_version, updated_seq, updated_at) VALUES (:u, :c, 900000, true, '1', 1, now())",
         u=user.id,
         c=concept_id,
     )
 
 
-def graded(
-    api: Api,
-    user: User,
-    concept_id: UUID,
-    misconception: str,
-    words: str,
-    question_id: UUID | None = None,
-) -> UUID:
-    """One graded free-text answer with a misconception; returns the question it answered."""
-    question_id = question_id or question(api, concept_id)
+def set_flag(api: Api, user: User, concept_id: UUID, key_point: str, *, status: str) -> None:
+    """One misconception flag row, as `learning` writes it (the key point is the misconception)."""
     api.owner(
-        "INSERT INTO check_answers (id, user_id, question_id, concept_id, kind, answer_text,"
-        " grade, rubric_version, passed, idempotency_key, created_at)"
-        " VALUES (:id, :u, :q, :c, 'free_text', :words, CAST(:grade AS jsonb), 'grade_answer@v1:x',"
-        " false, :key, now())",
-        id=uuid4(),
+        "INSERT INTO misconception_flags (user_id, concept_id, key_point_id, status, updated_seq,"
+        " updated_at) VALUES (:u, :c, :k, :s, 1, now())"
+        " ON CONFLICT (user_id, concept_id, key_point_id) DO UPDATE SET status = :s",
         u=user.id,
-        q=question_id,
         c=concept_id,
-        words=words,
-        grade=(
-            '[{"key_point_id": "kp_probe", "result": "misconception",'
-            f' "misconception_id": "{misconception}"}}]'
-        ),
-        key=uuid4().hex,
+        k=key_point,
+        s=status,
     )
-    return question_id
+
+
+def open_flag(api: Api, user: User, concept_id: UUID, key_point: str) -> None:
+    set_flag(api, user, concept_id, key_point, status="open")
 
 
 def merge(api: Api, old: UUID, new: UUID) -> None:
@@ -144,8 +132,8 @@ def test_the_prompt_holds_my_level_and_none_of_another_users(api: Api) -> None:
     )
     know(api, a, known_p)
     know(api, b, unknown_p)
-    graded(api, a, unknown_p, "a_adds_slopes", A_ANSWER)
-    graded(api, b, known_p, "b_confuses_area", B_ANSWER)
+    open_flag(api, a, unknown_p, "a_adds_slopes")
+    open_flag(api, b, known_p, "b_confuses_area")
 
     mine = prompt_for(api, a, target)
     assert '<data name="level">' in mine
@@ -197,39 +185,17 @@ def test_a_closed_misconception_is_not_in_the_prompt(api: Api) -> None:
     user = Harness(api).user(confirm=True)
     target, prerequisite = concept(api, unique("Target")), concept(api, unique("Pre"))
     edge(api, prerequisite, target)
-    same_question = graded(api, user, prerequisite, "old_mistake", "words")
-    api.owner(
-        "INSERT INTO check_answers (id, user_id, question_id, concept_id, kind, answer_text,"
-        " grade, rubric_version, passed, idempotency_key, created_at)"
-        " VALUES (:id, :u, :q, :c, 'free_text', 'better', CAST(:g AS jsonb), 'grade_answer@v1:x',"
-        " true, :key, now() + interval '1 minute')",
-        id=uuid4(),
-        u=user.id,
-        q=same_question,
-        c=prerequisite,
-        g='[{"key_point_id": "kp_probe", "result": "covered", "misconception_id": null}]',
-        key=uuid4().hex,
-    )
+    open_flag(api, user, prerequisite, "old_mistake")
+    set_flag(api, user, prerequisite, "old_mistake", status="closed")
     assert "old_mistake" not in prompt_for(api, user, target)
 
 
-def test_a_grade_on_another_question_leaves_the_misconception_open(api: Api) -> None:
+def test_an_open_flag_on_another_key_point_is_still_in_the_prompt(api: Api) -> None:
     user = Harness(api).user(confirm=True)
     target, prerequisite = concept(api, unique("Target")), concept(api, unique("Pre"))
     edge(api, prerequisite, target)
-    graded(api, user, prerequisite, "old_mistake", "words")
-    api.owner(
-        "INSERT INTO check_answers (id, user_id, question_id, concept_id, kind, answer_text,"
-        " grade, rubric_version, passed, idempotency_key, created_at)"
-        " VALUES (:id, :u, :q, :c, 'free_text', 'better', CAST(:g AS jsonb), 'grade_answer@v1:x',"
-        " true, :key, now() + interval '1 minute')",
-        id=uuid4(),
-        u=user.id,
-        q=question(api, prerequisite),  # a different question that reuses the key point name
-        c=prerequisite,
-        g='[{"key_point_id": "kp_probe", "result": "covered", "misconception_id": null}]',
-        key=uuid4().hex,
-    )
+    open_flag(api, user, prerequisite, "old_mistake")
+    set_flag(api, user, prerequisite, "another_point", status="closed")
     assert "old_mistake" in prompt_for(api, user, target)
 
 
@@ -270,22 +236,3 @@ def test_two_prerequisites_merged_into_one_are_listed_once(api: Api) -> None:
     prompt = prompt_for(api, user, target)
     assert prompt.count(f"- {name}:") == 1
     assert f"- {name}: known" in prompt
-
-
-def test_a_malformed_stored_grade_does_not_break_the_send(api: Api) -> None:
-    user = Harness(api).user(confirm=True)
-    target, prerequisite = concept(api, unique("Target")), concept(api, unique("Pre"))
-    edge(api, prerequisite, target)
-    api.owner(
-        "INSERT INTO check_answers (id, user_id, question_id, concept_id, kind, answer_text,"
-        " grade, rubric_version, passed, idempotency_key, created_at)"
-        " VALUES (:id, :u, :q, :c, 'free_text', 'x', CAST(:g AS jsonb), 'grade_answer@v1:x',"
-        " false, :key, now())",
-        id=uuid4(),
-        u=user.id,
-        q=question(api, prerequisite),
-        c=prerequisite,
-        g='[{"unexpected": true}, "not an object"]',
-        key=uuid4().hex,
-    )
-    assert ": unknown" in prompt_for(api, user, target)

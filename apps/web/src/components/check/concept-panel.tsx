@@ -3,11 +3,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { CheckCard, type CheckOutcome } from "@/components/check/check-card";
+import { StateChip } from "@/components/states/state-chip";
 import { Button } from "@/components/ui/button";
 import { type VerificationOut, api } from "@/lib/api";
 import { failureText } from "@/lib/messages";
+import type { ConceptState } from "@/lib/states";
 
-export type PanelConcept = { ref: string; name: string; conceptId: string; state: "unknown" | "known" };
+export type PanelConcept = {
+  ref: string;
+  name: string;
+  conceptId: string;
+  state: ConceptState;
+  misconception?: boolean;
+};
 
 type Phase =
   | { kind: "idle" }
@@ -157,13 +165,19 @@ export function ConceptPanel({
     return () => clearInterval(timer);
   }, [preparing, verificationId, show]);
 
-  // Confidence stays in the card for now: the answers route has no field for it yet (Epic 3 uses
-  // it for misconception flags).
+  // The learner's confidence goes with the answer: a wrong answer tagged Sure opens a
+  // misconception flag on the question's key points.
   async function submit(
     question: VerificationOut["questions"][number],
     answer: { index: number | null; text: string },
+    confidence: "sure" | "guessing",
   ): Promise<CheckOutcome> {
-    const result = await api().answerQuestion(question.id, answer);
+    const result = await api().answerQuestion(
+      question.id,
+      answer,
+      undefined,
+      confidence === "sure" ? "sure" : "unsure",
+    );
     if (!result.ok) return { status: "error", message: failureText(result) };
     const { status, passed } = result.data;
     if (status === "graded") return { status, passed: passed === true };
@@ -193,7 +207,14 @@ export function ConceptPanel({
       className="space-y-3 rounded-xl border border-border bg-canvas p-4"
     >
       <div className="flex items-center justify-between gap-2">
-        <h2 className="font-display text-lg">{concept.name}</h2>
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="font-display text-lg">{concept.name}</h2>
+          <StateChip
+            state={concept.state}
+            misconception={concept.misconception}
+            testId="panel-state-chip"
+          />
+        </div>
         <Button type="button" variant="ghost" size="sm" onClick={() => void close()}>
           Close
         </Button>
@@ -243,7 +264,7 @@ export function ConceptPanel({
               key={current.id}
               question={current}
               position={{ index: verification.questions.findIndex((q) => q.id === current.id) + 1, total }}
-              onSubmit={(answer) => submit(current, answer)}
+              onSubmit={(answer, confidence) => submit(current, answer, confidence)}
               onNext={() => void next(verification, current.id)}
               onSkip={() => void skip()}
             />

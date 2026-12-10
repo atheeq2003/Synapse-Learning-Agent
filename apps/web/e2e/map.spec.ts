@@ -292,9 +292,9 @@ test("80 nodes: no minimap; 150 nodes: minimap, and the map stays smooth", async
 });
 
 // The API sends `map.states` and `map.path` before `map.done`; the page renders them.
-const states = (items: [string, "unknown" | "known", boolean][], knownHidden: number): object => ({
+const states = (items: [string, "unknown" | "learning" | "fading" | "learned", boolean][], knownHidden: number): object => ({
   type: "map.states",
-  nodes: items.map(([ref, state, visible]) => ({ ref, state, visible, revealable: state === "known" && !visible })),
+  nodes: items.map(([ref, state, visible]) => ({ ref, state, visible, revealable: state === "learned" && !visible })),
   known_hidden: knownHidden,
 });
 const path = (order: string[]): object => ({ type: "map.path", order });
@@ -314,7 +314,7 @@ function personalMap(order: string[], hidden: number) {
           ["root", "unknown", true],
           ["a", "unknown", order.includes("a")],
           ["b", "unknown", order.includes("b")],
-          ["k", "known", false],
+          ["k", "learned", false],
         ],
         hidden,
       ),
@@ -346,7 +346,7 @@ test("Reveal shows the known concept faded and is remembered after a reload", as
 
   await page.getByRole("button", { name: "1 known concept hidden · Reveal" }).click();
   await expect(nodes(page)).toHaveCount(3);
-  await expect(page.locator('[data-knowledge="known"]')).toHaveClass(/opacity-40/);
+  await expect(page.locator('[data-knowledge="learned"]')).toHaveClass(/opacity-40/);
 
   await page.reload();
   await expect(page.getByRole("button", { name: "1 known concept shown · Hide" })).toBeVisible();
@@ -383,7 +383,7 @@ test("Reveal leaves a known concept hidden when the API does not mark it reveala
         nodes: [
           { ref: "root", state: "unknown", visible: true, revealable: false },
           { ref: "a", state: "unknown", visible: true, revealable: false },
-          { ref: "k", state: "known", visible: false, revealable: false },
+          { ref: "k", state: "learned", visible: false, revealable: false },
         ],
         known_hidden: 0,
       },

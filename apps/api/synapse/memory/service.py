@@ -255,7 +255,8 @@ class MemoryRow:
     concept_id: UUID
     name: str
     topics: list[graph.TopicRef]
-    state: learning.State
+    state: learning.EffectiveState
+    misconception: bool
     last_activity: datetime
     notes: int
 
@@ -311,6 +312,7 @@ async def memory_page(
         chosen, last = listing.page(rows, after=after, limit=limit)
         ids = [r.concept_id for r in chosen]
         states = await learning.states_for(uow, ids, now=now)
+        flagged = await learning.open_misconceptions(uow, ids)
         topics = await graph.topics_holding(uow, ids)
         items = [
             MemoryRow(
@@ -318,6 +320,7 @@ async def memory_page(
                 name=names[r.concept_id],
                 topics=topics[r.concept_id],
                 state=states[r.concept_id],
+                misconception=r.concept_id in flagged,
                 last_activity=r.last_at,
                 notes=counts.get(r.concept_id, 0),
             )

@@ -314,6 +314,7 @@ export function createWebApi(options: WebApiOptions = {}) {
       questionId: string,
       answer: { index: number | null; text: string },
       probeId?: string,
+      confidence?: "sure" | "unsure",
     ) =>
       toResult<AnswerResult>(
         client.POST("/v1/questions/{question_id}/answers", {
@@ -323,8 +324,13 @@ export function createWebApi(options: WebApiOptions = {}) {
                   idempotency_key: crypto.randomUUID(),
                   selected_index: answer.index,
                   ...(probeId === undefined ? {} : { probe_id: probeId }),
+                  ...(confidence === undefined ? {} : { confidence }),
                 }
-              : { idempotency_key: crypto.randomUUID(), text: answer.text },
+              : {
+                  idempotency_key: crypto.randomUUID(),
+                  text: answer.text,
+                  ...(confidence === undefined ? {} : { confidence }),
+                },
           params: {
             path: { question_id: questionId },
             header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },

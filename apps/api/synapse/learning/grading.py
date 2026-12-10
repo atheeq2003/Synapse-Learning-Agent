@@ -100,10 +100,12 @@ async def submit_mcq(
     key: str,
     now: datetime,
     evidence: Literal["check", "probe"] = "check",
+    sure: bool = False,
 ) -> Graded:
     """Grade a multiple-choice answer in code and record the evidence (a `probe_answer` when
-    `evidence` is "probe", else a `check_answer`). A repeated `key` returns the first result and
-    writes nothing."""
+    `evidence` is "probe", else a `check_answer`). `sure` is the learner's confidence tag: a wrong
+    answer tagged sure opens a misconception flag on the question's key points. A repeated `key`
+    returns the first result and writes nothing."""
     with tracer.start_as_current_span("learning.submit_mcq"):
         await identity.require_active(uow)
         existing = await _existing(uow, key)
@@ -131,6 +133,7 @@ async def submit_mcq(
             occurred_at=now,
             now=now,
             evidence=evidence,
+            sure=sure,
         )
 
 
@@ -144,9 +147,11 @@ async def submit_free_text(
     now: datetime,
     traceparent: str | None,
     request_id: str | None,
+    sure: bool = False,
 ) -> Submitted:
     """Grade a free-text answer. When grading cannot run, store it as a pending grade and write
-    no evidence. A repeated `key` returns the first result."""
+    no evidence. A repeated `key` returns the first result. `sure` is kept with a pending grade
+    so the retry that grades it applies the same tag."""
     with tracer.start_as_current_span("learning.submit_free_text"):
         await identity.require_active(uow)
         existing = await _existing(uow, key)
@@ -176,12 +181,13 @@ async def submit_free_text(
                 traceparent=traceparent,
                 request_id=request_id,
                 now=now,
+                sure=sure,
             )
             if not stored:  # a request with the same key got there first
                 return await _existing(uow, key) or GradePending(pending_id)
             log.info("grade_pending", reason=code)
             return GradePending(pending_id)
-        return await _finish(uow, question, text, grade, key, new_id(), now, now)
+        return await _finish(uow, question, text, grade, key, new_id(), now, now, sure=sure)
 
 
 async def _grade(
@@ -218,6 +224,8 @@ async def _finish(
     answer_id: UUID,
     occurred_at: datetime,
     now: datetime,
+    *,
+    sure: bool,
 ) -> Graded:
     ids = [point["key_point_id"] for point in question.rubric]
     passed = grading.passed(grade.result, ids, text)
@@ -233,6 +241,8 @@ async def _finish(
         key=key,
         occurred_at=occurred_at,
         now=now,
+        sure=sure,
+        key_points=grading.touched_key_points(grade.result, ids, passed),
     )
 
 
@@ -250,8 +260,12 @@ async def _record(
     occurred_at: datetime,
     now: datetime,
     evidence: Literal["check", "probe"] = "check",
+    sure: bool = False,
+    key_points: tuple[str, ...] | None = None,
 ) -> Graded:
     """Evidence first (it takes the user lock), then the answer row, in the caller's transaction."""
+    if key_points is None:
+        key_points = grading.touched_key_points(None, question.key_point_ids, passed)
     event: service.CheckAnswer | service.ProbeAnswer = (
         service.ProbeAnswer if evidence == "probe" else service.CheckAnswer
     )(
@@ -259,6 +273,10 @@ async def _record(
         passed=passed,
         idempotency_key=_evidence_key(key),
         occurred_at=occurred_at,
+        question_id=question.id,
+        level=question.level,
+        sure=sure,
+        key_point_ids=key_points,
     )
     recorded = await service.record_evidence(uow, event, now=now)
     version = (
@@ -369,6 +387,7 @@ async def grade_pending(
             pending_id,
             waiting.created_at,
             now,
+            sure=waiting.sure,
         )
         await grades.settle_pending(
             uow.session, user_id, pending_id, status="graded", error_code=None, now=now

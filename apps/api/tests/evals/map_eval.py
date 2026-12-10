@@ -151,7 +151,7 @@ def check_profile(topic: str, ref: Reference, name: str, known: list[str]) -> li
     result = build_personal_map(
         BaseMap(_uid(topic, root_id), nodes, edges),
         PrivateExtensions(),
-        {_uid(topic, k): "known" for k in known},
+        {_uid(topic, k): "learned" for k in known},
         Calibration(shown_depth=max(depth.values())),
         datetime(2026, 12, 5, tzinfo=UTC),
     )

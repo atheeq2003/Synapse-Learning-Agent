@@ -93,13 +93,16 @@ class NodeState(BaseModel):
 
     ref: str
     concept_id: UUID  # what the learner's actions on this node send ("I know this", checks)
-    state: Literal["unknown", "known"]
-    visible: bool  # false: hidden because it is known, or deeper than the shown depth
-    revealable: bool = False  # hidden because it is Known (within the shown depth): Reveal shows it
+    state: Literal["unknown", "learning", "fading", "learned"]
+    visible: bool  # false: hidden because it is learned, or deeper than the shown depth
+    revealable: bool = (
+        False  # hidden because it is Learned (within the shown depth): Reveal shows it
+    )
+    misconception: bool = False  # an open misconception flag is on this concept
 
 
 class MapStates(_Event):
-    """The learner's state for every node and how many Known concepts they can reveal. It is
+    """The learner's state for every node and how many Learned concepts they can reveal. It is
     sent once the map is stored, before `map.done`; the web app only renders it."""
 
     type: Literal["map.states"] = "map.states"

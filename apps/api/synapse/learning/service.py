@@ -1,13 +1,14 @@
 """Service functions of the learning module. The caller owns the transaction.
 
-`record_evidence` is the only writer of evidence and knowledge state (AD-3); `states_for` is the
-only reader of state. Both run inside the caller's `user_tx`.
+`record_evidence` is the only writer of evidence and knowledge state, and the only place
+misconception flags change; `states_for` and `open_misconceptions` are the readers of state and
+flags. All run inside the caller's `user_tx` (or the maintenance transaction of one learner).
 """
 
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from typing import Final, Literal
+from typing import Any, Literal
 from uuid import UUID
 
 import structlog
@@ -16,10 +17,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from synapse.graph import service as graph
 from synapse.learning import config as mastery_config
-from synapse.learning import fills, grades, repository
-from synapse.learning.core import knowledge, misconceptions, questions
+from synapse.learning import fills, repository
+from synapse.learning.core import book as replay
+from synapse.learning.core import knowledge, questions
 from synapse.learning.core import mastery as scoring
-from synapse.learning.core.knowledge import State as State
+from synapse.learning.core.knowledge import EffectiveState as EffectiveState
+from synapse.learning.core.knowledge import KnowledgeState
 from synapse.learning.core.mastery import Prerequisites, Rules
 from synapse.learning.core.questions import History, Kind, Level
 from synapse.platform.db import MaintUnitOfWork, UnitOfWork
@@ -35,9 +38,15 @@ tracer = trace.get_tracer("synapse.learning")
 Difficulty = Literal["easy", "medium", "hard"]
 
 
+class SnapshotMissingError(RuntimeError):
+    """An event names a graph version that has no stored snapshot. The replay never guesses."""
+
+
 @dataclass(frozen=True, slots=True)
 class CheckAnswer:
-    """A verification answer to a checked question on one concept."""
+    """A verification answer to a checked question on one concept. `sure` is the learner's
+    confidence tag; `key_point_ids` are the key points the answer bears on (see
+    `learning.core.grading.touched_key_points`)."""
 
     concept_id: UUID
     passed: bool
@@ -45,6 +54,10 @@ class CheckAnswer:
     occurred_at: datetime
     kind: Literal["check_answer"] = "check_answer"
     difficulty: Difficulty = "medium"
+    question_id: UUID | None = None
+    level: str | None = None
+    sure: bool = False
+    key_point_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +70,10 @@ class ProbeAnswer:
     occurred_at: datetime
     kind: Literal["probe_answer"] = "probe_answer"
     difficulty: Difficulty = "medium"
+    question_id: UUID | None = None
+    level: str | None = None
+    sure: bool = False
+    key_point_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,13 +132,29 @@ class MemoryEdit:
 @dataclass(frozen=True, slots=True)
 class DownstreamMistake:
     """A mistake on a concept that depends on its prerequisites: the prerequisites lose mastery
-    through the graph. It is never a pass and changes no Known state under config 0."""
+    through the graph. It is never a pass and changes no state."""
 
     concept_id: UUID
     idempotency_key: str
     occurred_at: datetime
     passed: Literal[False] = False
     kind: Literal["downstream_mistake"] = "downstream_mistake"
+    difficulty: Difficulty = "medium"
+
+
+@dataclass(frozen=True, slots=True)
+class QuestionRetracted:
+    """A checked question was found to be wrong after use (`synapse questions retract`). Its
+    answers no longer count: a replay leaves them out, and the learner's standings are rebuilt
+    from the rest of the log. Written by the operator's maintenance transaction, for each learner
+    with evidence on the question."""
+
+    concept_id: UUID
+    question_id: UUID
+    idempotency_key: str
+    occurred_at: datetime
+    passed: Literal[False] = False
+    kind: Literal["question_retracted"] = "question_retracted"
     difficulty: Difficulty = "medium"
 
 
@@ -134,6 +167,7 @@ EvidenceInput = (
     | ChatSignal
     | MemoryEdit
     | DownstreamMistake
+    | QuestionRetracted
 )
 
 
@@ -141,27 +175,68 @@ EvidenceInput = (
 class Recorded:
     seq: int
     duplicate: bool  # the key was used before: nothing was written
-    newly_known: frozenset[UUID]
-    newly_unknown: frozenset[UUID] = frozenset()
+
+
+def _question_fields(evidence: EvidenceInput) -> dict[str, Any]:
+    """The question an answer or a retraction names, and the answer's tags (`knowledge.Evidence`
+    takes the same names)."""
+    if isinstance(evidence, CheckAnswer | ProbeAnswer):
+        return {
+            "question_id": evidence.question_id,
+            "level": evidence.level,
+            "sure": evidence.sure,
+            "key_point_ids": evidence.key_point_ids,
+        }
+    if isinstance(evidence, QuestionRetracted):
+        return {"question_id": evidence.question_id}
+    return {}
 
 
 async def record_evidence(
-    uow: UnitOfWork,
+    uow: UnitOfWork | MaintUnitOfWork,
     evidence: EvidenceInput,
     *,
     now: datetime,
     rules: Rules | None = None,
 ) -> Recorded:
-    """Add one event to the user's log and update their scores and states, in the caller's
-    transaction. `rules` defaults to `config/mastery.yaml`.
+    """Add one event to the user's log and update their scores, states and misconception flags,
+    in the caller's transaction. `rules` defaults to `config/mastery.yaml`.
 
-    A repeated `idempotency_key` adds nothing and returns the first event's `seq`.
+    A repeated `idempotency_key` adds nothing and returns the first event's `seq`. A retraction
+    rebuilds the learner's standings and flags from their whole log (see `rebuild_user`).
     """
     rules = rules or mastery_config.current()
     user_id = uow.scope.user_id
     session = uow.session
     with tracer.start_as_current_span("learning.record_evidence"):
         await repository.lock_user(session, user_id)
+        if isinstance(evidence, QuestionRetracted):
+            # A retraction scores nothing, so it needs no graph: its concept is the question's.
+            # Graph version 1 is a placeholder that the replay never looks up.
+            seq = await repository.insert_event(
+                session,
+                event_id=new_id(),
+                user_id=user_id,
+                concept_id=evidence.concept_id,
+                kind=evidence.kind,
+                passed=False,
+                difficulty=evidence.difficulty,
+                key=evidence.idempotency_key,
+                config_version=rules.version,
+                graph_version=1,
+                occurred_at=evidence.occurred_at,
+                now=now,
+                **_question_fields(evidence),
+            )
+            if seq is None:
+                first = await repository.seq_for_key(session, user_id, evidence.idempotency_key)
+                if first is None:  # the clash row vanished: the log is append-only, so never
+                    raise RuntimeError("evidence key clash without an event")
+                return Recorded(first, True)
+            await rebuild_user(session, user_id, rules=rules, now=now)
+            log.info("question_retracted_recorded")
+            return Recorded(seq, False)
+
         concept_id = await graph.resolve_concept(session, evidence.concept_id)
         graph_version, graph_map = await _graph_now(session, now=now)
         seq = await repository.insert_event(
@@ -177,49 +252,97 @@ async def record_evidence(
             graph_version=graph_version,
             occurred_at=evidence.occurred_at,
             now=now,
+            **_question_fields(evidence),
         )
         if seq is None:
             first = await repository.seq_for_key(session, user_id, evidence.idempotency_key)
             if first is None:  # the clash row vanished: the log is append-only, so never
                 raise RuntimeError("evidence key clash without an event")
-            return Recorded(first, True, frozenset())
-        mastery_event = scoring.MasteryEvent(
+            return Recorded(first, True)
+        event = knowledge.Evidence(
             seq=seq,
             concept_id=concept_id,
             kind=evidence.kind,
             passed=evidence.passed,
             difficulty=evidence.difficulty,
             graph_version=graph_version,
+            **_question_fields(evidence),
         )
         touched = {concept_id, *knowledge.prerequisite_closure(concept_id, graph_map)}
-        scores = await repository.stored_mastery(session, user_id, touched)
-        moved = scoring.step(scores, mastery_event, rules, graph_map)
-        await repository.upsert_mastery(
-            session, user_id, moved, config_version=rules.version, seq=seq, now=now
-        )
-        event = knowledge.Evidence(seq, concept_id, evidence.kind, evidence.passed)
-        if knowledge.clears(event):
-            cleared = await repository.mark_unknown(
-                session,
-                user_id,
-                [concept_id],
-                config_version=rules.version,
+        before = await repository.load_book(session, user_id, touched)
+        scores = {concept: ks.mastery for concept, ks in before.concepts.items() if ks.mastery}
+        moved = scoring.step(
+            scores,
+            scoring.MasteryEvent(
                 seq=seq,
-                now=now,
-            )
-            log.info("evidence_recorded", kind=evidence.kind, newly_unknown=len(cleared))
-            return Recorded(seq, False, frozenset(), frozenset(cleared))
-        known = knowledge.step(frozenset(), event, graph_map)
-        changed = await repository.mark_known(
+                concept_id=concept_id,
+                kind=evidence.kind,
+                passed=evidence.passed,
+                difficulty=evidence.difficulty,
+                graph_version=graph_version,
+            ),
+            rules,
+            graph_map,
+        )
+        after = knowledge.advance(before, event, graph_map, moved)
+        await repository.write_book(
             session,
             user_id,
-            known,
+            before,
+            after,
+            touched,
             config_version=rules.version,
             seq=seq,
             now=now,
         )
-        log.info("evidence_recorded", kind=evidence.kind, newly_known=len(changed))
-        return Recorded(seq, False, frozenset(changed))
+        log.info("evidence_recorded", kind=evidence.kind)
+        return Recorded(seq, False)
+
+
+async def rebuild_user(
+    session: AsyncSession,
+    user_id: UUID,
+    *,
+    rules: Rules,
+    now: datetime,
+) -> None:
+    """Replace the learner's standings and misconception flags with the replay of their whole log
+    under `rules`. The caller holds the learner's lock. Evidence rows are never changed. A learner
+    with no evidence keeps no rows."""
+    rows = await repository.events(session, user_id)
+    if not rows:
+        return
+    versions = {row.graph_version for row in rows if row.kind != knowledge.RETRACTED}
+    snapshots: dict[int, Prerequisites] = {}
+    for version in versions:
+        edges = await repository.snapshot(session, version)
+        if edges is None:
+            raise SnapshotMissingError(f"no graph snapshot for version {version}")
+        snapshots[version] = scoring.prerequisite_map(edges)
+    events = [
+        knowledge.Evidence(
+            seq=row.seq,
+            concept_id=row.concept_id,
+            kind=row.kind,
+            passed=row.passed,
+            difficulty=row.difficulty,
+            graph_version=row.graph_version,
+            question_id=row.question_id,
+            level=row.level,
+            sure=row.sure,
+            key_point_ids=row.key_point_ids,
+        )
+        for row in rows
+    ]
+    book, _ = replay.rebuild(events, rules, snapshots)
+    await repository.replace_book(
+        session,
+        user_id,
+        book,
+        config_version=rules.version,
+        seq=max(row.seq for row in rows),
+        now=now,
+    )
 
 
 async def _graph_now(session: AsyncSession, *, now: datetime) -> tuple[int, Prerequisites]:
@@ -234,36 +357,56 @@ async def _graph_now(session: AsyncSession, *, now: datetime) -> tuple[int, Prer
 
 async def hold_writer_lock(uow: UnitOfWork | MaintUnitOfWork) -> None:
     """Take, until the transaction ends, the per-user lock every writer of the user's knowledge
-    takes (`record_evidence`). A memory reset holds it while it deletes, so an
-    evidence write either finished before the reset or starts after it."""
+    takes (`record_evidence`). A memory reset holds it while it deletes, so an evidence write
+    either finished before the reset or starts after it."""
     await repository.lock_user(uow.session, uow.scope.user_id)
+
+
+async def _read(
+    uow: UnitOfWork, concept_ids: Collection[UUID]
+) -> dict[UUID, tuple[KnowledgeState, tuple[str, ...]]]:
+    """For each concept: its state inputs (with the open flag count) and its open misconception
+    key points. A concept has one knowledge wherever it appears: an id merged into another is read
+    as the surviving concept, and rows stored under an older merged id still count. The surviving
+    id's own row wins; otherwise the newest older row does."""
+    if not concept_ids:
+        return {}
+    same = await graph.same_concepts(uow.session, list(concept_ids))
+    wanted: set[UUID] = set()
+    for survivor, older in same.values():
+        wanted.add(survivor)
+        wanted.update(older)
+    user_id = uow.scope.user_id
+    standings = await repository.stored_standings(uow.session, user_id, wanted)
+    keys = await repository.open_keys(uow.session, user_id, wanted)
+    result: dict[UUID, tuple[KnowledgeState, tuple[str, ...]]] = {}
+    for concept_id in concept_ids:
+        survivor, older = same[concept_id]
+        stored = knowledge.merged_stored(
+            standings.get(survivor), [standings[o] for o in older if o in standings]
+        )
+        open_keys = tuple(sorted({key for c in (survivor, *older) for key in keys.get(c, ())}))
+        state = stored if stored is not None else KnowledgeState()
+        result[concept_id] = (replace(state, open_misconceptions=len(open_keys)), open_keys)
+    return result
 
 
 async def states_for(
     uow: UnitOfWork, concept_ids: Collection[UUID], *, now: datetime
-) -> dict[UUID, State]:
-    """The effective state of each concept for the signed-in user at `now`. Every id is in the
-    result; a concept with no evidence is Unknown.
+) -> dict[UUID, EffectiveState]:
+    """The effective state of each concept for the signed-in user at `now`. Every id is in
+    the result; a concept with no evidence is Unknown."""
+    read = await _read(uow, concept_ids)
+    return {concept_id: knowledge.effective_state(ks, now) for concept_id, (ks, _) in read.items()}
 
-    A concept has one state wherever it appears: an id merged into another is read as the
-    surviving concept, and a row stored under an older merged id still counts. The surviving
-    id's own row wins; otherwise the newest older row does.
-    """
-    if not concept_ids:
-        return {}
-    same = await graph.same_concepts(uow.session, list(concept_ids))
-    wanted = {survivor for survivor, _ in same.values()}.union(
-        *(older for _, older in same.values())
-    )
-    stored = await repository.stored_states(uow.session, uow.scope.user_id, wanted)
-    result: dict[UUID, State] = {}
-    for concept_id in concept_ids:
-        survivor, older = same[concept_id]
-        value = knowledge.merged_stored(
-            stored.get(survivor), [stored[o] for o in older if o in stored]
-        )
-        result[concept_id] = knowledge.effective_state(_as_state(value), now)
-    return result
+
+async def open_misconceptions(
+    uow: UnitOfWork, concept_ids: Collection[UUID]
+) -> dict[UUID, tuple[str, ...]]:
+    """The key points with an open misconception flag on each concept, sorted. A concept with
+    none is left out. Key point ids only: no answer text leaves this function."""
+    read = await _read(uow, concept_ids)
+    return {concept_id: keys for concept_id, (_, keys) in read.items() if keys}
 
 
 async def activity(uow: UnitOfWork) -> dict[UUID, datetime]:
@@ -279,41 +422,6 @@ async def activity(uow: UnitOfWork) -> dict[UUID, datetime]:
         if survivor not in result or last_at > result[survivor]:
             result[survivor] = last_at
     return result
-
-
-GRADED_ANSWER_LIMIT: Final = 200
-
-
-async def open_misconceptions(
-    uow: UnitOfWork, concept_ids: Collection[UUID]
-) -> dict[UUID, tuple[str, ...]]:
-    """The open misconception ids on each concept, from the signed-in user's own graded
-    answers (see `core.misconceptions`). A concept with none is left out. Ids only: no answer
-    text leaves this function."""
-    if not concept_ids:
-        return {}
-    rows = await grades.graded_points(
-        uow.session, uow.scope.user_id, list(concept_ids), GRADED_ANSWER_LIMIT
-    )
-    points = [
-        misconceptions.GradedPoint(
-            concept_id,
-            question_id,
-            str(point["key_point_id"]),
-            str(point["result"]),
-            point.get("misconception_id"),
-        )
-        for concept_id, question_id, grade in rows
-        for point in grade
-        # A grade is written by validated code; a row that does not look like one is skipped
-        # rather than failing the learner's send.
-        if isinstance(point, dict) and "key_point_id" in point and "result" in point
-    ]
-    return misconceptions.open_flags(points)
-
-
-def _as_state(value: str | None) -> State | None:
-    return knowledge.KNOWN if value == knowledge.KNOWN else None
 
 
 @dataclass(frozen=True, slots=True)

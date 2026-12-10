@@ -118,6 +118,7 @@ function Canvas({ state, reducedMotion, createWorker, reveal = false, focus = nu
           name: node.name,
           description: node.description,
           knowledge: known?.state ?? "unknown",
+          misconception: known?.misconception ?? false,
           incomplete,
           onPath: step !== undefined,
           next: step === 0,

@@ -191,6 +191,7 @@ export function MemoryNotes({
           name: concept.name,
           conceptId,
           state: concept.state,
+          misconception: concept.misconception,
         }}
         onChip={noChip}
         onChanged={changed}
