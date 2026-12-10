@@ -237,7 +237,7 @@ def test_a_refused_breaker_serves_only_multiple_choice_and_names_the_reset_day(
         body = session(api, user)
     finally:
         api.owner("DELETE FROM budget_daily_totals WHERE day = :d", d=today)
-        api.owner("DELETE FROM instance_settings WHERE id = 1")
+        api.owner("UPDATE instance_settings SET breaker_limit_musd = NULL WHERE id = 1")
     assert body["grading_available"] is False
     assert body["grading_resets_on"] is not None
     assert [item["question"]["kind"] for item in body["items"]] == ["mcq"]
@@ -352,7 +352,7 @@ def breaker_open(api: Api) -> Iterator[None]:
         yield
     finally:
         api.owner("DELETE FROM budget_daily_totals WHERE day = :d", d=today)
-        api.owner("DELETE FROM instance_settings WHERE id = 1")
+        api.owner("UPDATE instance_settings SET breaker_limit_musd = NULL WHERE id = 1")
 
 
 def test_a_free_text_review_the_breaker_refuses_waits_as_a_pending_review(budgeted: Api) -> None:
