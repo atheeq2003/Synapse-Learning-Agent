@@ -56,3 +56,8 @@ def test_a_file_on_disk_parses(tmp_path: Path) -> None:
     target = tmp_path / "mastery.yaml"
     target.write_text(yaml.safe_dump(GOOD), encoding="utf-8")
     assert mastery_config.load(target).version == "1+fsrs-6.3"
+
+
+def test_a_scheduler_version_other_than_the_installed_one_is_refused() -> None:
+    with pytest.raises(mastery_config.MasteryConfigError, match=r"fsrs_version is 5\.0"):
+        mastery_config.parse({**GOOD, "fsrs_version": "5.0"})
