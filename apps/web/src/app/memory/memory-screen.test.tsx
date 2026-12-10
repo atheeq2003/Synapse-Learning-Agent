@@ -13,6 +13,7 @@ vi.mock("next/navigation", () => ({
 const fake = vi.hoisted(() => ({
   instance: vi.fn(),
   status: vi.fn(),
+  reviewSummary: vi.fn(),
   usage: vi.fn(),
   me: vi.fn(),
   memory: vi.fn(),
@@ -57,6 +58,8 @@ const note = (over: Partial<MemoryNote>): MemoryNote => ({
 
 beforeEach(() => {
   vi.resetAllMocks();
+  // The app rail asks for the review count on every page.
+  fake.reviewSummary.mockResolvedValue({ ok: true, data: { due: 0, next_due_at: null } });
   fake.instance.mockResolvedValue({
     ok: true,
     data: { mode: "self_host", flags: { budgets: false }, oauth_providers: [] },

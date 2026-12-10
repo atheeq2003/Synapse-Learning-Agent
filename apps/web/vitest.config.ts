@@ -9,6 +9,8 @@ export default defineConfig({
     // jest-dom must share this run's `expect`, or its matchers are not registered.
     server: { deps: { inline: [/@testing-library\/jest-dom/] } },
     environment: "jsdom",
+    // Typing a sentence with userEvent takes seconds under coverage on a loaded machine.
+    testTimeout: 15000,
     include: ["src/**/*.test.{ts,tsx}"],
     setupFiles: ["./vitest.setup.ts"],
     coverage: {

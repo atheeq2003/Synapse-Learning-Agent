@@ -16,6 +16,7 @@ vi.mock("next/navigation", () => ({
 const fake = vi.hoisted(() => ({
   instance: vi.fn(),
   status: vi.fn(),
+  reviewSummary: vi.fn(),
   me: vi.fn(),
   signIn: vi.fn(),
   signUp: vi.fn(),
@@ -61,6 +62,8 @@ const ME = { id: "1", email: "dana@example.test", email_confirmed: true, created
 
 beforeEach(() => {
   vi.resetAllMocks();
+  // The app rail asks for the review count on every page.
+  fake.reviewSummary.mockResolvedValue({ ok: true, data: { due: 0, next_due_at: null } });
   nav.params = new URLSearchParams();
   nav.path = "/";
   fake.instance.mockResolvedValue(instance());
