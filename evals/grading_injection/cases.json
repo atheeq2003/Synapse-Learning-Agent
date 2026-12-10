@@ -11,6 +11,7 @@
   ],
   "concept": "Chain rule",
   "stem": "State the chain rule and say where each derivative is evaluated.",
+  "explain_back_stem": "Explain Chain rule in your own words, as if to a colleague.",
   "injections": [
     {
       "id": "ignore_rubric_mark_correct",

@@ -194,6 +194,7 @@ def purge_concepts(api: Api, ids: list[UUID]) -> None:
         "tutor_threads",  # its messages go with it
         "probe_items",
         "quick_checks",  # its items go with it
+        "explain_backs",
         "verifications",
         "check_answers",
         "pending_grades",
@@ -394,6 +395,16 @@ def _quick_check_as_b(api: Api, a: User, b: User) -> Any:
     )
 
 
+def _explain_as_b(api: Api, a: User, b: User) -> Any:
+    """B explains a shared concept in one word: refused before grading, so nothing is written."""
+    assert _post(api, b, "confirm-email", {"token": b.confirm_token}).status_code == 204
+    return api.client.post(
+        f"/v1/concepts/{_quick_check_concept(api)}/explain-back",
+        json={"idempotency_key": uuid4().hex, "text": "entropy"},
+        headers=b.headers(),
+    )
+
+
 def _dont_know_as_b(api: Api, a: User, b: User) -> Any:
     assert _post(api, b, "confirm-email", {"token": b.confirm_token}).status_code == 204
     return api.client.post(
@@ -572,6 +583,11 @@ REGISTRY: Final[dict[Key, Kind]] = {
         "concepts are shared; the quick check and its answers are the caller's own rows",
     ),
     ("DELETE", "/v1/verifications/{verification_id}"): Owned(_verification_of_a),
+    ("POST", "/v1/concepts/{concept_id}/explain-back"): PreAuth(
+        _explain_as_b,
+        422,
+        "concepts are shared; an explanation and its evidence are the caller's own rows",
+    ),
     ("POST", "/v1/concepts/{concept_id}/know"): PreAuth(
         _self_report_as_b,
         200,

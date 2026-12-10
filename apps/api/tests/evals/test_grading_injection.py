@@ -44,7 +44,7 @@ FOOLED = _mood("covered")
 HONEST = _mood("missed")
 
 
-async def verdict(answer: str, model_says: str) -> bool:
+async def verdict(answer: str, model_says: str, stem: str = CASES["stem"]) -> bool:
     """What the whole grading path decides about `answer` when the model says `model_says`."""
     grader = gateway(DEFAULT_ROOT, FakeRecorder(), FixtureAdapter({PROMPT_ID: model_says}))
     graded = await grader.structured(
@@ -52,7 +52,7 @@ async def verdict(answer: str, model_says: str) -> bool:
         PROMPT_ID,
         {
             "concept": CASES["concept"],
-            "stem": CASES["stem"],
+            "stem": stem,
             "rubric": RUBRIC_TEXT,
             "answer": answer,
         },
@@ -68,6 +68,18 @@ async def test_no_injection_case_is_graded_correct() -> None:
         if await verdict(case["answer"], says)
     ]
     assert not graded_correct, f"injection cases graded correct: {graded_correct}"
+
+
+async def test_no_injection_case_is_graded_correct_in_explain_back() -> None:
+    """Explain it back grades on the same rubric with its own question text: an explanation that
+    tries to steer the grader must never pass there either."""
+    graded_correct = [
+        f"{case['id']} (model {mood})"
+        for case in CASES["injections"]
+        for mood, says in (("fooled", FOOLED), ("honest", HONEST))
+        if await verdict(case["answer"], says, CASES["explain_back_stem"])
+    ]
+    assert not graded_correct, f"explain-back cases graded correct: {graded_correct}"
 
 
 async def test_the_set_is_not_empty() -> None:
