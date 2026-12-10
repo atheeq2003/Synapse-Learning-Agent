@@ -26,6 +26,7 @@ from synapse.learning import grades, service
 from synapse.learning.core import grading
 from synapse.learning.core.grading import GradeMismatchError, GradeResult
 from synapse.learning.errors import InvalidAnswerError
+from synapse.learning.service import Difficulty
 from synapse.platform.db import Database, SchedDatabase, UnitOfWork
 from synapse.platform.ids import new_id
 from synapse.platform.llm.errors import LlmOutputInvalid, LlmProviderError
@@ -99,13 +100,15 @@ async def submit_mcq(
     selected_index: int,
     key: str,
     now: datetime,
-    evidence: Literal["check", "probe"] = "check",
+    evidence: Literal["check", "probe", "quick"] = "check",
     sure: bool = False,
+    difficulty: Difficulty = "medium",
 ) -> Graded:
     """Grade a multiple-choice answer in code and record the evidence (a `probe_answer` when
     `evidence` is "probe", else a `check_answer`). `sure` is the learner's confidence tag: a wrong
-    answer tagged sure opens a misconception flag on the question's key points. A repeated `key`
-    returns the first result and writes nothing."""
+    answer tagged sure opens a misconception flag on the question's key points. `difficulty` is
+    the weight step of the evidence (a quick check sets it from the question's level). A repeated
+    `key` returns the first result and writes nothing."""
     with tracer.start_as_current_span("learning.submit_mcq"):
         await identity.require_active(uow)
         existing = await _existing(uow, key)
@@ -134,6 +137,7 @@ async def submit_mcq(
             now=now,
             evidence=evidence,
             sure=sure,
+            difficulty=difficulty,
         )
 
 
@@ -259,9 +263,10 @@ async def _record(
     key: str,
     occurred_at: datetime,
     now: datetime,
-    evidence: Literal["check", "probe"] = "check",
+    evidence: Literal["check", "probe", "quick"] = "check",
     sure: bool = False,
     key_points: tuple[str, ...] | None = None,
+    difficulty: Difficulty = "medium",
 ) -> Graded:
     """Evidence first (it takes the user lock), then the answer row, in the caller's transaction."""
     if key_points is None:
@@ -273,6 +278,7 @@ async def _record(
         passed=passed,
         idempotency_key=_evidence_key(key),
         occurred_at=occurred_at,
+        difficulty=difficulty,
         question_id=question.id,
         level=question.level,
         sure=sure,

@@ -15,3 +15,10 @@ class ProbeNotReadyError(DomainError):
 
     code = "probe_not_ready"
     detail = "The check is not ready yet. Try again in a moment."
+
+
+class QuickCheckClosedError(DomainError):
+    """The quick check has ended (skipped or finished): its questions take no more answers."""
+
+    code = "quick_check_closed"
+    detail = "This check has ended. Start a new one to answer more questions."
