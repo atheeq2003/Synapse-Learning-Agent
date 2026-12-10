@@ -12,6 +12,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 import { useNewTopic } from "@/components/new-topic-provider";
+import { useReviewDue } from "@/hooks/use-review-due";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { UserMenu } from "@/components/user-menu";
 import { cn } from "@/lib/utils";
@@ -33,26 +34,39 @@ export function isActive(pathname: string, href: string): boolean {
 function NavItems({
   pathname,
   layout,
+  reviewsDue,
 }: {
   pathname: string;
   layout: "rail" | "bar";
+  reviewsDue: number;
 }) {
   return ITEMS.map(({ href, label, icon: Icon }) => {
     const active = isActive(pathname, href);
+    // The badge shows the due count on Review and hides when nothing is due.
+    const badge = href === "/review" && reviewsDue > 0 ? reviewsDue : null;
     return (
       <Link
         key={href}
         href={href}
         title={label}
-        aria-label={label}
+        aria-label={badge === null ? label : `${label}, ${badge} due`}
         aria-current={active ? "page" : undefined}
         className={cn(
-          "flex size-10 items-center justify-center rounded-md text-muted-foreground hover:bg-muted",
+          "relative flex size-10 items-center justify-center rounded-md text-muted-foreground hover:bg-muted",
           layout === "bar" && "flex-1",
           active && "bg-muted text-primary",
         )}
       >
         <Icon className="size-5" aria-hidden />
+        {badge !== null && (
+          <span
+            data-testid="review-badge"
+            aria-hidden
+            className="absolute -right-0.5 -top-0.5 min-w-4 rounded-full bg-primary px-1 text-center text-[10px] font-medium leading-4 text-primary-foreground"
+          >
+            {badge}
+          </span>
+        )}
       </Link>
     );
   });
@@ -82,6 +96,7 @@ export function AppRail({
   onSignedOut: () => void;
 }) {
   const pathname = usePathname();
+  const reviewsDue = useReviewDue(pathname);
   return (
     <>
       <nav
@@ -90,7 +105,7 @@ export function AppRail({
       >
         <div className="flex flex-1 flex-col items-center gap-1">
           <NewTopicButton />
-          <NavItems pathname={pathname} layout="rail" />
+          <NavItems pathname={pathname} layout="rail" reviewsDue={reviewsDue} />
         </div>
         <ThemeToggle />
         <UserMenu email={email} onSignedOut={onSignedOut} />
@@ -100,7 +115,7 @@ export function AppRail({
         className="fixed inset-x-0 bottom-0 flex items-center gap-1 border-t border-border bg-background px-2 py-1 md:hidden"
       >
         <NewTopicButton />
-        <NavItems pathname={pathname} layout="bar" />
+        <NavItems pathname={pathname} layout="bar" reviewsDue={reviewsDue} />
         <ThemeToggle />
         <UserMenu email={email} onSignedOut={onSignedOut} />
       </nav>

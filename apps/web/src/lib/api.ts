@@ -43,6 +43,10 @@ export type MemoryNotes = components["schemas"]["MemoryNotes"];
 export type NotesDeleted = components["schemas"]["NotesDeleted"];
 export type ScoreExplanation = components["schemas"]["ScoreExplanation"];
 export type ScoreEvent = ScoreExplanation["events"][number];
+export type ReviewSession = components["schemas"]["ReviewSessionOut"];
+export type ReviewItem = ReviewSession["items"][number];
+export type ReviewSummary = components["schemas"]["ReviewSummaryOut"];
+export type ReviewAnswer = components["schemas"]["ReviewAnswerOut"];
 export type ExportStatus = components["schemas"]["ExportStatus"];
 export type ResetStatus = components["schemas"]["ResetStatus"];
 export type LearnerKey = components["schemas"]["KeyOut"];
@@ -398,6 +402,37 @@ export function createWebApi(options: WebApiOptions = {}) {
                 },
           params: {
             path: { question_id: questionId },
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
+        }),
+      ),
+    /** The review session now: the due reviews this session covers, each with one question. */
+    reviewSession: () => toResult<ReviewSession>(client.GET("/v1/reviews")),
+    /** How many reviews are due now, and when the next one falls due (app rail, empty state). */
+    reviewSummary: () => toResult<ReviewSummary>(client.GET("/v1/reviews/summary")),
+    /** Grade one review. The API decides the state; `state` is the concept's state now. */
+    answerReview: (
+      conceptId: string,
+      questionId: string,
+      answer: { index: number | null; text: string },
+      confidence: "sure" | "unsure",
+    ) =>
+      toResult<ReviewAnswer>(
+        client.POST("/v1/reviews/{concept_id}/questions/{question_id}/answer", {
+          body:
+            answer.index !== null
+              ? {
+                  idempotency_key: crypto.randomUUID(),
+                  selected_index: answer.index,
+                  confidence,
+                }
+              : {
+                  idempotency_key: crypto.randomUUID(),
+                  text: answer.text,
+                  confidence,
+                },
+          params: {
+            path: { concept_id: conceptId, question_id: questionId },
             header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
           },
         }),
