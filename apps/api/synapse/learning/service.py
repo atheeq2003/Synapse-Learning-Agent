@@ -15,10 +15,12 @@ import structlog
 from opentelemetry import trace
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from synapse.errors import NotFoundError
 from synapse.graph import service as graph
 from synapse.learning import config as mastery_config
 from synapse.learning import fills, repository
 from synapse.learning.core import book as replay
+from synapse.learning.core import explain as explaining
 from synapse.learning.core import knowledge, legacy, questions, scheduling
 from synapse.learning.core import mastery as scoring
 from synapse.learning.core.knowledge import EffectiveState as EffectiveState
@@ -322,35 +324,8 @@ async def rebuild_user(
     if not rows:
         return 0
     early = {row.seq for row in rows if row.config_version == legacy.CONFIG_VERSION}
-    versions = {row.graph_version for row in rows if row.kind != knowledge.RETRACTED}
-    snapshots: dict[int, Prerequisites] = {}
-    for version in versions:
-        edges = await repository.snapshot(session, version)
-        if edges is None and version == legacy.GRAPH_VERSION and early:
-            # The edges of that time were not kept. The live ones are stored under the
-            # placeholder version once, so every later replay agrees with this one.
-            live = await graph.prerequisite_edges(session)
-            await repository.store_snapshot(session, version, live, now=now)
-            log.info("early_graph_snapshot_stored", edges=len(live))
-            edges = await repository.snapshot(session, version)
-        if edges is None:
-            raise SnapshotMissingError(f"no graph snapshot for version {version}")
-        snapshots[version] = scoring.prerequisite_map(edges)
-    events = [
-        knowledge.Evidence(
-            seq=row.seq,
-            concept_id=row.concept_id,
-            kind=row.kind,
-            passed=row.passed,
-            difficulty=row.difficulty,
-            graph_version=row.graph_version,
-            question_id=row.question_id,
-            level=row.level,
-            sure=row.sure,
-            key_point_ids=row.key_point_ids,
-        )
-        for row in rows
-    ]
+    snapshots = await _snapshots(session, rows, store_early_at=now)
+    events = [_evidence(row) for row in rows]
     withdrawn = {row.seq for row in rows if row.withdrawn}
     book, _ = replay.rebuild((e for e in events if e.seq not in withdrawn), rules, snapshots)
     held = await repository.cards(session, user_id)
@@ -390,6 +365,48 @@ async def rebuild_user(
         if not (
             learned(survivor) if survivor in book.concepts else survivor in learned_by_an_older_id
         )
+    )
+
+
+async def _snapshots(
+    session: AsyncSession,
+    rows: Collection[repository.EventRow],
+    *,
+    store_early_at: datetime | None = None,
+) -> dict[int, Prerequisites]:
+    """The prerequisite map of each graph version the events name. The edges of the time of the
+    early events were not kept, so the live ones stand in for their placeholder version; with
+    `store_early_at` they are stored under it once, so every later replay agrees."""
+    early = any(row.config_version == legacy.CONFIG_VERSION for row in rows)
+    versions = {row.graph_version for row in rows if row.kind != knowledge.RETRACTED}
+    stored = await repository.snapshots(session, versions)
+    snapshots: dict[int, Prerequisites] = {}
+    for version in versions:
+        edges = stored.get(version)
+        if edges is None and version == legacy.GRAPH_VERSION and early:
+            edges = await graph.prerequisite_edges(session)
+            if store_early_at is not None:
+                await repository.store_snapshot(session, version, edges, now=store_early_at)
+                log.info("early_graph_snapshot_stored", edges=len(edges))
+                edges = await repository.snapshot(session, version)
+        if edges is None:
+            raise SnapshotMissingError(f"no graph snapshot for version {version}")
+        snapshots[version] = scoring.prerequisite_map(edges)
+    return snapshots
+
+
+def _evidence(row: repository.EventRow) -> knowledge.Evidence:
+    return knowledge.Evidence(
+        seq=row.seq,
+        concept_id=row.concept_id,
+        kind=row.kind,
+        passed=row.passed,
+        difficulty=row.difficulty,
+        graph_version=row.graph_version,
+        question_id=row.question_id,
+        level=row.level,
+        sure=row.sure,
+        key_point_ids=row.key_point_ids,
     )
 
 
@@ -470,6 +487,94 @@ async def activity(uow: UnitOfWork) -> dict[UUID, datetime]:
         if survivor not in result or last_at > result[survivor]:
             result[survivor] = last_at
     return result
+
+
+async def scores_for(
+    uow: UnitOfWork, concept_ids: Collection[UUID], *, now: datetime
+) -> dict[UUID, float]:
+    """The score to show for each concept, 0 to 1 with two decimals. A concept that is Unknown
+    with no open misconception shows none and is left out."""
+    read = await _read(uow, concept_ids)
+    return {
+        concept_id: explaining.hundredths(ks.mastery) / 100
+        for concept_id, (ks, keys) in read.items()
+        if keys or knowledge.effective_state(ks, now) != knowledge.UNKNOWN
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class ScoreEvent:
+    """One event that changed a score. `effect` is signed, with two decimals; `raised` gives the
+    direction when the effect rounds to 0. `question` and `answered_correctly` are set for an
+    answer. `key` is the key the event was written under: whoever wrote it can find its source."""
+
+    seq: int
+    kind: str
+    passed: bool
+    occurred_at: datetime
+    effect: float
+    raised: bool
+    question: str | None
+    answered_correctly: bool | None
+    key: str
+
+
+@dataclass(frozen=True, slots=True)
+class ScoreExplanation:
+    concept_id: UUID  # the surviving concept
+    state: EffectiveState
+    score: float
+    config_version: str
+    misconception: bool
+    events: tuple[ScoreEvent, ...]  # newest first; their effects add up to `score`
+
+
+async def explain_score(
+    uow: UnitOfWork, concept_id: UUID, *, now: datetime, rules: Rules | None = None
+) -> ScoreExplanation:
+    """Why the signed-in user's score on a concept is what it is, from a replay of their own log
+    under `rules`. `NotFoundError` when they have no score on it."""
+    rules = rules or mastery_config.current()
+    user_id = uow.scope.user_id
+    session = uow.session
+    with tracer.start_as_current_span("learning.explain_score"):
+        survivor, older = (await graph.same_concepts(session, [concept_id]))[concept_id]
+        standings = await repository.stored_standings(session, user_id, {survivor, *older})
+        if not standings:
+            raise NotFoundError
+        # The id whose row `states_for` reads: the survivor's own, else the newest older one.
+        scored_id = (
+            survivor if survivor in standings else max(standings, key=lambda c: standings[c][1])
+        )
+        rows = await repository.events(session, user_id)
+        snapshots = await _snapshots(session, rows)
+        explanation = explaining.explain(
+            (_evidence(row) for row in rows if not row.withdrawn), rules, snapshots, scored_id
+        )
+        origins = await repository.origins(session, user_id, [c.seq for c in explanation.changes])
+        ks, keys = (await _read(uow, [concept_id]))[concept_id]
+    log.info("score_explained", events=len(explanation.changes))
+    return ScoreExplanation(
+        concept_id=survivor,
+        state=knowledge.effective_state(ks, now),
+        score=explanation.score / 100,
+        config_version=rules.version,
+        misconception=bool(keys),
+        events=tuple(
+            ScoreEvent(
+                seq=change.seq,
+                kind=change.kind,
+                passed=change.passed,
+                occurred_at=origins[change.seq].occurred_at,
+                effect=change.effect / 100,
+                raised=change.raised,
+                question=origins[change.seq].question,
+                answered_correctly=origins[change.seq].answered_correctly,
+                key=origins[change.seq].key,
+            )
+            for change in explanation.changes
+        ),
+    )
 
 
 @dataclass(frozen=True, slots=True)

@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Any, Final
 from uuid import UUID
 
-from sqlalchemy import Row, Text, bindparam, text
+from sqlalchemy import BigInteger, Row, Text, bindparam, text
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -55,6 +55,16 @@ _EVENTS: Final = text(
     WHERE e.user_id = :user_id ORDER BY e.seq
     """
 )
+# When each event happened, the key it was written under, and for an answer the question it was.
+_ORIGINS: Final = text(
+    """
+    SELECT e.seq, e.occurred_at, e.idempotency_key, q.stem, a.passed AS answered_correctly
+    FROM evidence_events e
+    LEFT JOIN check_answers a ON a.user_id = e.user_id AND a.evidence_seq = e.seq
+    LEFT JOIN questions q ON q.id = a.question_id
+    WHERE e.user_id = :user_id AND e.seq = ANY(:seqs)
+    """
+).bindparams(bindparam("seqs", type_=ARRAY(BigInteger)))
 _STANDINGS: Final = text(
     "SELECT concept_id, mastery, cleared, applied, once_learned, updated_seq FROM knowledge_states"
     " WHERE user_id = :user_id AND concept_id = ANY(:ids)"
@@ -199,6 +209,26 @@ async def events(session: AsyncSession, user_id: UUID) -> list[EventRow]:
         )
         for r in result
     ]
+
+
+@dataclass(frozen=True, slots=True)
+class Origin:
+    """Where an event came from. `question` and `answered_correctly` are set for an answer."""
+
+    occurred_at: datetime
+    key: str
+    question: str | None
+    answered_correctly: bool | None
+
+
+async def origins(session: AsyncSession, user_id: UUID, seqs: Collection[int]) -> dict[int, Origin]:
+    if not seqs:
+        return {}
+    result = await session.execute(_ORIGINS, {"user_id": user_id, "seqs": list(seqs)})
+    return {
+        r.seq: Origin(r.occurred_at, r.idempotency_key, r.stem, r.answered_correctly)
+        for r in result
+    }
 
 
 async def stored_standings(
@@ -397,6 +427,9 @@ async def activity(session: AsyncSession, user_id: UUID) -> dict[UUID, datetime]
 
 
 _SNAPSHOT: Final = text("SELECT edges FROM graph_snapshots WHERE graph_version = :version")
+_SNAPSHOTS: Final = text(
+    "SELECT graph_version, edges FROM graph_snapshots WHERE graph_version = ANY(:versions)"
+).bindparams(bindparam("versions", type_=ARRAY(BigInteger)))
 _STORE_SNAPSHOT: Final = text(
     """
     INSERT INTO graph_snapshots (graph_version, edges, created_at)
@@ -412,6 +445,17 @@ async def snapshot(session: AsyncSession, graph_version: int) -> list[tuple[UUID
     if edges is None:
         return None
     return [(UUID(src), UUID(dst)) for src, dst in edges]
+
+
+async def snapshots(
+    session: AsyncSession, graph_versions: Collection[int]
+) -> dict[int, list[tuple[UUID, UUID]]]:
+    """The stored edges of each of `graph_versions`, in one read. A version with none stored is
+    left out."""
+    if not graph_versions:
+        return {}
+    result = await session.execute(_SNAPSHOTS, {"versions": list(graph_versions)})
+    return {r.graph_version: [(UUID(src), UUID(dst)) for src, dst in r.edges] for r in result}
 
 
 async def store_snapshot(
