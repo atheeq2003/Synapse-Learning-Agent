@@ -159,7 +159,8 @@ jobs:
     # Sign up, sign in and sign out in a real browser against the real API, Postgres and Redis.
     # Email is off, so new accounts count as confirmed.
     name: web-e2e
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest moved to 26.04, where `playwright install --with-deps` cannot find its apt fonts.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
       postgres:
