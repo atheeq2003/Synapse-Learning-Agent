@@ -123,6 +123,22 @@ def seed(api: Api, user: User) -> None:
         c=concept,
         q=question,
     )
+    quick_check = uuid4()
+    api.owner(
+        "INSERT INTO quick_checks (id, user_id, concept_id, status, start_state, idempotency_key,"
+        " created_at, updated_at) VALUES (:q, :u, :c, 'active', 'unknown', :k, now(), now())",
+        q=quick_check,
+        u=uid,
+        c=concept,
+        k=uuid4().hex,
+    )
+    api.owner(
+        "INSERT INTO quick_check_items (check_id, user_id, position, question_id)"
+        " VALUES (:q, :u, 1, :question)",
+        q=quick_check,
+        u=uid,
+        question=question,
+    )
     api.owner(
         "INSERT INTO tutor_threads (id, user_id, concept_id, created_at, updated_at)"
         " VALUES (:t, :u, :c, now(), now())",
