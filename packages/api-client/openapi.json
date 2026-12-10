@@ -1609,6 +1609,225 @@
         "title": "Problem",
         "type": "object"
       },
+      "QuickCheckAnswer": {
+        "properties": {
+          "confidence": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sure",
+                  "unsure"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How sure the learner was. A wrong answer sent as `sure` opens a misconception flag on the question's key points.",
+            "title": "Confidence"
+          },
+          "idempotency_key": {
+            "maxLength": 100,
+            "minLength": 8,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "selected_index": {
+            "maximum": 5.0,
+            "minimum": 0.0,
+            "title": "Selected Index",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "idempotency_key",
+          "selected_index"
+        ],
+        "title": "QuickCheckAnswer",
+        "type": "object"
+      },
+      "QuickCheckAnswerOut": {
+        "properties": {
+          "check": {
+            "$ref": "#/components/schemas/QuickCheckOut"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "passed",
+          "check"
+        ],
+        "title": "QuickCheckAnswerOut",
+        "type": "object"
+      },
+      "QuickCheckOut": {
+        "description": "`status`: `preparing` (questions are being made; poll `GET`), `active`, `done` or `dropped`.\n`position` is the question to show next, 1-based (\"2 of 4\"). `start_state` and `state` are the\nconcept's state when the check began and now; `changed` says whether they differ. `score` is\nthe mastery to show (0 to 1), or null while the concept is Unknown.",
+        "properties": {
+          "changed": {
+            "title": "Changed",
+            "type": "boolean"
+          },
+          "concept_id": {
+            "format": "uuid",
+            "title": "Concept Id",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/QuickCheckQuestion"
+            },
+            "title": "Questions",
+            "type": "array"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "start_state": {
+            "enum": [
+              "unknown",
+              "learning",
+              "fading",
+              "learned"
+            ],
+            "title": "Start State",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "unknown",
+              "learning",
+              "fading",
+              "learned"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "preparing",
+              "active",
+              "done",
+              "dropped"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "concept_id",
+          "status",
+          "questions",
+          "position",
+          "total",
+          "start_state",
+          "state",
+          "changed",
+          "score"
+        ],
+        "title": "QuickCheckOut",
+        "type": "object"
+      },
+      "QuickCheckQuestion": {
+        "description": "A question as the learner sees it: never the key. `passed` is null until it is graded.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "mcq",
+              "free_text"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "level": {
+            "enum": [
+              "recall",
+              "apply",
+              "transfer"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "passed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passed"
+          },
+          "stem": {
+            "title": "Stem",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "level",
+          "kind",
+          "stem",
+          "options",
+          "passed"
+        ],
+        "title": "QuickCheckQuestion",
+        "type": "object"
+      },
+      "QuickCheckStart": {
+        "description": "The `idempotency_key` makes a retry safe: the same key returns the first check.",
+        "properties": {
+          "idempotency_key": {
+            "maxLength": 100,
+            "minLength": 8,
+            "title": "Idempotency Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "idempotency_key"
+        ],
+        "title": "QuickCheckStart",
+        "type": "object"
+      },
       "RatingOut": {
         "properties": {
           "block_id": {
@@ -3128,6 +3347,74 @@
         ]
       }
     },
+    "/v1/concepts/{concept_id}/quick-check": {
+      "post": {
+        "description": "Start a quick check on a concept. 403 `email_not_confirmed`, 404 for a concept that does\nnot exist.",
+        "operationId": "post_quick_check",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "concept_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Concept Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuickCheckStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuickCheckOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Post Quick Check",
+        "x-synapse-effects": [
+          "write"
+        ]
+      }
+    },
     "/v1/concepts/{concept_id}/score": {
       "get": {
         "description": "Why the signed-in learner's score on a concept is what it is: every piece of their\nevidence that changed it. 404 when they have no score on it.",
@@ -4244,6 +4531,190 @@
         "summary": "Post Answer",
         "x-synapse-effects": [
           "llm",
+          "write"
+        ]
+      }
+    },
+    "/v1/quick-checks/{check_id}": {
+      "delete": {
+        "description": "\"Skip check\": end the check. Answers already graded stay; nothing else changes. Safe to\nrepeat. 404 for an id that is not yours.",
+        "operationId": "delete_quick_check",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "check_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Check Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuickCheckOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Delete Quick Check",
+        "x-synapse-effects": [
+          "write"
+        ]
+      },
+      "get": {
+        "description": "The check now. A `preparing` one looks for questions again. 404 for an id that is not\nyours.",
+        "operationId": "get_quick_check",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "check_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Check Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuickCheckOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Quick Check",
+        "x-synapse-effects": [
+          "read",
+          "write"
+        ]
+      }
+    },
+    "/v1/quick-checks/{check_id}/questions/{question_id}/answer": {
+      "post": {
+        "description": "Answer one question of the check. A repeated answer returns the first result. 403\n`email_not_confirmed`, 404 for a check or question that is not yours, 409 `quick_check_closed`\nonce the check has ended, 422 `invalid_answer` for an option that does not exist.",
+        "operationId": "post_quick_check_answer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "check_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Check Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuickCheckAnswer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuickCheckAnswerOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Post Quick Check Answer",
+        "x-synapse-effects": [
           "write"
         ]
       }
