@@ -39,6 +39,9 @@ ENTRIES: Final[tuple[Entry, ...]] = (
     Entry("quick_check_items", "user_id", 45, None, reset_clears=True),
     Entry("quick_checks", "user_id", 47, None, reset_clears=True),
     Entry("pending_grades", "user_id", 50, None, reset_clears=True),
+    # Explanations written in the learner's own words (explain it back, 0030): like graded answers,
+    # they are not exported and go with a reset.
+    Entry("explain_backs", "user_id", 55, None, reset_clears=True),
     # Graded answers: the open misconception flags are read from them, so they go with a reset.
     Entry("check_answers", "user_id", 60, None, reset_clears=True),
     Entry("verifications", "user_id", 70, None, reset_clears=True),
