@@ -9,6 +9,7 @@ from synapse.http.v1 import (
     answers,
     audit,
     auth,
+    explain_back,
     exports,
     instance,
     llm_keys,
@@ -49,6 +50,7 @@ router.include_router(usage.router)
 router.include_router(verifications.router)
 router.include_router(probes.router)
 router.include_router(quick_checks.router)
+router.include_router(explain_back.router)
 router.include_router(threads.router)
 router.include_router(memory.router)
 router.include_router(exports.router)
