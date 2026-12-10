@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -34,6 +34,10 @@ type Props = {
   onSubmit: (answer: { index: number | null; text: string }, confidence: Confidence) => Promise<CheckOutcome>;
   onNext: () => void;
   onSkip: () => void;
+  /** Shown above the question (a review puts its concept and topic here). */
+  header?: ReactNode;
+  /** The card's accessible name. */
+  label?: string;
 };
 
 /**
@@ -42,7 +46,7 @@ type Props = {
  * result shows at once; a free-text answer shows "Grading…" and then the result or "Grade
  * pending". "Skip check" is always there and changes nothing.
  */
-export function CheckCard({ question, position, onSubmit, onNext, onSkip }: Props) {
+export function CheckCard({ question, position, onSubmit, onNext, onSkip, header, label }: Props) {
   const [index, setIndex] = useState<number | null>(null);
   const [text, setText] = useState("");
   const [confidence, setConfidence] = useState<Confidence | null>(null);
@@ -105,7 +109,7 @@ export function CheckCard({ question, position, onSubmit, onNext, onSkip }: Prop
       ref={root}
       tabIndex={-1}
       role="group"
-      aria-label={`Check question ${position.index} of ${position.total}`}
+      aria-label={label ?? `Check question ${position.index} of ${position.total}`}
       data-testid="check-card"
       data-result={graded ? (graded.passed ? "correct" : "wrong") : outcome?.status}
       onKeyDown={onKeyDown}
@@ -115,6 +119,7 @@ export function CheckCard({ question, position, onSubmit, onNext, onSkip }: Prop
         graded?.passed === false && "border-l-4 border-l-destructive",
       )}
     >
+      {header}
       <div className="flex items-center justify-between text-sm text-muted-foreground">
         <span data-testid="level-tag">{LEVEL_LABEL[question.level]}</span>
         <span>

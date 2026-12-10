@@ -13,6 +13,7 @@ const fake = vi.hoisted(() => ({
   instance: vi.fn(),
   me: vi.fn(),
   status: vi.fn(),
+  reviewSummary: vi.fn(),
   llmKeys: vi.fn(),
   saveLlmKey: vi.fn(),
   deleteLlmKey: vi.fn(),
@@ -47,6 +48,8 @@ function instance(byoKeys: boolean) {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  // The app rail asks for the review count on every page.
+  fake.reviewSummary.mockResolvedValue({ ok: true, data: { due: 0, next_due_at: null } });
   fake.me.mockResolvedValue(
     ok({ id: "1", email: "dana@example.test", email_confirmed: true, created_at: "x" }),
   );

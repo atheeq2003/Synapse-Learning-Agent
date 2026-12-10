@@ -126,9 +126,18 @@ _BANK: Final = text(
     WHERE concept_id = :concept AND status = 'checked' ORDER BY created_at, id
     """
 )
+_BANKS: Final = text(
+    """
+    SELECT id, concept_id, status, level, kind, key_point_ids FROM questions
+    WHERE concept_id = ANY(:ids) AND status = 'checked' ORDER BY created_at, id
+    """
+).bindparams(bindparam("ids", type_=ARRAY(PG_UUID(as_uuid=True))))
 _WITH_CHECKED: Final = text(
     "SELECT DISTINCT concept_id FROM questions WHERE concept_id = ANY(:ids)"
     " AND status = 'checked' AND kind = 'mcq'"
+).bindparams(bindparam("ids", type_=ARRAY(PG_UUID(as_uuid=True))))
+_WITH_CHECKED_ANY: Final = text(
+    "SELECT DISTINCT concept_id FROM questions WHERE concept_id = ANY(:ids) AND status = 'checked'"
 ).bindparams(bindparam("ids", type_=ARRAY(PG_UUID(as_uuid=True))))
 _SERVED: Final = text(
     "SELECT id, stem, options FROM questions WHERE id = ANY(:ids) AND status = 'checked'"
@@ -322,10 +331,35 @@ async def bank(session: AsyncSession, concept_id: UUID) -> list[Question]:
     ]
 
 
+async def banks(session: AsyncSession, concept_ids: Sequence[UUID]) -> dict[UUID, list[Question]]:
+    """The checked questions of each concept, in one read (row-level security applies)."""
+    grouped: dict[UUID, list[Question]] = {concept_id: [] for concept_id in concept_ids}
+    if not grouped:
+        return grouped
+    result = await session.execute(_BANKS, {"ids": list(grouped)})
+    for r in result:
+        grouped[r.concept_id].append(
+            Question(r.id, r.concept_id, r.status, r.level, r.kind, tuple(r.key_point_ids))
+        )
+    return grouped
+
+
 async def stems(session: AsyncSession, ids: Sequence[UUID]) -> dict[UUID, Stem]:
     """What a learner sees of checked questions: the stem and options, never the key."""
     result = await session.execute(_SERVED, {"ids": list(ids)})
     return {r.id: Stem(r.id, r.stem, tuple(r.options or ())) for r in result}
+
+
+async def concepts_with_checked(
+    session: AsyncSession, ids: Sequence[UUID], *, mcq_only: bool
+) -> set[UUID]:
+    """Which of the concepts have a checked question the caller may be served: a multiple-choice
+    one only when `mcq_only` (grading cannot run), else any checked question."""
+    if not ids:
+        return set()
+    query = _WITH_CHECKED if mcq_only else _WITH_CHECKED_ANY
+    result = await session.execute(query, {"ids": list(ids)})
+    return {r.concept_id for r in result}
 
 
 async def concepts_with_checked_mcq(session: AsyncSession, ids: Sequence[UUID]) -> set[UUID]:

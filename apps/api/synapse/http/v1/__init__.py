@@ -20,6 +20,7 @@ from synapse.http.v1 import (
     probes,
     quick_checks,
     resets,
+    reviews,
     scores,
     sessions,
     status,
@@ -57,3 +58,4 @@ router.include_router(exports.router)
 router.include_router(resets.router)
 router.include_router(llm_keys.router)
 router.include_router(scores.router)
+router.include_router(reviews.router)

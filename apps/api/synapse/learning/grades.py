@@ -9,7 +9,7 @@ import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Final
+from typing import Any, Final, Literal
 from uuid import UUID
 
 from sqlalchemy import text
@@ -48,12 +48,16 @@ _INSERT_PENDING: Final = text(
     """
     INSERT INTO pending_grades
         (id, user_id, question_id, concept_id, answer_text, idempotency_key, status, attempts,
-         next_attempt_at, error_code, traceparent, request_id, created_at, sure)
+         next_attempt_at, error_code, traceparent, request_id, created_at, sure, evidence)
     VALUES
         (:id, :user_id, :question_id, :concept_id, :answer_text, :key, 'pending', 0,
-         :next_attempt_at, :error_code, :traceparent, :request_id, :now, :sure)
+         :next_attempt_at, :error_code, :traceparent, :request_id, :now, :sure, :evidence)
     ON CONFLICT (user_id, idempotency_key) DO NOTHING RETURNING id
     """
+)
+_REVIEW_WAITING: Final = text(
+    "SELECT 1 FROM pending_grades WHERE user_id = :user_id AND concept_id = :concept"
+    " AND evidence = 'review' AND status = 'pending' LIMIT 1"
 )
 _PENDING_BY_KEY: Final = text(
     "SELECT id, status FROM pending_grades WHERE user_id = :user_id AND idempotency_key = :key"
@@ -61,7 +65,7 @@ _PENDING_BY_KEY: Final = text(
 _PENDING: Final = text(
     """
     SELECT id, question_id, concept_id, answer_text, idempotency_key, attempts, status,
-        created_at, sure
+        created_at, sure, evidence
     FROM pending_grades WHERE id = :id AND user_id = :user_id
     """
 )
@@ -113,6 +117,7 @@ class Pending:
     status: str
     created_at: datetime
     sure: bool
+    evidence: Literal["check", "probe", "quick", "review"]  # the table's check constraint
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,6 +203,13 @@ async def answer(session: AsyncSession, user_id: UUID, answer_id: UUID) -> Store
     return StoredAnswer(row.id, row.kind, row.passed, row.rubric_version, row.grade)
 
 
+async def review_waiting(session: AsyncSession, user_id: UUID, concept_id: UUID) -> bool:
+    """Whether a review of the concept is still waiting for its grade. Until it is graded the card
+    is still due, so a second review must wait, or the two would reschedule it out of order."""
+    row = await session.scalar(_REVIEW_WAITING, {"user_id": user_id, "concept": concept_id})
+    return row is not None
+
+
 async def insert_pending(
     session: AsyncSession,
     *,
@@ -213,6 +225,7 @@ async def insert_pending(
     request_id: str | None,
     now: datetime,
     sure: bool,
+    evidence: str = "check",
 ) -> bool:
     row = await session.scalar(
         _INSERT_PENDING,
@@ -229,6 +242,7 @@ async def insert_pending(
             "request_id": request_id,
             "now": now,
             "sure": sure,
+            "evidence": evidence,
         },
     )
     return row is not None
@@ -253,6 +267,7 @@ async def pending(session: AsyncSession, user_id: UUID, pending_id: UUID) -> Pen
         row.status,
         row.created_at,
         row.sure,
+        row.evidence,
     )
 
 

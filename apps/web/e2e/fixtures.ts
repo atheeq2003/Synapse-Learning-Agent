@@ -92,6 +92,7 @@ const GET_DEFAULTS: [string, unknown][] = [
   ["/memory*", { items: [], next_cursor: null }],
   ["/topics/*/probe", PROBE_OFFER],
   ["/llm-keys", []],
+  ["/reviews/summary", { due: 0, next_due_at: null }],
 ];
 
 async function install(page: Page, unstubbed: string[]): Promise<Api> {

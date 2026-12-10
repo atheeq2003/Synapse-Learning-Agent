@@ -2079,6 +2079,297 @@
         "title": "ResetStatus",
         "type": "object"
       },
+      "ReviewAnswerOut": {
+        "description": "`status`: `graded` (the card is rescheduled now), `pending` (the grade waits for the model;\nno evidence yet, the review stays due) or `failed`. `state` is the concept's state now.",
+        "properties": {
+          "answer_id": {
+            "format": "uuid",
+            "title": "Answer Id",
+            "type": "string"
+          },
+          "passed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passed"
+          },
+          "state": {
+            "enum": [
+              "unknown",
+              "learning",
+              "fading",
+              "learned"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "graded",
+              "pending",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "answer_id",
+          "status",
+          "passed",
+          "state"
+        ],
+        "title": "ReviewAnswerOut",
+        "type": "object"
+      },
+      "ReviewAnswerRequest": {
+        "description": "Send `selected_index` for a multiple-choice question, `text` for a free-text one. The\n`idempotency_key` makes a retry safe: the same key returns the first result.",
+        "properties": {
+          "confidence": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sure",
+                  "unsure"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "idempotency_key": {
+            "maxLength": 100,
+            "minLength": 8,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "selected_index": {
+            "anyOf": [
+              {
+                "maximum": 5.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Index"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "required": [
+          "idempotency_key"
+        ],
+        "title": "ReviewAnswerRequest",
+        "type": "object"
+      },
+      "ReviewItem": {
+        "properties": {
+          "concept_id": {
+            "format": "uuid",
+            "title": "Concept Id",
+            "type": "string"
+          },
+          "concept_name": {
+            "title": "Concept Name",
+            "type": "string"
+          },
+          "last_reviewed_days_ago": {
+            "title": "Last Reviewed Days Ago",
+            "type": "integer"
+          },
+          "question": {
+            "$ref": "#/components/schemas/ReviewQuestion"
+          },
+          "start_state": {
+            "enum": [
+              "unknown",
+              "learning",
+              "fading",
+              "learned"
+            ],
+            "title": "Start State",
+            "type": "string"
+          },
+          "topic_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Name"
+          }
+        },
+        "required": [
+          "concept_id",
+          "concept_name",
+          "topic_name",
+          "last_reviewed_days_ago",
+          "start_state",
+          "question"
+        ],
+        "title": "ReviewItem",
+        "type": "object"
+      },
+      "ReviewQuestion": {
+        "description": "A question as the learner sees it: never the key or the rubric.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "mcq",
+              "free_text"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "level": {
+            "enum": [
+              "recall",
+              "apply",
+              "transfer"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "stem": {
+            "title": "Stem",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "level",
+          "kind",
+          "stem",
+          "options"
+        ],
+        "title": "ReviewQuestion",
+        "type": "object"
+      },
+      "ReviewSessionOut": {
+        "description": "`due_total` counts every due review; `items` are the ones this session covers, most overdue\nfirst, at most `cap`. `left_out` are due reviews with no question to serve now (they stay due).\nWhen `grading_available` is false only multiple-choice questions are served, and\n`grading_resets_on` is the day written answers come back (null when no model is configured).",
+        "properties": {
+          "cap": {
+            "title": "Cap",
+            "type": "integer"
+          },
+          "due_total": {
+            "title": "Due Total",
+            "type": "integer"
+          },
+          "grading_available": {
+            "title": "Grading Available",
+            "type": "boolean"
+          },
+          "grading_resets_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grading Resets On"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "left_out": {
+            "title": "Left Out",
+            "type": "integer"
+          },
+          "next_due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Due At"
+          }
+        },
+        "required": [
+          "due_total",
+          "items",
+          "left_out",
+          "cap",
+          "grading_available",
+          "grading_resets_on",
+          "next_due_at"
+        ],
+        "title": "ReviewSessionOut",
+        "type": "object"
+      },
+      "ReviewSummaryOut": {
+        "properties": {
+          "due": {
+            "title": "Due",
+            "type": "integer"
+          },
+          "next_due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Due At"
+          }
+        },
+        "required": [
+          "due",
+          "next_due_at"
+        ],
+        "title": "ReviewSummaryOut",
+        "type": "object"
+      },
       "ScoreEvent": {
         "description": "One event that changed the score. `effect` is signed; `raised` gives the direction when it\nrounds to 0. `source` is null when the event has none (a self-report, an inferred pass).",
         "properties": {
@@ -4903,6 +5194,159 @@
         ],
         "summary": "Post Quick Check Answer",
         "x-synapse-effects": [
+          "write"
+        ]
+      }
+    },
+    "/v1/reviews": {
+      "get": {
+        "description": "The review session now: the most overdue due reviews, each with one checked question.\nNothing is written and no model is called.",
+        "operationId": "get_session",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewSessionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Session",
+        "x-synapse-effects": [
+          "read"
+        ]
+      }
+    },
+    "/v1/reviews/summary": {
+      "get": {
+        "description": "How many reviews are due now and when the next one falls due.",
+        "operationId": "get_summary",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Summary",
+        "x-synapse-effects": [
+          "read"
+        ]
+      }
+    },
+    "/v1/reviews/{concept_id}/questions/{question_id}/answer": {
+      "post": {
+        "description": "Grade one review of a concept that is due now. A repeated `idempotency_key` returns the\nfirst result. 403 `email_not_confirmed`; 404 for a concept or question that is not yours to\nreview; 409 `review_not_due` when the concept is not due; 503 `grader_unavailable` for a\nfree-text answer when no model is configured.",
+        "operationId": "post_review_answer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "concept_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Concept Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewAnswerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewAnswerOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Post Review Answer",
+        "x-synapse-effects": [
+          "llm",
           "write"
         ]
       }

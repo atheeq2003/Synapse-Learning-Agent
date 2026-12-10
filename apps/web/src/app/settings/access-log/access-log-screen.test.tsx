@@ -18,6 +18,7 @@ const fake = vi.hoisted(() => ({
   me: vi.fn(),
   accessLog: vi.fn(),
   signOut: vi.fn(),
+  reviewSummary: vi.fn(),
 }));
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
@@ -57,6 +58,11 @@ beforeEach(() => {
   fake.status.mockResolvedValue({
     ok: true,
     data: { breaker_open: false, resets_at: "2026-12-04T00:00:00Z" },
+  });
+  // The app rail asks for the review count on every page.
+  fake.reviewSummary.mockResolvedValue({
+    ok: true,
+    data: { due: 0, next_due_at: null },
   });
 });
 

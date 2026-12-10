@@ -366,6 +366,41 @@ async def replace_book(
         )
 
 
+_LAST_REVIEW_QUESTION: Final = text(
+    "SELECT question_id FROM evidence_events WHERE user_id = :user_id AND concept_id = :concept"
+    " AND kind = 'review' AND question_id IS NOT NULL ORDER BY seq DESC LIMIT 1"
+)
+
+
+async def last_review_question(
+    session: AsyncSession, user_id: UUID, concept_id: UUID
+) -> UUID | None:
+    """The question of the learner's latest review of the concept, if it had one."""
+    result = await session.scalar(
+        _LAST_REVIEW_QUESTION, {"user_id": user_id, "concept": concept_id}
+    )
+    return None if result is None else UUID(str(result))
+
+
+_LAST_REVIEW_QUESTIONS: Final = text(
+    "SELECT DISTINCT ON (concept_id) concept_id, question_id FROM evidence_events"
+    " WHERE user_id = :user_id AND concept_id = ANY(:concepts) AND kind = 'review'"
+    " AND question_id IS NOT NULL ORDER BY concept_id, seq DESC"
+).bindparams(bindparam("concepts", type_=ARRAY(PG_UUID(as_uuid=True))))
+
+
+async def last_review_questions(
+    session: AsyncSession, user_id: UUID, concept_ids: Collection[UUID]
+) -> dict[UUID, UUID]:
+    """The question of the learner's latest review of each concept that had one, in one read."""
+    if not concept_ids:
+        return {}
+    result = await session.execute(
+        _LAST_REVIEW_QUESTIONS, {"user_id": user_id, "concepts": list(concept_ids)}
+    )
+    return {r.concept_id: r.question_id for r in result}
+
+
 async def cards(session: AsyncSession, user_id: UUID) -> dict[UUID, Card]:
     """The learner's review cards, by concept (the rows that hold one)."""
     result = await session.execute(_CARDS, {"user_id": user_id})

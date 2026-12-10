@@ -52,6 +52,7 @@ STATUS_BY_CODE: Final[Mapping[str, int]] = {
     "probe_not_ready": 409,
     "quick_check_closed": 409,
     "explain_back_unavailable": 409,
+    "review_not_due": 409,
     "grader_unavailable": 503,
     "stream_in_progress": 409,
     "retry_not_possible": 409,
