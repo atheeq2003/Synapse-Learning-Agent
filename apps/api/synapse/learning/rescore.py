@@ -7,7 +7,8 @@ takes the learner's writer lock, replays the learner's events from empty with th
 the graph snapshot of each event's `graph_version`, and stores the scores. Each learner is one
 `maint_tx`, so a failure keeps every learner already done and the rerun repeats the rest.
 
-Evidence rows are never changed; only the mastery columns of `knowledge_states` are.
+Evidence rows are never changed; the learner's stored standings and misconception flags are
+rebuilt from them (`learning.service.rebuild_user`).
 """
 
 from collections.abc import Collection
@@ -21,10 +22,11 @@ from opentelemetry import trace
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from synapse.graph import service as graph
-from synapse.learning import repository
+from synapse.learning import repository, service
 from synapse.learning.core import mastery as scoring
 from synapse.learning.core.knowledge import prerequisite_closure
 from synapse.learning.core.mastery import Rules
+from synapse.learning.service import SnapshotMissingError
 from synapse.platform.db import MaintDatabase, SystemUnitOfWork
 from synapse.platform.ids import new_id
 from synapse.platform.telemetry.errors import report_exception
@@ -33,10 +35,6 @@ log = structlog.get_logger("synapse.learning")
 tracer = trace.get_tracer("synapse.learning")
 
 Status = Literal["done", "failed", "skipped"]
-
-
-class SnapshotMissingError(RuntimeError):
-    """An event names a graph version that has no stored snapshot. The replay never guesses."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,42 +92,8 @@ async def _affected_users(
 
 async def _replay_user(maint: MaintDatabase, user_id: UUID, rules: Rules, now: datetime) -> None:
     async with maint.maint_tx(user_id) as uow:
-        session = uow.session
-        await repository.lock_user(session, user_id)
-        events = await repository.events(session, user_id)
-        if not events:
-            return
-        snapshots: dict[int, scoring.Prerequisites] = {}
-        for version in {event.graph_version for event in events}:
-            edges = await repository.snapshot(session, version)
-            if edges is None:
-                raise SnapshotMissingError(f"no graph snapshot for version {version}")
-            snapshots[version] = scoring.prerequisite_map(edges)
-        replayed = scoring.replay(
-            (
-                scoring.MasteryEvent(
-                    seq=e.seq,
-                    concept_id=e.concept_id,
-                    kind=e.kind,
-                    passed=e.passed,
-                    difficulty=e.difficulty,
-                    graph_version=e.graph_version,
-                )
-                for e in events
-            ),
-            rules,
-            snapshots,
-        )
-        stored = await repository.stored_mastery(session, user_id)
-        scores = {concept: replayed.get(concept, 0) for concept in {*stored, *replayed}}
-        await repository.upsert_mastery(
-            session,
-            user_id,
-            scores,
-            config_version=rules.version,
-            seq=max(e.seq for e in events),
-            now=now,
-        )
+        await repository.lock_user(uow.session, user_id)
+        await service.rebuild_user(uow.session, user_id, rules=rules, now=now)
 
 
 async def run(

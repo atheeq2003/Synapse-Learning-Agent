@@ -1,44 +1,59 @@
-"""Open misconception flags, read from graded answers (no table of their own).
+"""Misconception flags. Pure: no clock, no database.
 
-A free-text answer is graded per key point: covered, missed, or a misconception with an id. A
-flag is open while the newest grade of that key point of that question is a misconception; a
-later grade of the same key point of the same question (covered or missed) closes it. The
-question is part of the key because the model names key points per question: two questions can
-both use "definition" for different things, so a grade on one must not close a flag on the other.
-Pure code: the caller passes the points oldest first.
+A flag is one (concept, key point) pair. It opens when an answer to a checked question is wrong
+and the learner tagged it "sure". It closes on a later correct answer to a checked question that
+has that key point. A flag stays in the table after it closes, so the history is kept; a new
+wrong, sure answer on the key point opens it again.
+
+For a wrong answer, the key points an answer touched are the ones it did not cover. For a correct
+answer, they are the ones it covered. A multiple-choice answer touches every key point of its
+question.
 """
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Final
 from uuid import UUID
 
-MAX_FLAGS_PER_CONCEPT: Final = 5
+ANSWER_KINDS: Final = frozenset({"check_answer", "probe_answer"})
 
 
 @dataclass(frozen=True, slots=True)
-class GradedPoint:
-    """One key point of one graded answer."""
+class FlagRow:
+    """The state of one flag: open or closed, the evidence seq of its last change, and the
+    question whose answer made that change."""
 
-    concept_id: UUID
-    question_id: UUID
-    key_point_id: str
-    result: str
-    misconception_id: str | None
+    open: bool
+    seq: int
+    question_id: UUID | None
 
 
-def open_flags(points: Iterable[GradedPoint]) -> dict[UUID, tuple[str, ...]]:
-    """The open misconception ids per concept (sorted, no repeats, at most
-    `MAX_FLAGS_PER_CONCEPT`); a concept with none is left out. `points` run oldest first."""
-    newest: dict[tuple[UUID, UUID, str], str | None] = {}
-    for point in points:
-        newest[(point.concept_id, point.question_id, point.key_point_id)] = (
-            point.misconception_id if point.result == "misconception" else None
-        )
-    found: dict[UUID, set[str]] = {}
-    for (concept_id, _, _), misconception_id in newest.items():
-        if misconception_id is not None:
-            found.setdefault(concept_id, set()).add(misconception_id)
-    return {
-        concept_id: tuple(sorted(ids))[:MAX_FLAGS_PER_CONCEPT] for concept_id, ids in found.items()
-    }
+def advance(
+    flags: Mapping[tuple[UUID, str], FlagRow],
+    *,
+    kind: str,
+    concept_id: UUID,
+    passed: bool,
+    sure: bool,
+    key_point_ids: Iterable[str],
+    seq: int,
+    question_id: UUID | None,
+) -> dict[tuple[UUID, str], FlagRow]:
+    """The flags after one event. Only an answer to a checked question changes them."""
+    out = dict(flags)
+    if kind not in ANSWER_KINDS:
+        return out
+    for key_point_id in key_point_ids:
+        key = (concept_id, key_point_id)
+        if passed:
+            current = out.get(key)
+            if current is not None and current.open:
+                out[key] = FlagRow(False, seq, question_id)
+        elif sure:
+            out[key] = FlagRow(True, seq, question_id)
+    return out
+
+
+def open_count(flags: Mapping[tuple[UUID, str], FlagRow], concept_id: UUID) -> int:
+    """How many flags on the concept are open."""
+    return sum(1 for (concept, _), row in flags.items() if concept == concept_id and row.open)
