@@ -395,6 +395,21 @@ def _quick_check_as_b(api: Api, a: User, b: User) -> Any:
     )
 
 
+def _review_as_b(api: Api, a: User, b: User) -> Any:
+    """B answers a review of a shared concept with a checked question. B has no card on it, so it
+    is not due for B: refused, and nothing of A's is graded or rescheduled."""
+    assert _post(api, b, "confirm-email", {"token": b.confirm_token}).status_code == 204
+    concept = _quick_check_concept(api)
+    question = api.owner(
+        "SELECT id FROM questions WHERE concept_id = :c AND status = 'checked' LIMIT 1", c=concept
+    )[0].id
+    return api.client.post(
+        f"/v1/reviews/{concept}/questions/{question}/answer",
+        json={"idempotency_key": uuid4().hex, "selected_index": 1},
+        headers=b.headers(),
+    )
+
+
 def _explain_as_b(api: Api, a: User, b: User) -> Any:
     """B explains a shared concept in one word: refused before grading, so nothing is written."""
     assert _post(api, b, "confirm-email", {"token": b.confirm_token}).status_code == 204
@@ -576,6 +591,13 @@ REGISTRY: Final[dict[Key, Kind]] = {
         "/v1/quick-checks/{check_id}/questions/{question_id}/answer",
     ): Owned(
         _quick_check_of_a, {"idempotency_key": "isolation-quick-answer-1", "selected_index": 1}
+    ),
+    ("GET", "/v1/reviews"): OwnOnly(200),
+    ("GET", "/v1/reviews/summary"): OwnOnly(200),
+    ("POST", "/v1/reviews/{concept_id}/questions/{question_id}/answer"): PreAuth(
+        _review_as_b,
+        409,
+        "reviews are the caller's own; B has no card on the concept, so nothing is graded",
     ),
     ("POST", "/v1/concepts/{concept_id}/quick-check"): PreAuth(
         _quick_check_as_b,
