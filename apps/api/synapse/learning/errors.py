@@ -22,3 +22,19 @@ class QuickCheckClosedError(DomainError):
 
     code = "quick_check_closed"
     detail = "This check has ended. Start a new one to answer more questions."
+
+
+class ExplainBackUnavailableError(DomainError):
+    """The concept has no key points to check an explanation against yet (no checked free-text
+    question with a rubric)."""
+
+    code = "explain_back_unavailable"
+    detail = "There is nothing to check an explanation against for this concept yet."
+
+
+class GraderUnavailableError(DomainError):
+    """The grader could not run or returned something that does not fit the rubric. Nothing was
+    recorded; the learner can try again."""
+
+    code = "grader_unavailable"
+    detail = "Grading is not available right now. Nothing was recorded. Try again in a moment."
