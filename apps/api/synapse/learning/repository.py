@@ -3,7 +3,7 @@ Everything runs under the caller's `user_tx` or `maint_tx` (row-level security) 
 user. The app role can insert events, never change one."""
 
 import json
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final
@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from synapse.learning.core import misconceptions
 from synapse.learning.core.knowledge import Book, KnowledgeState
+from synapse.learning.core.scheduling import Card
 
 # One lock per user, shared by every writer of that user's knowledge. It is taken by key
 # text, not by user id bits, so it cannot clash with the graph-write lock.
@@ -38,9 +39,21 @@ _INSERT_EVENT: Final = text(
 _EVENT_BY_KEY: Final = text(
     "SELECT seq FROM evidence_events WHERE user_id = :user_id AND idempotency_key = :key"
 )
+# Events from before mastery scores (config "0") name no question and no level. The stored
+# answer names the question, so both are read from there. `withdrawn` marks an early answer whose
+# question was rejected since: it was retracted before a retraction could find it.
 _EVENTS: Final = text(
-    "SELECT seq, concept_id, kind, passed, difficulty, graph_version, question_id, level, sure,"
-    " key_point_ids FROM evidence_events WHERE user_id = :user_id ORDER BY seq"
+    """
+    SELECT e.seq, e.concept_id, e.kind, e.passed, e.difficulty, e.graph_version,
+           coalesce(e.question_id, a.question_id) AS question_id,
+           coalesce(e.level, q.level) AS level, e.sure, e.key_point_ids, e.config_version,
+           coalesce(q.status = 'rejected', false) AS withdrawn
+    FROM evidence_events e
+    LEFT JOIN check_answers a
+        ON e.config_version = '0' AND a.user_id = e.user_id AND a.evidence_seq = e.seq
+    LEFT JOIN questions q ON q.id = a.question_id
+    WHERE e.user_id = :user_id ORDER BY e.seq
+    """
 )
 _STANDINGS: Final = text(
     "SELECT concept_id, mastery, cleared, applied, once_learned, updated_seq FROM knowledge_states"
@@ -82,6 +95,18 @@ _OPEN_KEYS: Final = text(
 ).bindparams(bindparam("ids", type_=ARRAY(PG_UUID(as_uuid=True))))
 _DELETE_STANDINGS: Final = text("DELETE FROM knowledge_states WHERE user_id = :user_id")
 _DELETE_FLAGS: Final = text("DELETE FROM misconception_flags WHERE user_id = :user_id")
+_CARDS: Final = text(
+    "SELECT concept_id, stability_days, fsrs_difficulty, due_at, last_review FROM knowledge_states"
+    " WHERE user_id = :user_id AND due_at IS NOT NULL"
+)
+_SET_CARD: Final = text(
+    """
+    UPDATE knowledge_states
+    SET stability_days = :stability_days, fsrs_difficulty = :difficulty, due_at = :due_at,
+        last_review = :last_review
+    WHERE user_id = :user_id AND concept_id = :concept_id
+    """
+)
 _QUESTION_USERS: Final = text(
     "SELECT user_id FROM question_evidence_index WHERE question_id = :question_id ORDER BY user_id"
 )
@@ -99,6 +124,8 @@ class EventRow:
     level: str | None = None
     sure: bool = False
     key_point_ids: tuple[str, ...] = ()
+    config_version: str = ""
+    withdrawn: bool = False
 
 
 async def lock_user(session: AsyncSession, user_id: UUID) -> None:
@@ -167,6 +194,8 @@ async def events(session: AsyncSession, user_id: UUID) -> list[EventRow]:
             r.level,
             r.sure,
             tuple(r.key_point_ids or ()),
+            r.config_version,
+            r.withdrawn,
         )
         for r in result
     ]
@@ -289,6 +318,35 @@ async def replace_book(
         )
 
 
+async def cards(session: AsyncSession, user_id: UUID) -> dict[UUID, Card]:
+    """The learner's review cards, by concept."""
+    result = await session.execute(_CARDS, {"user_id": user_id})
+    return {
+        r.concept_id: Card(r.stability_days, r.fsrs_difficulty, r.due_at, r.last_review)
+        for r in result
+    }
+
+
+async def set_cards(session: AsyncSession, user_id: UUID, cards: Mapping[UUID, Card]) -> None:
+    """Put each card on its concept's stored standing, which must exist."""
+    if not cards:
+        return
+    await session.execute(
+        _SET_CARD,
+        [
+            {
+                "user_id": user_id,
+                "concept_id": concept_id,
+                "stability_days": card.stability_days,
+                "difficulty": card.difficulty,
+                "due_at": card.due_at,
+                "last_review": card.last_review,
+            }
+            for concept_id, card in cards.items()
+        ],
+    )
+
+
 def _flag_params(
     user_id: UUID, key: tuple[UUID, str], row: misconceptions.FlagRow, seq: int, now: datetime
 ) -> dict[str, Any]:
@@ -374,6 +432,8 @@ class RescoreRow:
     config_version: str
     concept_ids: tuple[UUID, ...] | None
     status: str
+    users_done: int
+    known_not_learned: int
 
 
 _INSERT_RESCORE: Final = text(
@@ -385,17 +445,18 @@ _INSERT_RESCORE: Final = text(
     """
 ).bindparams(bindparam("concept_ids", type_=ARRAY(PG_UUID(as_uuid=True))))
 _RESCORE_BY_KEY: Final = text(
-    "SELECT id, config_version, concept_ids, status FROM rescores"
+    "SELECT id, config_version, concept_ids, status, users_done, known_not_learned FROM rescores"
     " WHERE config_version = :config_version AND scope_key = :scope_key"
 )
 _RESCORE_BY_ID: Final = text(
-    "SELECT id, config_version, concept_ids, status FROM rescores WHERE id = :id"
+    "SELECT id, config_version, concept_ids, status, users_done, known_not_learned FROM rescores"
+    " WHERE id = :id"
 )
 _SET_RESCORE: Final = text(
     """
     UPDATE rescores
-    SET status = :status, users_done = :users_done, error_code = :error_code,
-        ended_at = :ended_at
+    SET status = :status, users_done = :users_done, known_not_learned = :known_not_learned,
+        error_code = :error_code, ended_at = :ended_at
     WHERE id = :id
     """
 )
@@ -415,6 +476,8 @@ def _row(row: Row[Any]) -> RescoreRow:
         config_version=row.config_version,
         concept_ids=None if concept_ids is None else tuple(concept_ids),
         status=row.status,
+        users_done=row.users_done,
+        known_not_learned=row.known_not_learned,
     )
 
 
@@ -463,6 +526,7 @@ async def set_rescore(
     *,
     status: str,
     users_done: int,
+    known_not_learned: int,
     error_code: str | None,
     ended_at: datetime | None,
 ) -> None:
@@ -472,6 +536,7 @@ async def set_rescore(
             "id": rescore_id,
             "status": status,
             "users_done": users_done,
+            "known_not_learned": known_not_learned,
             "error_code": error_code,
             "ended_at": ended_at,
         },

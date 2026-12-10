@@ -19,7 +19,7 @@ from synapse.graph import service as graph
 from synapse.learning import config as mastery_config
 from synapse.learning import fills, repository
 from synapse.learning.core import book as replay
-from synapse.learning.core import knowledge, questions
+from synapse.learning.core import knowledge, legacy, questions, scheduling
 from synapse.learning.core import mastery as scoring
 from synapse.learning.core.knowledge import EffectiveState as EffectiveState
 from synapse.learning.core.knowledge import KnowledgeState
@@ -305,17 +305,34 @@ async def rebuild_user(
     *,
     rules: Rules,
     now: datetime,
-) -> None:
+    start_cards: bool = False,
+) -> int:
     """Replace the learner's standings and misconception flags with the replay of their whole log
     under `rules`. The caller holds the learner's lock. Evidence rows are never changed. A learner
-    with no evidence keeps no rows."""
+    with no evidence keeps no rows.
+
+    A review card stays on a concept that was Learned in the replay, with its dates. With
+    `start_cards`, each concept that is Learned and has no card gets one starting at `now`, not at
+    the time of the old evidence, so no review is overdue on the day of the rescore.
+
+    Returns how many concepts the learner's early events made Known under the old rule that are
+    not Learned now.
+    """
     rows = await repository.events(session, user_id)
     if not rows:
-        return
+        return 0
+    early = {row.seq for row in rows if row.config_version == legacy.CONFIG_VERSION}
     versions = {row.graph_version for row in rows if row.kind != knowledge.RETRACTED}
     snapshots: dict[int, Prerequisites] = {}
     for version in versions:
         edges = await repository.snapshot(session, version)
+        if edges is None and version == legacy.GRAPH_VERSION and early:
+            # The edges of that time were not kept. The live ones are stored under the
+            # placeholder version once, so every later replay agrees with this one.
+            live = await graph.prerequisite_edges(session)
+            await repository.store_snapshot(session, version, live, now=now)
+            log.info("early_graph_snapshot_stored", edges=len(live))
+            edges = await repository.snapshot(session, version)
         if edges is None:
             raise SnapshotMissingError(f"no graph snapshot for version {version}")
         snapshots[version] = scoring.prerequisite_map(edges)
@@ -334,7 +351,9 @@ async def rebuild_user(
         )
         for row in rows
     ]
-    book, _ = replay.rebuild(events, rules, snapshots)
+    withdrawn = {row.seq for row in rows if row.withdrawn}
+    book, _ = replay.rebuild((e for e in events if e.seq not in withdrawn), rules, snapshots)
+    held = await repository.cards(session, user_id)
     await repository.replace_book(
         session,
         user_id,
@@ -342,6 +361,35 @@ async def rebuild_user(
         config_version=rules.version,
         seq=max(row.seq for row in rows),
         now=now,
+    )
+    cards = {
+        concept: card
+        for concept, card in held.items()
+        if concept in book.concepts and book.concepts[concept].once_learned
+    }
+
+    def learned(concept_id: UUID) -> bool:
+        ks = book.concepts.get(concept_id, KnowledgeState())
+        return knowledge.effective_state(ks, now) == knowledge.LEARNED
+
+    if start_cards:
+        for concept_id in book.concepts:
+            if concept_id not in cards and learned(concept_id):
+                cards[concept_id] = scheduling.first_card(now)
+    await repository.set_cards(session, user_id, cards)
+    was_known = legacy.known((e for e in events if e.seq in early), snapshots)
+    if not was_known:
+        return 0
+    # Counted as `states_for` reads them: ids merged since are one concept, and the surviving
+    # id's own standing wins over the older ones.
+    survivors = await graph.resolve_many(session, [*was_known, *book.concepts])
+    learned_by_an_older_id = {survivors[c] for c in book.concepts if learned(c)}
+    return sum(
+        1
+        for survivor in {survivors[c] for c in was_known}
+        if not (
+            learned(survivor) if survivor in book.concepts else survivor in learned_by_an_older_id
+        )
     )
 
 
