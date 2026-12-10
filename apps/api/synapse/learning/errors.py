@@ -32,6 +32,13 @@ class ExplainBackUnavailableError(DomainError):
     detail = "There is nothing to check an explanation against for this concept yet."
 
 
+class ReviewNotDueError(DomainError):
+    """The concept has no review due now (it is not scheduled, or it was reviewed already)."""
+
+    code = "review_not_due"
+    detail = "This concept is not due for review."
+
+
 class GraderUnavailableError(DomainError):
     """The grader could not run or returned something that does not fit the rubric. Nothing was
     recorded; the learner can try again."""
