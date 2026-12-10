@@ -99,3 +99,10 @@ def test_a_chat_signal_never_changes_the_knowledge(passes: list[bool], signal: b
     book = Book()
     event = Evidence(seq=len(passes) + 1, concept_id=concept, kind="chat_signal", passed=signal)
     assert advance(book, event, {concept: [UUID(int=2)]}, {}) == book
+
+
+def test_a_signal_key_names_its_extraction_and_no_other_key_does() -> None:
+    extraction_id = UUID(int=7)
+    assert rules.extraction_of_signal_key(rules.signal_key(extraction_id, 2)) == extraction_id
+    for other in ("answer:abc", "extract:not-a-uuid:signal:0", f"extract:{extraction_id}:note:1"):
+        assert rules.extraction_of_signal_key(other) is None
