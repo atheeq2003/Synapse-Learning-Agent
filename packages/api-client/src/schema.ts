@@ -782,6 +782,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Session
+         * @description The review session now: the most overdue due reviews, each with one checked question.
+         *     Nothing is written and no model is called.
+         */
+        get: operations["get_session"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reviews/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Summary
+         * @description How many reviews are due now and when the next one falls due.
+         */
+        get: operations["get_summary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reviews/{concept_id}/questions/{question_id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Review Answer
+         * @description Grade one review of a concept that is due now. A repeated `idempotency_key` returns the
+         *     first result. 403 `email_not_confirmed`; 404 for a concept or question that is not yours to
+         *     review; 409 `review_not_due` when the concept is not due; 503 `grader_unavailable` for a
+         *     free-text answer when no model is configured.
+         */
+        post: operations["post_review_answer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sessions": {
         parameters: {
             query?: never;
@@ -2138,6 +2202,120 @@ export interface components {
              * @enum {string}
              */
             status: "queued" | "done" | "failed";
+        };
+        /**
+         * ReviewAnswerOut
+         * @description `status`: `graded` (the card is rescheduled now), `pending` (the grade waits for the model;
+         *     no evidence yet, the review stays due) or `failed`. `state` is the concept's state now.
+         */
+        ReviewAnswerOut: {
+            /**
+             * Answer Id
+             * Format: uuid
+             */
+            answer_id: string;
+            /** Passed */
+            passed: boolean | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "unknown" | "learning" | "fading" | "learned";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "graded" | "pending" | "failed";
+        };
+        /**
+         * ReviewAnswerRequest
+         * @description Send `selected_index` for a multiple-choice question, `text` for a free-text one. The
+         *     `idempotency_key` makes a retry safe: the same key returns the first result.
+         */
+        ReviewAnswerRequest: {
+            /** Confidence */
+            confidence?: ("sure" | "unsure") | null;
+            /** Idempotency Key */
+            idempotency_key: string;
+            /** Selected Index */
+            selected_index?: number | null;
+            /** Text */
+            text?: string | null;
+        };
+        /** ReviewItem */
+        ReviewItem: {
+            /**
+             * Concept Id
+             * Format: uuid
+             */
+            concept_id: string;
+            /** Concept Name */
+            concept_name: string;
+            /** Last Reviewed Days Ago */
+            last_reviewed_days_ago: number;
+            question: components["schemas"]["ReviewQuestion"];
+            /**
+             * Start State
+             * @enum {string}
+             */
+            start_state: "unknown" | "learning" | "fading" | "learned";
+            /** Topic Name */
+            topic_name: string | null;
+        };
+        /**
+         * ReviewQuestion
+         * @description A question as the learner sees it: never the key or the rubric.
+         */
+        ReviewQuestion: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "mcq" | "free_text";
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "recall" | "apply" | "transfer";
+            /** Options */
+            options: string[];
+            /** Stem */
+            stem: string;
+        };
+        /**
+         * ReviewSessionOut
+         * @description `due_total` counts every due review; `items` are the ones this session covers, most overdue
+         *     first, at most `cap`. `left_out` are due reviews with no question to serve now (they stay due).
+         *     When `grading_available` is false only multiple-choice questions are served, and
+         *     `grading_resets_on` is the day written answers come back (null when no model is configured).
+         */
+        ReviewSessionOut: {
+            /** Cap */
+            cap: number;
+            /** Due Total */
+            due_total: number;
+            /** Grading Available */
+            grading_available: boolean;
+            /** Grading Resets On */
+            grading_resets_on: string | null;
+            /** Items */
+            items: components["schemas"]["ReviewItem"][];
+            /** Left Out */
+            left_out: number;
+            /** Next Due At */
+            next_due_at: string | null;
+        };
+        /** ReviewSummaryOut */
+        ReviewSummaryOut: {
+            /** Due */
+            due: number;
+            /** Next Due At */
+            next_due_at: string | null;
         };
         /**
          * ScoreEvent
@@ -3758,6 +3936,103 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QuickCheckAnswerOut"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewSessionOut"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_summary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewSummaryOut"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_review_answer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The value of the `synapse_csrf` cookie. */
+                "X-Synapse-CSRF": string;
+            };
+            path: {
+                concept_id: string;
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewAnswerRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewAnswerOut"];
                 };
             };
             /** @description Problem (RFC 9457 problem+json) */
