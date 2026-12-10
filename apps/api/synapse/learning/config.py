@@ -6,6 +6,7 @@ The file is read at startup (and by the rescore job). Decimals are parsed with `
 
 from decimal import Decimal
 from functools import lru_cache
+from importlib.metadata import version as installed_version
 from pathlib import Path
 from typing import Final
 
@@ -41,6 +42,13 @@ class _File(BaseModel):
         for value in self.difficulty.values():
             if not Decimal(0) <= value <= Decimal(2):
                 raise ValueError("difficulty multipliers must be between 0 and 2")
+        return self
+
+    @model_validator(mode="after")
+    def _fsrs_is_the_installed_one(self) -> "_File":
+        installed = installed_version("fsrs")
+        if installed != self.fsrs_version and not installed.startswith(f"{self.fsrs_version}."):
+            raise ValueError(f"fsrs_version is {self.fsrs_version} but fsrs {installed} is used")
         return self
 
 
