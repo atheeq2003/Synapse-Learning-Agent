@@ -3,8 +3,6 @@
 import {
   ChevronDown,
   ChevronRight,
-  CircleCheck,
-  CircleDashed,
 } from "lucide-react";
 import {
   type FormEvent,
@@ -24,7 +22,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api, type MemoryItem } from "@/lib/api";
 import { failureText } from "@/lib/messages";
-import { cn } from "@/lib/utils";
+import { StateChip } from "@/components/states/state-chip";
 
 export const EMPTY_TEXT =
   "Nothing here yet. Your memory fills in as you learn.";
@@ -41,28 +39,9 @@ export function MemoryScreen() {
   );
 }
 
-/** The state chip: the state the API computed, as an icon and the word from the state table. */
-export function StateChip({ state }: { state: MemoryItem["state"] }) {
-  const known = state === "known";
-  const Icon = known ? CircleCheck : CircleDashed;
-  return (
-    <span
-      data-testid="state-chip"
-      className={cn(
-        "inline-flex items-center gap-1 rounded-full border-[1.5px] px-2 py-0.5 text-xs font-medium text-foreground",
-        known ? "border-state-learned" : "border-dashed border-state-unknown",
-      )}
-    >
-      <Icon
-        className={cn(
-          "size-3.5",
-          known ? "text-state-learned" : "text-state-unknown",
-        )}
-        aria-hidden
-      />
-      {known ? "Learned" : "Unknown"}
-    </span>
-  );
+/** The state chip of a memory row: the state the API computed, and the misconception pill. */
+export function MemoryStateChip({ item }: { item: MemoryItem }) {
+  return <StateChip state={item.state} misconception={item.misconception} />;
 }
 
 function topicsText(item: MemoryItem): string {
@@ -299,7 +278,7 @@ export function MemoryList() {
                       {topicsText(item)}
                     </td>
                     <td className="py-2 pr-2">
-                      <StateChip state={item.state} />
+                      <MemoryStateChip item={item} />
                     </td>
                     <td className="hidden py-2 text-muted-foreground sm:table-cell">
                       <time dateTime={item.last_activity}>{when}</time>

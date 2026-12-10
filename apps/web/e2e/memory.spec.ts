@@ -17,7 +17,7 @@ const ITEMS = [
     concept_id: EIGEN,
     name: "Eigenvectors",
     topics: [{ topic_id: "33333333-3333-4333-8333-333333333333", name: "Linear algebra" }],
-    state: "known",
+    state: "learned",
     last_activity: "2026-12-06T10:00:00Z",
     notes: 2,
   },
@@ -178,7 +178,7 @@ test("I don't know this uses the map's route and the chip reloads from the API",
   let after = false;
   await api.route("/memory*", (route: Route) =>
     route.fulfill({
-      json: { items: [{ ...ITEMS[0], state: after ? "unknown" : "known" }], next_cursor: null },
+      json: { items: [{ ...ITEMS[0], state: after ? "unknown" : "learned" }], next_cursor: null },
       headers: cors(route),
     }),
   );

@@ -243,7 +243,7 @@ function TopicMap({ topicId }: { topicId: string }) {
         // Actions stay off until the map is stored (the API sends each node's concept then).
         <ConceptPanel
           key={chosen.ref}
-          concept={{ ref: chosen.ref, name: chosen.name, conceptId: chosenKnowledge.conceptId, state: chosenKnowledge.state }}
+          concept={{ ref: chosen.ref, name: chosen.name, conceptId: chosenKnowledge.conceptId, state: chosenKnowledge.state, misconception: chosenKnowledge.misconception }}
           onChip={setChip}
           onChanged={restart}
           onClose={closeTutor}

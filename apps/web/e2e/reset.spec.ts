@@ -14,7 +14,7 @@ const ITEM = {
   concept_id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
   name: "Gradient descent",
   topics: [],
-  state: "known",
+  state: "learned",
   last_activity: "2026-12-07T10:00:00Z",
   notes: 1,
 };

@@ -130,7 +130,9 @@ describe("ConceptPanel", () => {
     await user.keyboard("{Enter}");
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
     expect(screen.getByText("Check finished. Your map is up to date.")).toBeInTheDocument();
-    expect(fake.answerQuestion).toHaveBeenCalledWith("q1", { index: 0, text: "" });
+    // The learner was sure of the first answer and guessing on the second: the tag goes with each.
+    expect(fake.answerQuestion).toHaveBeenNthCalledWith(1, "q1", { index: 0, text: "" }, undefined, "sure");
+    expect(fake.answerQuestion).toHaveBeenNthCalledWith(2, "q2", { index: 1, text: "" }, undefined, "unsure");
   });
 
   test("a failed Skip check says so and keeps the check open", async () => {

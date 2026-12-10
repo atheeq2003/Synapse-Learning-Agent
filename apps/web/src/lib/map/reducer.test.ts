@@ -125,8 +125,8 @@ describe("the personal view", () => {
     type: "map.states",
     v: 1,
     nodes: [
-      { ref: "root", concept_id: "00000000-0000-4000-8000-000000000001", state: "unknown", visible: true, revealable: false },
-      { ref: "a", concept_id: "00000000-0000-4000-8000-000000000002", state: "known", visible: false, revealable: true },
+      { ref: "root", concept_id: "00000000-0000-4000-8000-000000000001", state: "unknown", visible: true, revealable: false, misconception: false },
+      { ref: "a", concept_id: "00000000-0000-4000-8000-000000000002", state: "learned", visible: false, revealable: true, misconception: false },
     ],
     known_hidden: 1,
   };
@@ -135,8 +135,8 @@ describe("the personal view", () => {
   it("keeps the states, the path and the hidden count exactly as sent", () => {
     const state = run([ev(node("root", 0)), ev(node("a")), ev(node("b")), ev(states), ev(path), ev(done)]);
     expect(state.knowledge).toEqual({
-      root: { conceptId: "00000000-0000-4000-8000-000000000001", state: "unknown", visible: true, revealable: false },
-      a: { conceptId: "00000000-0000-4000-8000-000000000002", state: "known", visible: false, revealable: true },
+      root: { conceptId: "00000000-0000-4000-8000-000000000001", state: "unknown", visible: true, revealable: false, misconception: false },
+      a: { conceptId: "00000000-0000-4000-8000-000000000002", state: "learned", visible: false, revealable: true, misconception: false },
     });
     expect(state.path).toEqual(["b"]);
     expect(state.knownHidden).toBe(1);

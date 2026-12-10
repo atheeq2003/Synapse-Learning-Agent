@@ -14,7 +14,7 @@ describe("conceptLabel", () => {
   test("uses the Concept State Language", () => {
     const base = { name: "Derivatives", knowledge: "unknown" as const, incomplete: false, onPath: false, next: false };
     expect(conceptLabel(base)).toBe("Derivatives, Unknown");
-    expect(conceptLabel({ ...base, knowledge: "known" })).toBe("Derivatives, Known");
+    expect(conceptLabel({ ...base, knowledge: "learned" })).toBe("Derivatives, Learned");
     expect(conceptLabel({ ...base, incomplete: true })).toBe("Derivatives, Unknown, incomplete");
     expect(conceptLabel({ ...base, onPath: true, next: true })).toBe(
       "Derivatives, Unknown, on the learning path, next",
