@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Final
 from uuid import UUID
 
-ANSWER_KINDS: Final = frozenset({"check_answer", "probe_answer"})
+ANSWER_KINDS: Final = frozenset({"check_answer", "probe_answer", "review"})
 
 
 @dataclass(frozen=True, slots=True)

@@ -20,6 +20,7 @@ from synapse.learning.core.knowledge import (
     retrievability,
 )
 from synapse.learning.core.misconceptions import FlagRow
+from synapse.learning.core.scheduling import first_card
 
 NOW = datetime(2026, 12, 10, 12, tzinfo=UTC)
 A, B, C = UUID(int=1), UUID(int=2), UUID(int=3)
@@ -77,13 +78,13 @@ def test_rule_2_mastery_below_0_3_is_unknown() -> None:
 
 
 def test_rule_2_comes_before_fading() -> None:
-    faded = ks(once_learned=True, stability_days=5.0, last_review=NOW - timedelta(days=60))
+    faded = ks(once_learned=True, card=first_card(NOW - timedelta(days=60)))
     assert effective_state(faded, NOW) == FADING
     assert effective_state(ks(faded, mastery=100_000), NOW) == UNKNOWN
 
 
 def test_rule_3_a_once_learned_concept_fades_below_0_9_retrievability() -> None:
-    decayed = ks(once_learned=True, stability_days=10.0, last_review=NOW - timedelta(days=30))
+    decayed = ks(once_learned=True, card=first_card(NOW - timedelta(days=30)))
     recall = retrievability(decayed, NOW)
     assert recall is not None
     assert recall < 0.9
@@ -91,24 +92,29 @@ def test_rule_3_a_once_learned_concept_fades_below_0_9_retrievability() -> None:
 
 
 def test_rule_3_needs_a_once_learned_concept() -> None:
-    decayed = ks(once_learned=False, stability_days=10.0, last_review=NOW - timedelta(days=30))
+    decayed = ks(once_learned=False, card=first_card(NOW - timedelta(days=30)))
     assert effective_state(decayed, NOW) == LEARNED
 
 
-def test_rule_3_needs_a_review_history() -> None:
+def test_rule_3_needs_a_review_card() -> None:
     assert effective_state(ks(once_learned=True), NOW) == LEARNED
-    assert effective_state(ks(once_learned=True, stability_days=10.0), NOW) == LEARNED
+    assert retrievability(ks(once_learned=True), NOW) is None
 
 
-def test_rule_3_does_not_fade_a_fresh_review() -> None:
-    fresh = ks(once_learned=True, stability_days=10.0, last_review=NOW)
+def test_rule_3_does_not_fade_a_card_made_now() -> None:
+    fresh = ks(once_learned=True, card=first_card(NOW))
     assert retrievability(fresh, NOW) == pytest.approx(1.0)
     assert effective_state(fresh, NOW) == LEARNED
 
 
-def test_retrievability_is_0_9_after_one_stability_interval() -> None:
-    reviewed = ks(stability_days=10.0, last_review=NOW - timedelta(days=10))
-    assert retrievability(reviewed, NOW) == pytest.approx(0.9)
+def test_a_card_is_about_0_9_when_due_and_falls_after_that() -> None:
+    card = first_card(NOW)
+    at_due = retrievability(ks(card=card), card.due_at)
+    assert at_due is not None
+    assert at_due == pytest.approx(0.9, abs=0.02)
+    later = retrievability(ks(card=card), card.due_at + timedelta(days=5))
+    assert later is not None
+    assert later < at_due
 
 
 def test_rule_4_learned_needs_mastery_0_8_an_applied_pass_and_no_open_flag() -> None:
@@ -129,8 +135,6 @@ def test_a_knowledge_state_checks_its_own_ranges() -> None:
         KnowledgeState(mastery=1_000_001)
     with pytest.raises(ValueError):
         KnowledgeState(open_misconceptions=-1)
-    with pytest.raises(ValueError):
-        KnowledgeState(stability_days=0.0)
 
 
 # --- Transitions: how one event moves the inputs ----------------------------------------------

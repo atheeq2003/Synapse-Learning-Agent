@@ -99,11 +99,12 @@ def record(
     *,
     passed: bool = True,
     level: str | None = None,
+    at: datetime = NOW,
 ) -> service.Recorded:
     return database.run(
         user,
         lambda uow: service.record_evidence(
-            uow, CheckAnswer(concept, passed, key, NOW, level=level), now=NOW
+            uow, CheckAnswer(concept, passed, key, at, level=level), now=at
         ),
     )
 
@@ -270,8 +271,11 @@ def test_the_stream_hides_known_concepts_and_sends_the_path(
     assert states_a["known_hidden"] == 0
 
     prereq_id = api.owner("SELECT id FROM concepts WHERE name = :n", n=prereq)[0][0]
-    record(database, a, prereq_id, "pass-prereq-1", level="apply")
-    record(database, a, prereq_id, "pass-prereq-2", level="apply")  # Learned: mastery 0.84
+    # Recorded now: the stream judges Fading against the current time, and a card made at NOW would
+    # have faded by today.
+    now = datetime.now(UTC)
+    record(database, a, prereq_id, "pass-prereq-1", level="apply", at=now)
+    record(database, a, prereq_id, "pass-prereq-2", level="apply", at=now)  # Learned: mastery 0.84
 
     states_a, path_a = personal_view(sse(api, a, topic_a["topic_id"])[0])
     assert path_a["order"] == []  # "Everything known"

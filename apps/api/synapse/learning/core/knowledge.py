@@ -6,13 +6,14 @@ A concept's state is `effective_state(ks, now)`. The first matching rule wins:
 1. Unknown after "I don't know this", until a later pass of the concept (or of a concept that
    depends on it);
 2. Unknown when mastery is below 0.3;
-3. Fading when the concept was Learned once and its FSRS retrievability is below 0.9;
+3. Fading when the concept was Learned once and its FSRS retrievability (its review card) is below
+   0.9;
 4. Learned when mastery is at least 0.8, a correct apply or transfer answer or an inferred pass
    has been seen, and no misconception is open;
 5. Learning otherwise.
 
-Rule 3 needs a review history (`stability_days`, `last_review`) from the review scheduler. The
-stored standings are not read with it yet, so for now it never applies.
+Rule 3 needs the review card (`learning.core.scheduling`), which the replay and the live writes
+keep up to date. A concept with no card never fades.
 
 `advance` takes the knowledge after some events and one more event and returns the knowledge after
 it. `learning.core.book.rebuild` folds a whole log with the same function, so a replay and the live
@@ -25,7 +26,8 @@ from datetime import datetime
 from typing import Final, Literal
 from uuid import UUID
 
-from synapse.learning.core import misconceptions
+from synapse.learning.core import misconceptions, scheduling
+from synapse.learning.core.scheduling import Card
 
 EffectiveState = Literal["unknown", "learning", "fading", "learned"]
 UNKNOWN: Final[EffectiveState] = "unknown"
@@ -38,13 +40,8 @@ MASTERY_UNKNOWN_BELOW: Final = 300_000
 MASTERY_LEARNED_FROM: Final = 800_000
 FADING_BELOW: Final = 0.9
 
-# The FSRS forgetting curve: retrievability = (1 + FACTOR * t / S) ** DECAY, with the default
-# decay of the FSRS model. The factor is set so that retrievability is 0.9 at t = S.
-FSRS_DECAY: Final = -0.5
-FSRS_FACTOR: Final = 19 / 81
-
-PASSING_KINDS: Final = frozenset({"check_answer", "probe_answer", "inferred_pass"})
-QUESTION_KINDS: Final = frozenset({"check_answer", "probe_answer"})
+PASSING_KINDS: Final = frozenset({"check_answer", "probe_answer", "inferred_pass", "review"})
+QUESTION_KINDS: Final = frozenset({"check_answer", "probe_answer", "review"})
 APPLY_LEVELS: Final = frozenset({"apply", "transfer"})
 RETRACTED: Final = "question_retracted"
 
@@ -54,31 +51,28 @@ Prerequisites = Mapping[UUID, Iterable[UUID]]
 @dataclass(frozen=True, slots=True)
 class KnowledgeState:
     """What the rules read about one concept. `open_misconceptions` is the count of open flags on
-    the concept, filled in by whoever reads the flags."""
+    the concept, filled in by whoever reads the flags. `card` is the concept's review card, once it
+    has one (see `learning.core.book`)."""
 
     mastery: int = 0
     cleared: bool = False
     applied: bool = False
     once_learned: bool = False
     open_misconceptions: int = 0
-    stability_days: float | None = None
-    last_review: datetime | None = None
+    card: Card | None = None
 
     def __post_init__(self) -> None:
         if not 0 <= self.mastery <= 1_000_000:
             raise ValueError("mastery is between 0 and 1000000 parts per million")
         if self.open_misconceptions < 0:
             raise ValueError("the open misconception count is never negative")
-        if self.stability_days is not None and self.stability_days <= 0:
-            raise ValueError("a stability in days is above zero")
 
 
 def retrievability(ks: KnowledgeState, now: datetime) -> float | None:
-    """The FSRS retrievability at `now`, or None before the concept has a review history."""
-    if ks.stability_days is None or ks.last_review is None:
+    """The FSRS retrievability of the concept's card at `now`, or None when it has no card."""
+    if ks.card is None:
         return None
-    days = max(0.0, (now - ks.last_review).total_seconds() / 86_400)
-    return float((1 + FSRS_FACTOR * days / ks.stability_days) ** FSRS_DECAY)
+    return scheduling.retrievability(ks.card, now)
 
 
 def _decide(ks: KnowledgeState) -> EffectiveState:
@@ -115,6 +109,8 @@ class Evidence:
     level: str | None = None
     sure: bool = False
     key_point_ids: tuple[str, ...] = ()
+    # When the event was recorded. Review cards are timed by it; the replay reads it from the log.
+    recorded_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
