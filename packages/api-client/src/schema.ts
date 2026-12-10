@@ -291,6 +291,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/concepts/{concept_id}/score": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Concept Score
+         * @description Why the signed-in learner's score on a concept is what it is: every piece of their
+         *     evidence that changed it. 404 when they have no score on it.
+         */
+        get: operations["get_concept_score"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/concepts/{concept_id}/thread": {
         parameters: {
             query?: never;
@@ -1050,6 +1071,22 @@ export interface components {
              */
             topic_id: string;
         };
+        /**
+         * CheckSource
+         * @description The check question the learner answered.
+         */
+        CheckSource: {
+            /** Answered Correctly */
+            answered_correctly: boolean;
+            /**
+             * Kind
+             * @default check
+             * @constant
+             */
+            kind: "check";
+            /** Question */
+            question: string;
+        };
         /** ConfirmEmail */
         ConfirmEmail: {
             /** Token */
@@ -1425,6 +1462,8 @@ export interface components {
             name: string;
             /** Notes */
             notes: number;
+            /** Score */
+            score?: number | null;
             /**
              * State
              * @enum {string}
@@ -1508,6 +1547,28 @@ export interface components {
              * @enum {string}
              */
             status: "complete" | "streaming" | "failed";
+        };
+        /**
+         * MessageSource
+         * @description The tutor message a chat signal was read from, in the concept's thread on a topic map.
+         */
+        MessageSource: {
+            /**
+             * Kind
+             * @default message
+             * @constant
+             */
+            kind: "message";
+            /**
+             * Message Id
+             * Format: uuid
+             */
+            message_id: string;
+            /**
+             * Topic Id
+             * Format: uuid
+             */
+            topic_id: string;
         };
         /** MsgDelta */
         MsgDelta: {
@@ -1627,6 +1688,11 @@ export interface components {
              * @default false
              */
             revealable: boolean;
+            /**
+             * Score
+             * @default null
+             */
+            score: number | null;
             /**
              * State
              * @enum {string}
@@ -1825,6 +1891,56 @@ export interface components {
              * @enum {string}
              */
             status: "queued" | "done" | "failed";
+        };
+        /**
+         * ScoreEvent
+         * @description One event that changed the score. `effect` is signed; `raised` gives the direction when it
+         *     rounds to 0. `source` is null when the event has none (a self-report, an inferred pass).
+         */
+        ScoreEvent: {
+            /** Effect */
+            effect: number;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Passed */
+            passed: boolean;
+            /** Raised */
+            raised: boolean;
+            /**
+             * Signal
+             * @enum {string}
+             */
+            signal: "self_report" | "check_answer" | "probe_answer" | "inferred_pass" | "chat_signal" | "downstream_mistake" | "review" | "quick_check" | "explain_back";
+            /** Source */
+            source: components["schemas"]["MessageSource"] | components["schemas"]["CheckSource"] | null;
+        };
+        /**
+         * ScoreExplanation
+         * @description `score` is 0 to 1. `events` are newest first and their effects add up to `score`.
+         *     `misconception`: a flag is open on this concept.
+         */
+        ScoreExplanation: {
+            /**
+             * Concept Id
+             * Format: uuid
+             */
+            concept_id: string;
+            /** Config Version */
+            config_version: string;
+            /** Events */
+            events: components["schemas"]["ScoreEvent"][];
+            /** Misconception */
+            misconception: boolean;
+            /** Score */
+            score: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "unknown" | "learning" | "fading" | "learned";
         };
         /**
          * SelfReportRequest
@@ -2527,6 +2643,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VerificationOut"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_concept_score: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                concept_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScoreExplanation"];
                 };
             };
             /** @description Problem (RFC 9457 problem+json) */
