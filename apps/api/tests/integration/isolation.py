@@ -42,6 +42,7 @@ from sqlalchemy.pool import NullPool
 from synapse.http.app import create_app
 from synapse.http.session import CSRF_COOKIE, CSRF_HEADER, SESSION_COOKIE
 from synapse.identity.tokens import csrf_value
+from synapse.learning.core.reminders import unsubscribe_token
 from synapse.platform.email import FakeMailer
 from synapse.platform.embedder import EMBEDDING_DIM
 from synapse.platform.settings import APP_ROLE
@@ -145,6 +146,14 @@ def _mapped_topic_of_a(api: Api, a: User) -> dict[str, Any]:
 
 def _post(api: Api, b: User, path: str, body: dict[str, Any]) -> Any:
     return api.client.post(f"/v1/auth/{path}", json=body, headers=b.headers())
+
+
+def _unsubscribe_as_b(api: Api, a: User, b: User) -> Any:
+    # B's own signed link turns off B's reminders; A's settings are not reached by it.
+    secret = api.settings.reminder_link_secret
+    assert secret is not None
+    token = unsubscribe_token(secret.get_secret_value().encode(), b.id)
+    return api.client.post("/v1/reminders/unsubscribe", json={"token": token})
 
 
 def _confirm_own_email(api: Api, a: User, b: User) -> Any:
@@ -594,6 +603,13 @@ REGISTRY: Final[dict[Key, Kind]] = {
     ),
     ("GET", "/v1/reviews"): OwnOnly(200),
     ("GET", "/v1/reviews/summary"): OwnOnly(200),
+    ("GET", "/v1/reminders"): OwnOnly(200),
+    ("PATCH", "/v1/reminders"): OwnOnly(200, {"hour": 9}),
+    ("POST", "/v1/reminders/unsubscribe"): PreAuth(
+        _unsubscribe_as_b,
+        204,
+        "acts only on the user the signed token names; B's own link leaves A's settings alone",
+    ),
     ("POST", "/v1/reviews/{concept_id}/questions/{question_id}/answer"): PreAuth(
         _review_as_b,
         409,

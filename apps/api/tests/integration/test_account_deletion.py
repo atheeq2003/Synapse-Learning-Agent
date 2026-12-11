@@ -312,6 +312,12 @@ def seed(api: Api, user: User) -> None:
         u=uid,
         k=uuid4().hex,
     )
+    api.owner(
+        "INSERT INTO reminder_sends (id, user_id, local_date, status, due_count, created_at,"
+        " ended_at) VALUES (:id, :u, current_date, 'sent', 1, now(), now())",
+        id=uuid4(),
+        u=uid,
+    )
 
 
 def seeded_user(api: Api) -> User:

@@ -15,6 +15,7 @@ VALID_ENV = {
     "REDIS_URL": "redis://localhost:6379/0",
     "USER_REF_SECRET": "unit-test-user-ref-secret-0123456789abcdef",
     "EXPORT_LINK_SECRET": "unit-test-export-link-secret-0123456789abcdef",
+    "REMINDER_LINK_SECRET": "unit-test-reminder-link-secret-0123456789abcdef",
 }
 OPTIONAL_ENV = (
     "SCHED_DATABASE_URL",
