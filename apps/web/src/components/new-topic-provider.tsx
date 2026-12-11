@@ -14,8 +14,12 @@ import {
 import { NewTopicDialog } from "@/components/new-topic-dialog";
 import { isNewTopicShortcut } from "@/lib/new-topic";
 
-const NewTopicContext = createContext<{ openNewTopic: () => void }>({
+const NewTopicContext = createContext<{
+  openNewTopic: () => void;
+  openNewTopicWith: (topic: string) => void;
+}>({
   openNewTopic: () => {},
+  openNewTopicWith: () => {},
 });
 
 /** What a button inside the app shell calls to open the New topic dialog. */
@@ -35,25 +39,40 @@ export function NewTopicProvider({
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const openNewTopic = useCallback(() => setOpen(true), []);
+  // A topic typed on the home page: the dialog starts on it at once.
+  const [seed, setSeed] = useState<string | null>(null);
+  const openNewTopic = useCallback(() => {
+    setSeed(null);
+    setOpen(true);
+  }, []);
+  const openNewTopicWith = useCallback((topic: string) => {
+    setSeed(topic);
+    setOpen(true);
+  }, []);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (open || !isNewTopicShortcut(event)) return;
       event.preventDefault();
+      setSeed(null);
       setOpen(true);
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
 
-  const value = useMemo(() => ({ openNewTopic }), [openNewTopic]);
+  const value = useMemo(
+    () => ({ openNewTopic, openNewTopicWith }),
+    [openNewTopic, openNewTopicWith],
+  );
   return (
     <NewTopicContext.Provider value={value}>
       {children}
       <NewTopicDialog
         open={open}
         onOpenChange={setOpen}
+        initialText={seed ?? undefined}
+        autoStart={seed !== null}
         email={email}
         emailConfirmed={emailConfirmed}
         onMap={(topicId) => router.push(`/topics/${topicId}`)}
