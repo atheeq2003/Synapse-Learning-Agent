@@ -29,6 +29,13 @@ export function SettingsScreen() {
             Sessions
           </Link>
         </li>
+        {instance?.flags.reminders === true ? (
+          <li>
+            <Link href="/settings/reminders" className="text-primary underline-offset-4 hover:underline">
+              Reminders
+            </Link>
+          </li>
+        ) : null}
         <li>
           <Link href="/settings/access-log" className="text-primary underline-offset-4 hover:underline">
             Access log

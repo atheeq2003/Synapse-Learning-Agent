@@ -50,6 +50,8 @@ export type ReviewAnswer = components["schemas"]["ReviewAnswerOut"];
 export type ExportStatus = components["schemas"]["ExportStatus"];
 export type ResetStatus = components["schemas"]["ResetStatus"];
 export type LearnerKey = components["schemas"]["KeyOut"];
+export type Reminders = components["schemas"]["RemindersOut"];
+export type RemindersPatch = components["schemas"]["RemindersPatch"];
 export type OAuthProvider = Instance["oauth_providers"][number];
 
 export const CSRF_COOKIE = "synapse_csrf";
@@ -501,6 +503,19 @@ export function createWebApi(options: WebApiOptions = {}) {
         }),
       ),
     status: () => toResult<Status>(client.GET("/v1/status")),
+    /** The learner's review reminder settings. */
+    reminders: () => toResult<Reminders>(client.GET("/v1/reminders")),
+    /** Save the fields given; the others keep their values. */
+    saveReminders: (body: RemindersPatch) =>
+      toResult<Reminders>(
+        client.PATCH("/v1/reminders", {
+          body,
+          params: { header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" } },
+        }),
+      ),
+    /** Turn reminders off from the signed link in a reminder email. No sign-in is needed. */
+    unsubscribeReminders: (token: string) =>
+      toResult<unknown>(client.POST("/v1/reminders/unsubscribe", { body: { token } })),
     usage: () => toResult<Usage>(client.GET("/v1/usage")),
     topics: () => toResult<TopicList>(client.GET("/v1/topics")),
     /** One page of the Memory list, newest activity first; `q` searches concept names. */
