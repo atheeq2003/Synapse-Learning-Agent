@@ -1,7 +1,9 @@
 """The map-quality eval runner: score generated maps against the frozen reference graphs.
 
 Offline (the default, and the only path CI uses): scores the recorded fixtures in
-`evals/map_quality/fixtures/`, needs no network and no key. Live (manual, optional): `--live`
+`evals/map_quality/fixtures/`, needs no network and no key. A topic with no recording for both
+systems is reported `pending` and is left out of the headline; nothing is scored for it.
+Live (manual, optional): `--live`
 asks the real `large` model, once with the Synapse prompt and once with the plain baseline prompt
 (the same model), and scores those. Either way a report is written that records the prompt
 version, the model and the date for every score.
@@ -29,7 +31,14 @@ from synapse.graph.core.personal_map import BaseMap, BaseNode, Calibration, Priv
 from synapse.graph.core.personal_map import personal_map as build_personal_map
 
 ROOT: Final = Path(__file__).resolve().parents[4] / "evals" / "map_quality"
-TOPICS: Final = ("rnn", "gradient-descent", "sql-joins")
+TOPICS: Final = (
+    "rnn",
+    "gradient-descent",
+    "sql-joins",
+    "transformers",
+    "personal-finance-basics",
+    "music-theory",
+)
 SYSTEMS: Final = ("synapse", "baseline")
 
 System = Literal["synapse", "baseline"]
@@ -51,12 +60,14 @@ class Fixture(BaseModel):
 
 @dataclass(frozen=True, slots=True)
 class Row:
+    """One topic and system. `scores` is None while the topic has no recording (`pending`)."""
+
     topic: str
     system: System
     prompt: str
     model: str
     date: str
-    scores: Scores
+    scores: Scores | None
 
 
 def load_reference(topic: str, root: Path = ROOT) -> Reference:
@@ -69,16 +80,53 @@ def load_fixture(topic: str, system: str, root: Path = ROOT) -> Fixture:
     )
 
 
+def has_recording(topic: str, system: str, root: Path = ROOT) -> bool:
+    return (root / "fixtures" / f"{topic}.{system}.json").exists()
+
+
+def recorded_topics(root: Path = ROOT) -> tuple[str, ...]:
+    """Topics with a recording for both systems, in TOPICS order."""
+    return tuple(t for t in TOPICS if all(has_recording(t, s, root) for s in SYSTEMS))
+
+
 def score_fixtures(root: Path = ROOT) -> list[Row]:
+    """One row per topic and system, in TOPICS order. Unrecorded pairs come back `pending`."""
     rows: list[Row] = []
     for topic in TOPICS:
         ref = load_reference(topic, root)
         for system in SYSTEMS:
+            if not has_recording(topic, system, root):
+                prompt = "map_prerequisites@v1" if system == "synapse" else "map_baseline@v1"
+                rows.append(Row(topic, system, prompt, "pending", "pending", None))
+                continue
             fx = load_fixture(topic, system, root)
             rows.append(
                 Row(topic, fx.system, fx.prompt, fx.model, fx.recorded_on, score(ref, fx.map))
             )
     return rows
+
+
+def headline(rows: list[Row]) -> str:
+    """Synapse against the baseline on essential recall, over the topics recorded for both."""
+    by_topic: dict[str, dict[str, Row]] = {}
+    for r in rows:
+        by_topic.setdefault(r.topic, {})[r.system] = r
+    both = [
+        (t, pair["synapse"], pair["baseline"])
+        for t, pair in by_topic.items()
+        if pair["synapse"].scores is not None and pair["baseline"].scores is not None
+    ]
+    wins = [
+        t
+        for t, syn, base in both
+        if syn.scores is not None
+        and base.scores is not None
+        and syn.scores.essential_recall > base.scores.essential_recall
+    ]
+    return (
+        f"Synapse beats the baseline on essential recall for {len(wins)} of {len(both)} "
+        f"recorded topics ({len(TOPICS)} topics in all; the target is at least 5 of 6)."
+    )
 
 
 def render(rows: list[Row], *, mode: str, today: date) -> str:
@@ -94,13 +142,22 @@ def render(rows: list[Row], *, mode: str, today: date) -> str:
     ]
     for r in rows:
         s = r.scores
+        if s is None:
+            lines.append(
+                f"| {r.topic} | {r.system} | {r.prompt} | pending | pending | pending | pending "
+                "| pending | pending |"
+            )
+            continue
         lines.append(
             f"| {r.topic} | {r.system} | {r.prompt} | {r.model} | {r.date} | "
             f"{s.essential_recall:.2f} | {s.node_precision:.2f} | {s.order_correctness:.2f} | "
             f"{'yes' if s.acyclic else 'NO'} |"
         )
-    lines += ["", "## Missing essential concepts", ""]
+    lines += ["", headline(rows), "", "## Missing essential concepts", ""]
     for r in rows:
+        if r.scores is None:
+            lines.append(f"- {r.topic} / {r.system}: pending (no recording)")
+            continue
         missing = ", ".join(r.scores.missing_essential) or "none"
         lines.append(f"- {r.topic} / {r.system}: {missing}")
     return "\n".join(lines) + "\n"
@@ -216,7 +273,9 @@ def main(argv: list[str] | None = None) -> int:
     sys.stdout.write(report)
     if args.out:
         args.out.write_text(report, encoding="utf-8")
-    broken = any(not r.scores.acyclic for r in rows) or any(p.problems for p in problems)
+    broken = any(r.scores is not None and not r.scores.acyclic for r in rows) or any(
+        p.problems for p in problems
+    )
     return 1 if broken else 0
 
 
