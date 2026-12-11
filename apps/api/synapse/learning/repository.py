@@ -450,6 +450,33 @@ _ACTIVITY: Final = text(
 )
 
 
+# The concepts (of :ids) on which the user has a passed answer of their own: a check, a review or
+# an explanation. Probe answers, inferred passes and self-reports are not in :kinds.
+_PROVEN: Final = text(
+    """
+    SELECT DISTINCT concept_id FROM evidence_events
+    WHERE user_id = :user_id AND passed AND kind = ANY(:kinds) AND concept_id = ANY(:ids)
+    """
+).bindparams(
+    bindparam("kinds", type_=ARRAY(Text)),
+    bindparam("ids", type_=ARRAY(PG_UUID(as_uuid=True))),
+)
+OWN_PASS_KINDS: Final = ("check_answer", "review", "explain_back")
+
+
+async def proven_ids(
+    session: AsyncSession, user_id: UUID, concept_ids: Collection[UUID]
+) -> set[UUID]:
+    """The stored concept ids among `concept_ids` with a passed own-answer event of the user."""
+    if not concept_ids:
+        return set()
+    result = await session.execute(
+        _PROVEN,
+        {"user_id": user_id, "kinds": list(OWN_PASS_KINDS), "ids": list(concept_ids)},
+    )
+    return {row.concept_id for row in result}
+
+
 async def activity(session: AsyncSession, user_id: UUID) -> dict[UUID, datetime]:
     """When each concept the user has evidence on last got an event (stored ids, not resolved)."""
     result = await session.execute(_ACTIVITY, {"user_id": user_id})
