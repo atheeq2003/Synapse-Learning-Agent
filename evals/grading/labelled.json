@@ -1,0 +1,230 @@
+{
+  "method": "Six answers per rubric, written by the author in plain learner wording (some right, some wrong, some partly right). Each key point is labelled covered or missed by hand, from the rubric text alone. The labels were made by one person and have not been checked by a second labeller; treat agreement as a measure of the grader against these labels, not as a claim of human agreement.",
+  "rubrics": [
+    {
+      "rubric_id": "attention-basics",
+      "concept": "Attention",
+      "stem": "Explain attention: what it computes and why it helps a model pick out relevant inputs.",
+      "key_points": [
+        {
+          "key_point_id": "attn_weights",
+          "text": "Attention scores each input against a query and turns the scores into weights that sum to one."
+        },
+        {
+          "key_point_id": "attn_weighted_sum",
+          "text": "The output is a weighted sum of the values, so inputs with higher weight contribute more."
+        },
+        {
+          "key_point_id": "attn_direct",
+          "text": "It lets the model look at any position directly instead of passing everything through a fixed-size state."
+        }
+      ],
+      "answers": [
+        {
+          "id": "a1",
+          "text": "Attention compares a query with each key to get scores, applies softmax so the weights sum to one, and returns a weighted sum of the values.",
+          "labels": {
+            "attn_weights": "covered",
+            "attn_weighted_sum": "covered",
+            "attn_direct": "missed"
+          }
+        },
+        {
+          "id": "a2",
+          "text": "Attention lets the model focus on the parts of the input that matter, looking at any position directly.",
+          "labels": {
+            "attn_weights": "missed",
+            "attn_weighted_sum": "missed",
+            "attn_direct": "covered"
+          }
+        },
+        {
+          "id": "a3",
+          "text": "Attention is a way to average all inputs equally.",
+          "labels": {
+            "attn_weights": "missed",
+            "attn_weighted_sum": "missed",
+            "attn_direct": "missed"
+          }
+        },
+        {
+          "id": "a4",
+          "text": "The model computes dot products between the query and every key, normalises them with softmax into weights, then sums the values using those weights. Because every position is compared directly, long-range links are not lost.",
+          "labels": {
+            "attn_weights": "covered",
+            "attn_weighted_sum": "covered",
+            "attn_direct": "covered"
+          }
+        },
+        {
+          "id": "a5",
+          "text": "Attention is the softmax of scores, which gives each input a weight; the output adds up the values by weight.",
+          "labels": {
+            "attn_weights": "covered",
+            "attn_weighted_sum": "covered",
+            "attn_direct": "missed"
+          }
+        },
+        {
+          "id": "a6",
+          "text": "Attention uses the hidden state from the previous step to choose what to remember.",
+          "labels": {
+            "attn_weights": "missed",
+            "attn_weighted_sum": "missed",
+            "attn_direct": "missed"
+          }
+        }
+      ]
+    },
+    {
+      "rubric_id": "compound-interest",
+      "concept": "Compound interest",
+      "stem": "Explain compound interest and why it matters for saving early.",
+      "key_points": [
+        {
+          "key_point_id": "ci_interest_on_interest",
+          "text": "Interest is earned on earlier interest as well as on the original amount."
+        },
+        {
+          "key_point_id": "ci_time",
+          "text": "Growth accelerates over time, so starting earlier gives a larger balance for the same contributions."
+        },
+        {
+          "key_point_id": "ci_fees",
+          "text": "Fees and costs compound against the investor in the same way returns compound for them."
+        }
+      ],
+      "answers": [
+        {
+          "id": "c1",
+          "text": "Interest is added to the balance and then earns interest itself, so the balance grows faster each year. Starting early means more years for this to happen.",
+          "labels": {
+            "ci_interest_on_interest": "covered",
+            "ci_time": "covered",
+            "ci_fees": "missed"
+          }
+        },
+        {
+          "id": "c2",
+          "text": "Compound interest is when you earn interest on your original savings only.",
+          "labels": {
+            "ci_interest_on_interest": "missed",
+            "ci_time": "missed",
+            "ci_fees": "missed"
+          }
+        },
+        {
+          "id": "c3",
+          "text": "Your money grows because interest gets interest, and over decades a small fee can cost a lot of growth, the same way returns build up.",
+          "labels": {
+            "ci_interest_on_interest": "covered",
+            "ci_time": "missed",
+            "ci_fees": "covered"
+          }
+        },
+        {
+          "id": "c4",
+          "text": "Interest on interest means the balance snowballs. Waiting a decade to begin can cost more than a larger monthly amount later.",
+          "labels": {
+            "ci_interest_on_interest": "covered",
+            "ci_time": "covered",
+            "ci_fees": "missed"
+          }
+        },
+        {
+          "id": "c5",
+          "text": "It is simple interest applied twice a year.",
+          "labels": {
+            "ci_interest_on_interest": "missed",
+            "ci_time": "missed",
+            "ci_fees": "missed"
+          }
+        },
+        {
+          "id": "c6",
+          "text": "Each year's interest is paid on the total including past interest, which makes long periods matter a lot. Fees also come out of that total each year and compound too.",
+          "labels": {
+            "ci_interest_on_interest": "covered",
+            "ci_time": "covered",
+            "ci_fees": "covered"
+          }
+        }
+      ]
+    },
+    {
+      "rubric_id": "intervals-fifth",
+      "concept": "Intervals",
+      "stem": "Name a perfect fifth above C and say how you counted it.",
+      "key_points": [
+        {
+          "key_point_id": "iv_number",
+          "text": "The interval number counts letter names from the lower note, both ends included."
+        },
+        {
+          "key_point_id": "iv_quality",
+          "text": "A perfect fifth spans seven semitones, so its quality comes from the semitone count."
+        },
+        {
+          "key_point_id": "iv_answer",
+          "text": "The answer is G, a perfect fifth above C."
+        }
+      ],
+      "answers": [
+        {
+          "id": "i1",
+          "text": "G. C, D, E, F, G is five letter names, so it is a fifth, and it is perfect because it has seven semitones.",
+          "labels": {
+            "iv_number": "covered",
+            "iv_quality": "covered",
+            "iv_answer": "covered"
+          }
+        },
+        {
+          "id": "i2",
+          "text": "G. It is five steps up, so a fifth.",
+          "labels": {
+            "iv_number": "covered",
+            "iv_quality": "missed",
+            "iv_answer": "covered"
+          }
+        },
+        {
+          "id": "i3",
+          "text": "F. Counting C to F gives four.",
+          "labels": {
+            "iv_number": "missed",
+            "iv_quality": "missed",
+            "iv_answer": "missed"
+          }
+        },
+        {
+          "id": "i4",
+          "text": "A fifth is seven semitones above C, which is G.",
+          "labels": {
+            "iv_number": "missed",
+            "iv_quality": "covered",
+            "iv_answer": "covered"
+          }
+        },
+        {
+          "id": "i5",
+          "text": "B. It is a major seventh from C.",
+          "labels": {
+            "iv_number": "missed",
+            "iv_quality": "missed",
+            "iv_answer": "missed"
+          }
+        },
+        {
+          "id": "i6",
+          "text": "G. Counting from C to G, both ends included, gives five letter names, and the span is seven semitones: a perfect fifth.",
+          "labels": {
+            "iv_number": "covered",
+            "iv_quality": "covered",
+            "iv_answer": "covered"
+          }
+        }
+      ]
+    }
+  ]
+}

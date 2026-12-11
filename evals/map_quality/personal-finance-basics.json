@@ -1,0 +1,284 @@
+{
+  "topic": "Personal finance basics",
+  "frozen_on": "2026-12-11",
+  "sources": [
+    {
+      "url": "https://globalyouth.wharton.upenn.edu/wp-content/uploads/2021/01/2021.01.1-FNCE-002-personal-finance.pdf",
+      "note": "Wharton FNCE 002 personal finance syllabus: budgeting with a zero-based budget"
+    },
+    {
+      "url": "https://learn.saylor.org/mod/page/view.php?id=84492",
+      "note": "Saylor PRDV011 financial literacy course page: personal money management, financial planning, investment strategies"
+    }
+  ],
+  "method": "Concepts and order were chosen by hand from the outlines of the three sources above (only outlines and search snippets were read) and written in original wording. Essential = appears in all or nearly all outlines and a learner cannot make sense of later money decisions without it; acceptable = appears in some and is a reasonable extra.",
+  "concepts": [
+    {
+      "id": "personal-finance",
+      "name": "Personal finance",
+      "aliases": [
+        "personal finance basics",
+        "personal money management"
+      ],
+      "label": "essential",
+      "root": true
+    },
+    {
+      "id": "cash-flow",
+      "name": "Cash flow",
+      "aliases": [
+        "income and expenses",
+        "cash flow management"
+      ],
+      "label": "essential"
+    },
+    {
+      "id": "tracking",
+      "name": "Tracking spending",
+      "aliases": [
+        "expense tracking",
+        "spending tracking"
+      ],
+      "label": "essential"
+    },
+    {
+      "id": "budget",
+      "name": "Budgeting",
+      "aliases": [
+        "budget",
+        "zero-based budgeting"
+      ],
+      "label": "essential"
+    },
+    {
+      "id": "emergency-fund",
+      "name": "Emergency fund",
+      "aliases": [
+        "emergency savings"
+      ],
+      "label": "essential"
+    },
+    {
+      "id": "interest",
+      "name": "Interest",
+      "aliases": [
+        "interest rate"
+      ],
+      "label": "essential"
+    },
+    {
+      "id": "compound-interest",
+      "name": "Compound interest",
+      "aliases": [
+        "compounding"
+      ],
+      "label": "essential"
+    },
+    {
+      "id": "inflation",
+      "name": "Inflation",
+      "aliases": [
+        "purchasing power"
+      ],
+      "label": "acceptable"
+    },
+    {
+      "id": "credit",
+      "name": "Credit",
+      "aliases": [
+        "borrowing",
+        "credit accounts"
+      ],
+      "label": "essential"
+    },
+    {
+      "id": "credit-score",
+      "name": "Credit score",
+      "aliases": [
+        "credit scores",
+        "credit report"
+      ],
+      "label": "essential"
+    },
+    {
+      "id": "debt",
+      "name": "Debt",
+      "aliases": [
+        "loans",
+        "debts"
+      ],
+      "label": "essential"
+    },
+    {
+      "id": "debt-repayment",
+      "name": "Debt repayment strategies",
+      "aliases": [
+        "debt avalanche",
+        "debt snowball"
+      ],
+      "label": "acceptable"
+    },
+    {
+      "id": "fees",
+      "name": "Fees",
+      "aliases": [
+        "investment fees"
+      ],
+      "label": "acceptable"
+    },
+    {
+      "id": "investing",
+      "name": "Investing",
+      "aliases": [
+        "investment",
+        "investing basics"
+      ],
+      "label": "essential"
+    },
+    {
+      "id": "risk-return",
+      "name": "Risk and return",
+      "aliases": [
+        "risk versus return",
+        "risk tolerance"
+      ],
+      "label": "essential"
+    },
+    {
+      "id": "diversification",
+      "name": "Diversification",
+      "aliases": [
+        "diversify"
+      ],
+      "label": "essential"
+    },
+    {
+      "id": "mutual-funds",
+      "name": "Mutual funds and ETFs",
+      "aliases": [
+        "mutual fund",
+        "exchange-traded fund"
+      ],
+      "label": "acceptable"
+    },
+    {
+      "id": "index-funds",
+      "name": "Index funds",
+      "aliases": [
+        "index fund",
+        "passive investing"
+      ],
+      "label": "essential"
+    },
+    {
+      "id": "retirement",
+      "name": "Retirement accounts",
+      "aliases": [
+        "retirement savings"
+      ],
+      "label": "acceptable"
+    }
+  ],
+  "edges": [
+    [
+      "cash-flow",
+      "budget"
+    ],
+    [
+      "tracking",
+      "budget"
+    ],
+    [
+      "budget",
+      "emergency-fund"
+    ],
+    [
+      "interest",
+      "compound-interest"
+    ],
+    [
+      "interest",
+      "credit"
+    ],
+    [
+      "interest",
+      "debt"
+    ],
+    [
+      "credit",
+      "credit-score"
+    ],
+    [
+      "credit",
+      "debt"
+    ],
+    [
+      "debt",
+      "debt-repayment"
+    ],
+    [
+      "compound-interest",
+      "investing"
+    ],
+    [
+      "emergency-fund",
+      "investing"
+    ],
+    [
+      "inflation",
+      "investing"
+    ],
+    [
+      "investing",
+      "risk-return"
+    ],
+    [
+      "risk-return",
+      "diversification"
+    ],
+    [
+      "investing",
+      "mutual-funds"
+    ],
+    [
+      "mutual-funds",
+      "index-funds"
+    ],
+    [
+      "diversification",
+      "index-funds"
+    ],
+    [
+      "fees",
+      "index-funds"
+    ],
+    [
+      "investing",
+      "retirement"
+    ],
+    [
+      "credit-score",
+      "personal-finance"
+    ],
+    [
+      "debt-repayment",
+      "personal-finance"
+    ],
+    [
+      "index-funds",
+      "personal-finance"
+    ],
+    [
+      "retirement",
+      "personal-finance"
+    ],
+    [
+      "fees",
+      "personal-finance"
+    ],
+    [
+      "inflation",
+      "personal-finance"
+    ]
+  ]
+}

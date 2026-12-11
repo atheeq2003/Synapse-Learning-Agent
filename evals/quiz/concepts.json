@@ -1,0 +1,20 @@
+{
+  "method": "Three concepts, one per new topic, with the description the question generator is given.",
+  "concepts": [
+    {
+      "topic": "transformers",
+      "concept": "Attention",
+      "description": "Scoring each input against a query, turning the scores into weights, and taking a weighted sum of the values."
+    },
+    {
+      "topic": "personal-finance-basics",
+      "concept": "Compound interest",
+      "description": "Interest earned on earlier interest, so a balance grows faster the longer it is left to grow."
+    },
+    {
+      "topic": "music-theory",
+      "concept": "Intervals",
+      "description": "The distance between two pitches, named by its letter-name count and its size in semitones."
+    }
+  ]
+}
