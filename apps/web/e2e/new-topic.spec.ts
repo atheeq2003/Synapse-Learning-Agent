@@ -15,7 +15,7 @@ async function signedIn(page: Page) {
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^(Dashboard|What do you want to learn\?)$/ })).toBeVisible();
 }
 
 const SENSES = {
@@ -98,10 +98,9 @@ test("Skip saves no answers and opens the map", async ({ page }) => {
     route.fulfill({ json: RESOLVED }),
   );
 
-  await page.getByRole("button", { name: "New topic" }).first().click();
+  await page.getByLabel("Topic", { exact: true }).fill("transformers");
+  await page.getByRole("button", { name: "Start" }).click();
   const dialog = page.getByRole("dialog", { name: "New topic" });
-  await dialog.getByLabel("Topic").fill("transformers");
-  await dialog.getByLabel("Topic").press("Enter");
   await dialog.getByRole("button", { name: "Skip" }).click();
 
   await expect(page).toHaveURL(new RegExp(`/topics/${SENSES.topic_id}$`));
@@ -124,10 +123,9 @@ test("a refused topic shows the policy link and no retry", async ({ page }) => {
       },
     }),
   );
-  await page.getByRole("button", { name: "New topic" }).first().click();
+  await page.getByLabel("Topic", { exact: true }).fill("something");
+  await page.getByRole("button", { name: "Start" }).click();
   const dialog = page.getByRole("dialog", { name: "New topic" });
-  await dialog.getByLabel("Topic").fill("something");
-  await dialog.getByLabel("Topic").press("Enter");
   await expect(
     dialog.getByText("Synapse can't build a map for this topic."),
   ).toBeVisible();
@@ -153,6 +151,6 @@ test("Escape closes the dialog without creating a topic", async ({ page }) => {
   await page.keyboard.press("Escape");
 
   await expect(dialog).toBeHidden();
-  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^(Dashboard|What do you want to learn\?)$/ })).toBeVisible();
   expect(created).toBe(0);
 });
