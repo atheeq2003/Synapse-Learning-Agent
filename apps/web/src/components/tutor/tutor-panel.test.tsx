@@ -2,7 +2,13 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-const fake = vi.hoisted(() => ({ openThread: vi.fn(), getThread: vi.fn(), sendMessage: vi.fn() }));
+const fake = vi.hoisted(() => ({
+  openThread: vi.fn(),
+  getThread: vi.fn(),
+  sendMessage: vi.fn(),
+  // No refresh is offered unless a test says so.
+  refreshOffer: vi.fn(() => Promise.resolve({ ok: true, data: { offer: null } })),
+}));
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
   api: () => fake,
