@@ -19,6 +19,7 @@ from synapse.platform.jobs import (
     MAP_BUILD_TASK,
     PURGE_TRACES_TASK,
     QUESTION_FILL_TASK,
+    REMINDER_TASK,
     REQUEST_ID,
     RESET_TASK,
     SWEEP_TASK,
@@ -158,6 +159,18 @@ def register(app: Celery) -> None:
             return await resources.purge(datetime.now(UTC))
 
         return runtime.run(work()).requested
+
+    # Hourly, from Beat. No retry here: the reminder rows say what was sent, and the next hour runs
+    # the sweep again for whoever is still due.
+    @app.task(shared=False, name=REMINDER_TASK)
+    def send_reminders() -> int:
+        runtime = get_runtime()
+
+        async def work() -> int:
+            resources = await runtime.resources()
+            return await resources.remind(datetime.now(UTC))
+
+        return runtime.run(work())
 
     @app.task(shared=False, name=SWEEP_TASK, **RETRY)
     def sweep() -> int:

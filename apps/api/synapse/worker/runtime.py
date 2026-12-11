@@ -25,6 +25,7 @@ from synapse.byo_keys.cipher import cipher_from_settings
 from synapse.byo_keys.port import learner_keys_for
 from synapse.graph.mapbuild import MapBuilder, sweep_expired
 from synapse.graph.service import ConceptWriter
+from synapse.learning import reminders
 from synapse.learning.grading import sweep_pending
 from synapse.learning.questionfill import QuestionFiller, after_map_commit, sweep_expired_fills
 from synapse.memory import export as exports
@@ -33,6 +34,7 @@ from synapse.memory import reset as resets
 from synapse.memory import service as memory
 from synapse.memory.storage import ObjectStore, build_store
 from synapse.platform.db import ContentDatabase, Database, MaintDatabase, SchedDatabase
+from synapse.platform.email import Mailer, ResendMailer
 from synapse.platform.embedder import FastEmbedder
 from synapse.platform.jobs import (
     DEFAULT_QUEUE,
@@ -81,6 +83,7 @@ class Resources:
     export: Callable[[UUID, datetime], Awaitable[exports.Attempt]]
     reset: Callable[[UUID, datetime], Awaitable[resets.Attempt]]
     purge: Callable[[datetime], Awaitable[PurgeReport]]
+    remind: Callable[[datetime], Awaitable[int]]
     close: Callable[[], Coroutine[Any, Any, None]]
 
 
@@ -334,15 +337,46 @@ class Runtime:
                 calls_per_minute=settings.langfuse_purge_calls_per_minute,
             )
 
+        # Reminder emails (hourly): the mailer and the links exist only when reminders are on.
+        remind_mailer: Mailer | None = None
+        if settings.flags().reminders and settings.resend_api_key is not None:
+            remind_mailer = ResendMailer(
+                settings.resend_api_key.get_secret_value(), settings.email_from or ""
+            )
+        reminder_secret = settings.reminder_link_secret
+
+        async def remind(now: datetime) -> int:
+            if remind_mailer is None or reminder_secret is None or settings.web_base_url is None:
+                return 0
+            return await reminders.sweep(
+                sched_db=sched_db,
+                database=database,
+                mailer=remind_mailer,
+                web_base_url=settings.web_base_url,
+                secret=reminder_secret.get_secret_value().encode(),
+                now=now,
+            )
+
         async def close() -> None:
             await gateway.flush()
             await redis.aclose()
             publisher.close()
+            if remind_mailer is not None:
+                await remind_mailer.aclose()
             for db in (database, content_db, sched_db, maint_db):
                 await db.dispose()
 
         return Resources(
-            builder, filler, sweep, delete, extract, run_export, run_reset, purge_traces, close
+            builder,
+            filler,
+            sweep,
+            delete,
+            extract,
+            run_export,
+            run_reset,
+            purge_traces,
+            remind,
+            close,
         )
 
     def shutdown(self) -> None:
