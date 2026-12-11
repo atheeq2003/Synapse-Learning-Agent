@@ -6,7 +6,9 @@ from datetime import datetime
 from typing import Final, Literal
 from uuid import UUID
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 _FIND_THREAD: Final = text(
@@ -214,6 +216,29 @@ async def turns_between(
         {"thread_id": thread_id, "user_id": user_id, "after_seq": after_seq, "upto_seq": upto_seq},
     )
     return [(row.role, row.content) for row in result]
+
+
+# Finished tutor replies in the user's threads on any of :ids, oldest first. A thread may sit on an
+# id merged into another concept since, so the caller passes every id the concept goes by.
+_ANCHOR_REPLIES: Final = text(
+    """
+    SELECT t.concept_id, m.id AS message_id FROM tutor_threads t
+    JOIN messages m ON m.thread_id = t.id AND m.user_id = t.user_id
+    WHERE t.user_id = :user_id AND t.concept_id = ANY(:ids)
+        AND m.role = 'assistant' AND m.status = 'complete'
+    ORDER BY m.seq
+    """
+).bindparams(bindparam("ids", type_=ARRAY(PG_UUID(as_uuid=True))))
+
+
+async def anchor_replies(
+    session: AsyncSession, user_id: UUID, concept_ids: list[UUID]
+) -> list[tuple[UUID, UUID]]:
+    """`(thread's concept id, finished tutor reply id)` pairs, oldest reply first."""
+    if not concept_ids:
+        return []
+    result = await session.execute(_ANCHOR_REPLIES, {"user_id": user_id, "ids": concept_ids})
+    return [(row.concept_id, row.message_id) for row in result]
 
 
 async def messages(session: AsyncSession, user_id: UUID, thread_id: UUID) -> list[MessageRow]:

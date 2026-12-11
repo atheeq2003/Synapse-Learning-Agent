@@ -1,0 +1,15 @@
+# Relate anchors: which familiar concept the tutor may build a new explanation on.
+#
+# The finder scores each candidate by the cosine similarity of its embedding to the new concept's.
+# A candidate must reach `similarity_threshold` to be used. The learner must have at least
+# `min_learned` concepts in the Learned state before any anchor is returned.
+config_version: 1
+
+# Cosine similarity a candidate must reach (0 to 1). Edge candidates are scored the same way.
+similarity_threshold: 0.70
+
+# How many nearest concepts by embedding are gathered, on top of the graph neighbours.
+embedding_neighbours: 10
+
+# Concepts in the Learned state a learner needs before any anchor is returned.
+min_learned: 3
