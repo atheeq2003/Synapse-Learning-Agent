@@ -17,6 +17,7 @@ const fake = vi.hoisted(() => ({
   instance: vi.fn(),
   status: vi.fn(),
   reviewSummary: vi.fn(),
+  dashboard: vi.fn(),
   me: vi.fn(),
   signIn: vi.fn(),
   signUp: vi.fn(),
@@ -64,6 +65,27 @@ beforeEach(() => {
   vi.resetAllMocks();
   // The app rail asks for the review count on every page.
   fake.reviewSummary.mockResolvedValue({ ok: true, data: { due: 0, next_due_at: null } });
+  // The home page has a topic, so it shows the dashboard rather than the first-visit prompt.
+  fake.dashboard.mockResolvedValue({
+    ok: true,
+    data: {
+      due_reviews: 0,
+      next_review_at: null,
+      next_steps: [],
+      topics: [
+        {
+          topic_id: "11111111-1111-4111-8111-111111111111",
+          concept_id: "22222222-2222-4222-8222-222222222222",
+          name: "Calculus",
+          created_at: "2026-12-05T10:00:00Z",
+          map_ready: false,
+          counts: { learned: 0, fading: 0, learning: 0, unknown: 0, total: 0 },
+        },
+      ],
+      graph: [],
+      pending_grades: [],
+    },
+  });
   nav.params = new URLSearchParams();
   nav.path = "/";
   fake.instance.mockResolvedValue(instance());
