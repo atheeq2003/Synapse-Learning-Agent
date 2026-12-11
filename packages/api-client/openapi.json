@@ -2014,6 +2014,77 @@
         "title": "RatingRequest",
         "type": "object"
       },
+      "RemindersOut": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "hour": {
+            "description": "The local hour (0 to 23) a reminder may go out.",
+            "maximum": 23.0,
+            "minimum": 0.0,
+            "title": "Hour",
+            "type": "integer"
+          },
+          "timezone": {
+            "description": "The IANA zone the local day and hour are taken in.",
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "hour",
+          "timezone"
+        ],
+        "title": "RemindersOut",
+        "type": "object"
+      },
+      "RemindersPatch": {
+        "description": "Send the fields to change; leave the others out.",
+        "properties": {
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "hour": {
+            "anyOf": [
+              {
+                "maximum": 23.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hour"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          }
+        },
+        "title": "RemindersPatch",
+        "type": "object"
+      },
       "ResetRequest": {
         "description": "`confirm` is the word `delete`, as the learner typed it. The `idempotency_key` makes a\nretry safe: the same key returns the first reset and writes nothing.",
         "properties": {
@@ -2944,6 +3015,21 @@
           }
         ],
         "title": "TutorStreamEvent"
+      },
+      "UnsubscribeRequest": {
+        "properties": {
+          "token": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "UnsubscribeRequest",
+        "type": "object"
       },
       "Usage": {
         "description": "Whole micro-USD (1_000_000 = $1). `limit_micro_usd` is null when this instance runs no\nbudgets (self-host), and then `used_micro_usd` is 0.",
@@ -5193,6 +5279,134 @@
           }
         ],
         "summary": "Post Quick Check Answer",
+        "x-synapse-effects": [
+          "write"
+        ]
+      }
+    },
+    "/v1/reminders": {
+      "get": {
+        "description": "The learner's reminder settings. Nothing is written.",
+        "operationId": "get_reminders",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemindersOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Reminders",
+        "x-synapse-effects": [
+          "read"
+        ]
+      },
+      "patch": {
+        "description": "Save the fields sent. 422 `reminder_settings_invalid` for a zone the runtime does not know.\nNeeds the `X-Synapse-CSRF` header.",
+        "operationId": "patch_reminders",
+        "parameters": [
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemindersPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemindersOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Patch Reminders",
+        "x-synapse-effects": [
+          "write"
+        ]
+      }
+    },
+    "/v1/reminders/unsubscribe": {
+      "post": {
+        "description": "Turn reminders off for the learner the signed token names. No sign-in and no CSRF header:\nthe token is the proof. 400 `reminder_link_invalid` for a token this instance did not make.",
+        "operationId": "unsubscribe",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnsubscribeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "summary": "Unsubscribe",
         "x-synapse-effects": [
           "write"
         ]

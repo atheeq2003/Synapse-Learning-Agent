@@ -782,6 +782,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/reminders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Reminders
+         * @description The learner's reminder settings. Nothing is written.
+         */
+        get: operations["get_reminders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Patch Reminders
+         * @description Save the fields sent. 422 `reminder_settings_invalid` for a zone the runtime does not know.
+         *     Needs the `X-Synapse-CSRF` header.
+         */
+        patch: operations["patch_reminders"];
+        trace?: never;
+    };
+    "/v1/reminders/unsubscribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unsubscribe
+         * @description Turn reminders off for the learner the signed token names. No sign-in and no CSRF header:
+         *     the token is the proof. 400 `reminder_link_invalid` for a token this instance did not make.
+         */
+        post: operations["unsubscribe"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/reviews": {
         parameters: {
             query?: never;
@@ -2168,6 +2214,33 @@ export interface components {
              */
             rating: "helpful" | "not_helpful";
         };
+        /** RemindersOut */
+        RemindersOut: {
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Hour
+             * @description The local hour (0 to 23) a reminder may go out.
+             */
+            hour: number;
+            /**
+             * Timezone
+             * @description The IANA zone the local day and hour are taken in.
+             */
+            timezone: string;
+        };
+        /**
+         * RemindersPatch
+         * @description Send the fields to change; leave the others out.
+         */
+        RemindersPatch: {
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Hour */
+            hour?: number | null;
+            /** Timezone */
+            timezone?: string | null;
+        };
         /**
          * ResetRequest
          * @description `confirm` is the word `delete`, as the learner typed it. The `idempotency_key` makes a
@@ -2573,6 +2646,11 @@ export interface components {
          * @description The JSON of one `data:` line of a tutor reply stream; `type` says which.
          */
         TutorStreamEvent: components["schemas"]["MsgStart"] | components["schemas"]["MsgDelta"] | components["schemas"]["MsgDone"] | components["schemas"]["MsgError"];
+        /** UnsubscribeRequest */
+        UnsubscribeRequest: {
+            /** Token */
+            token: string;
+        };
         /**
          * Usage
          * @description Whole micro-USD (1_000_000 = $1). `limit_micro_usd` is null when this instance runs no
@@ -3937,6 +4015,102 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["QuickCheckAnswerOut"];
                 };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_reminders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemindersOut"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    patch_reminders: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The value of the `synapse_csrf` cookie. */
+                "X-Synapse-CSRF": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemindersPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemindersOut"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    unsubscribe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnsubscribeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Problem (RFC 9457 problem+json) */
             default: {
