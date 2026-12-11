@@ -29,7 +29,7 @@ from synapse.platform.llm.errors import LlmOutputInvalid, LlmProviderError
 from synapse.platform.llm.gateway import LlmGateway, LlmResult, StreamPiece
 from synapse.platform.telemetry.metrics import record_first_token
 from synapse.tutor import service
-from synapse.tutor.core.events import MsgDelta, MsgDone, MsgError, MsgStart, frame
+from synapse.tutor.core.events import MsgDelta, MsgDone, MsgError, MsgRelate, MsgStart, frame
 
 log = structlog.get_logger("synapse.tutor")
 
@@ -154,6 +154,14 @@ class ReplyStream:
                     learner_message_id=reply.learner_message_id,
                 )
             )
+            if reply.relate is not None:
+                yield frame(
+                    MsgRelate(
+                        message_id=reply.message_id,
+                        anchor_concept_id=reply.relate.concept_id,
+                        anchor_message_id=reply.relate.message_id,
+                    )
+                )
             if self._error is None and self._pieces is not None:
                 try:
                     async with aclosing(self._pieces):

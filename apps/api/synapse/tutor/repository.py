@@ -52,7 +52,8 @@ _TURNS_BETWEEN: Final = text(
 )
 _MESSAGES: Final = text(
     """
-    SELECT id, role, content, status, error_code, reply_to_id, created_at FROM messages
+    SELECT id, role, content, status, error_code, reply_to_id, created_at,
+        relate_concept_id, relate_message_id FROM messages
     WHERE thread_id = :thread_id AND user_id = :user_id ORDER BY seq
     """
 )
@@ -85,12 +86,19 @@ _HISTORY: Final = text(
 )
 _RATABLE: Final = text(
     """
-    SELECT m.thread_id, t.concept_id, m.role, m.status, m.content
+    SELECT m.thread_id, t.concept_id, m.role, m.status, m.content,
+        m.relate_concept_id, m.relate_message_id
     FROM messages m JOIN tutor_threads t ON t.id = m.thread_id
     WHERE m.id = :id AND m.user_id = :user_id AND t.user_id = :user_id
     """
 )
 _SEQ_OF: Final = text("SELECT seq FROM messages WHERE id = :id AND user_id = :user_id")
+_SET_RELATE: Final = text(
+    """
+    UPDATE messages SET relate_concept_id = :concept_id, relate_message_id = :message_id
+    WHERE id = :id AND user_id = :user_id
+    """
+)
 _RESTART: Final = text(
     """
     UPDATE messages SET content = '', status = 'streaming', error_code = NULL, updated_at = :now
@@ -133,6 +141,8 @@ class MessageRow:
     error_code: str | None
     reply_to_id: UUID | None
     created_at: datetime
+    relate_concept_id: UUID | None  # the familiar concept the reply callout names, if any
+    relate_message_id: UUID | None  # the learner's message it was learned in
 
 
 async def find_thread(
@@ -310,6 +320,26 @@ async def history(
     return [(row.id, row.role, row.content) for row in reversed(result.all())]
 
 
+async def set_relate(
+    session: AsyncSession,
+    user_id: UUID,
+    message_id: UUID,
+    *,
+    concept_id: UUID | None,
+    source_message_id: UUID | None,
+) -> None:
+    """The relate callout of an assistant message (both ids, or neither)."""
+    await session.execute(
+        _SET_RELATE,
+        {
+            "id": message_id,
+            "user_id": user_id,
+            "concept_id": concept_id,
+            "message_id": source_message_id,
+        },
+    )
+
+
 async def restart(session: AsyncSession, user_id: UUID, message_id: UUID, now: datetime) -> bool:
     result = await session.execute(_RESTART, {"id": message_id, "user_id": user_id, "now": now})
     return bool(result.rowcount)  # type: ignore[attr-defined]
@@ -376,6 +406,7 @@ class Ratable:
     role: str
     status: str
     content: str
+    relate_concept_id: UUID | None
 
 
 async def ratable(session: AsyncSession, user_id: UUID, message_id: UUID) -> Ratable | None:
@@ -383,4 +414,6 @@ async def ratable(session: AsyncSession, user_id: UUID, message_id: UUID) -> Rat
     row = (await session.execute(_RATABLE, {"id": message_id, "user_id": user_id})).one_or_none()
     if row is None:
         return None
-    return Ratable(row.thread_id, row.concept_id, row.role, row.status, row.content)
+    # A callout whose learned message is gone is no callout: it cannot be rated.
+    relate = row.relate_concept_id if row.relate_message_id is not None else None
+    return Ratable(row.thread_id, row.concept_id, row.role, row.status, row.content, relate)
