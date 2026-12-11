@@ -237,6 +237,10 @@ test.describe("the list view, keyboard only", () => {
 });
 
 test.describe("the list view, axe", () => {
+  // Path chips fade in over a staggered delay. Without reduced motion axe can sample a chip
+  // mid-fade, and its partly transparent text reads as low contrast. Reduced motion checks the settled colors.
+  test.use({ reducedMotion: "reduce" });
+
   for (const scheme of ["light", "dark"] as const) {
     test(`has no axe violations in ${scheme} mode`, async ({ page }) => {
       await page.addInitScript((theme) => window.localStorage.setItem("synapse-theme", theme), scheme);
