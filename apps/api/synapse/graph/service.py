@@ -228,6 +228,42 @@ async def topic_map(session: AsyncSession, topic_id: UUID, user_id: UUID) -> Top
     return TopicMap(topic_id, root_id, nodes, edges, topic.shown_depth)
 
 
+async def topic_maps(
+    session: AsyncSession, topic_ids: Sequence[UUID], user_id: UUID
+) -> dict[UUID, TopicMap]:
+    """`topic_map` for many of the caller's topics in a fixed number of reads. A topic that is not
+    theirs, still waiting for a meaning, or has no stored map is left out."""
+    rows = await topics.get_many(session, list(dict.fromkeys(topic_ids)), user_id)
+    resolvable = [row for row in rows if row.concept_id is not None]
+    survivors = await resolve_many(
+        session, [row.concept_id for row in resolvable if row.concept_id]
+    )
+    base_maps = await builds.find_base_maps(session, list(set(survivors.values())))
+    map_of = {
+        row.id: base_maps[survivors[row.concept_id]]
+        for row in resolvable
+        if row.concept_id is not None and survivors[row.concept_id] in base_maps
+    }
+    if not map_of:
+        return {}
+    map_ids = list(dict.fromkeys(map_of.values()))
+    nodes = await builds.snapshot_nodes_of(session, map_ids)
+    edges = await builds.snapshot_edges_of(session, map_ids)
+    result: dict[UUID, TopicMap] = {}
+    for row in resolvable:
+        map_id = map_of.get(row.id)
+        if map_id is None or row.concept_id is None:
+            continue
+        held = nodes[map_id]
+        by_name = {n.name: n.id for n in held}
+        pairs = [
+            (by_name[a], by_name[b]) for a, b in edges[map_id] if a in by_name and b in by_name
+        ]
+        root_id = survivors[row.concept_id]
+        result[row.id] = TopicMap(row.id, root_id, held, pairs, row.shown_depth)
+    return result
+
+
 @dataclass(frozen=True, slots=True)
 class LearningPath:
     order: list[UUID]  # what is left to study, prerequisites first

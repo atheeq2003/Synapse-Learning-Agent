@@ -115,6 +115,25 @@ _SNAPSHOT_EDGES: Final = text(
     WHERE e.type = 'prerequisite_of' ORDER BY e.created_at, e.id
     """
 )
+_SNAPSHOT_NODES_OF: Final = text(
+    """
+    SELECT n.base_map_id, c.id, c.name, c.description, n.depth, n.position FROM base_map_nodes n
+    JOIN concepts c ON c.id = n.concept_id
+    WHERE n.base_map_id = ANY(:ids) ORDER BY n.base_map_id, n.position
+    """
+).bindparams(bindparam("ids", type_=ARRAY(PG_UUID(as_uuid=True))))
+# `_SNAPSHOT_EDGES` for many maps: only edges whose two ends are both on the same map.
+_SNAPSHOT_EDGES_OF: Final = text(
+    """
+    SELECT a.base_map_id, s.name AS src, d.name AS dst FROM edges e
+    JOIN base_map_nodes a ON a.concept_id = e.src_id
+    JOIN base_map_nodes b ON b.concept_id = e.dst_id AND b.base_map_id = a.base_map_id
+    JOIN concepts s ON s.id = e.src_id
+    JOIN concepts d ON d.id = e.dst_id
+    WHERE a.base_map_id = ANY(:ids) AND e.type = 'prerequisite_of'
+    ORDER BY a.base_map_id, e.created_at, e.id
+    """
+).bindparams(bindparam("ids", type_=ARRAY(PG_UUID(as_uuid=True))))
 _CONCEPT: Final = text("SELECT name FROM concepts WHERE id = :id")
 _ROOT: Final = text("SELECT root_concept_id FROM base_maps WHERE id = :id")
 _INSERT_MAP: Final = text(
@@ -176,6 +195,32 @@ async def base_map_root(session: AsyncSession, base_map_id: UUID) -> UUID | None
 async def snapshot_edges(session: AsyncSession, base_map_id: UUID) -> list[tuple[str, str]]:
     result = await session.execute(_SNAPSHOT_EDGES, {"id": base_map_id})
     return [(r.src, r.dst) for r in result]
+
+
+async def snapshot_nodes_of(
+    session: AsyncSession, base_map_ids: list[UUID]
+) -> dict[UUID, list[SnapshotNode]]:
+    """`snapshot_nodes` for many maps in one read, each map's nodes in map order."""
+    held: dict[UUID, list[SnapshotNode]] = {map_id: [] for map_id in base_map_ids}
+    if not base_map_ids:
+        return held
+    result = await session.execute(_SNAPSHOT_NODES_OF, {"ids": base_map_ids})
+    for r in result:
+        held[r.base_map_id].append(SnapshotNode(r.id, r.name, r.description, r.depth, r.position))
+    return held
+
+
+async def snapshot_edges_of(
+    session: AsyncSession, base_map_ids: list[UUID]
+) -> dict[UUID, list[tuple[str, str]]]:
+    """`snapshot_edges` for many maps in one read, each map's edges in order."""
+    held: dict[UUID, list[tuple[str, str]]] = {map_id: [] for map_id in base_map_ids}
+    if not base_map_ids:
+        return held
+    result = await session.execute(_SNAPSHOT_EDGES_OF, {"ids": base_map_ids})
+    for r in result:
+        held[r.base_map_id].append((r.src, r.dst))
+    return held
 
 
 async def find_base_map(session: AsyncSession, concept_id: UUID) -> UUID | None:
