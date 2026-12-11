@@ -1,17 +1,157 @@
 {
   "rnn": [
-    {"name": "knows neural networks and backpropagation", "known": ["nn-basics", "activation", "chain-rule", "loss", "backprop"]},
-    {"name": "knows only the chain rule", "known": ["chain-rule"]},
-    {"name": "knows the gradient problems but not what leads to them", "known": ["vanishing", "exploding"]}
+    {
+      "name": "knows neural networks and backpropagation",
+      "known": [
+        "nn-basics",
+        "activation",
+        "chain-rule",
+        "loss",
+        "backprop"
+      ]
+    },
+    {
+      "name": "knows only the chain rule",
+      "known": [
+        "chain-rule"
+      ]
+    },
+    {
+      "name": "knows the gradient problems but not what leads to them",
+      "known": [
+        "vanishing",
+        "exploding"
+      ]
+    }
   ],
   "gradient-descent": [
-    {"name": "knows calculus", "known": ["function", "derivative", "partial-derivative", "vector"]},
-    {"name": "knows the gradient step but not its setting", "known": ["gradient", "update-rule"]},
-    {"name": "knows convexity only", "known": ["convexity"]}
+    {
+      "name": "knows calculus",
+      "known": [
+        "function",
+        "derivative",
+        "partial-derivative",
+        "vector"
+      ]
+    },
+    {
+      "name": "knows the gradient step but not its setting",
+      "known": [
+        "gradient",
+        "update-rule"
+      ]
+    },
+    {
+      "name": "knows convexity only",
+      "known": [
+        "convexity"
+      ]
+    }
   ],
   "sql-joins": [
-    {"name": "knows basic queries", "known": ["table", "select", "where"]},
-    {"name": "knows keys", "known": ["primary-key", "foreign-key"]},
-    {"name": "knows inner join only", "known": ["inner"]}
+    {
+      "name": "knows basic queries",
+      "known": [
+        "table",
+        "select",
+        "where"
+      ]
+    },
+    {
+      "name": "knows keys",
+      "known": [
+        "primary-key",
+        "foreign-key"
+      ]
+    },
+    {
+      "name": "knows inner join only",
+      "known": [
+        "inner"
+      ]
+    }
+  ],
+  "transformers": [
+    {
+      "name": "knows softmax and dot-product attention",
+      "known": [
+        "softmax",
+        "dot-product",
+        "attention"
+      ]
+    },
+    {
+      "name": "knows recurrent networks and embeddings only",
+      "known": [
+        "neural-nets",
+        "rnn",
+        "embeddings"
+      ]
+    },
+    {
+      "name": "knows self-attention basics",
+      "known": [
+        "qkv",
+        "self-attn",
+        "attention"
+      ]
+    }
+  ],
+  "personal-finance-basics": [
+    {
+      "name": "knows budgeting and credit",
+      "known": [
+        "cash-flow",
+        "tracking",
+        "budget",
+        "credit",
+        "credit-score"
+      ]
+    },
+    {
+      "name": "knows compound interest",
+      "known": [
+        "interest",
+        "compound-interest"
+      ]
+    },
+    {
+      "name": "knows investing and index funds",
+      "known": [
+        "investing",
+        "mutual-funds",
+        "index-funds",
+        "risk-return"
+      ]
+    }
+  ],
+  "music-theory": [
+    {
+      "name": "knows notes, scales and intervals",
+      "known": [
+        "notation",
+        "pitch",
+        "scales",
+        "intervals"
+      ]
+    },
+    {
+      "name": "knows triads and key signatures",
+      "known": [
+        "key-signatures",
+        "triads",
+        "chord-inversions"
+      ]
+    },
+    {
+      "name": "knows Roman numerals",
+      "known": [
+        "diatonic",
+        "roman",
+        "triads",
+        "scales",
+        "key-signatures"
+      ]
+    }
   ]
 }

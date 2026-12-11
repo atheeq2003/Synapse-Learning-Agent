@@ -1,0 +1,279 @@
+{
+  "topic": "Transformers",
+  "frozen_on": "2026-12-11",
+  "sources": [
+    {
+      "url": "https://web.stanford.edu/class/archive/cs/cs224n/cs224n.1254/slides_w25/cs224n-2025-lecture08-transformers.pdf",
+      "note": "Stanford CS224N 2025 lecture 8 outline: embeddings and position embeddings, multi-head self-attention, the decoder"
+    },
+    {
+      "url": "https://pages.cs.wisc.edu/~fredsala/cs839/fall2025/slides/lecture3-transformers.pdf",
+      "note": "University of Wisconsin CS 839 fall 2025 outline: basic attention, multi-head attention and positional encodings, full encoder and decoder"
+    },
+    {
+      "url": "https://www.cs.cornell.edu/courses/cs4740/2025sp/lectures/Lec13.pdf",
+      "note": "Cornell CS 4740 spring 2025 lecture 13 outline: single-head and multi-head self-attention, position embeddings"
+    }
+  ],
+  "method": "Concepts and order were chosen by hand from the outlines of the three sources above (only outlines and search snippets were read) and written in original wording. Essential = appears in all or nearly all outlines and a learner cannot follow transformers without it; acceptable = appears in some and is a reasonable extra.",
+  "concepts": [
+    {
+      "id": "transformer",
+      "name": "Transformer",
+      "aliases": [
+        "transformer model",
+        "Transformer architecture"
+      ],
+      "label": "essential",
+      "root": true
+    },
+    {
+      "id": "neural-nets",
+      "name": "Neural network basics",
+      "aliases": [
+        "feedforward neural network",
+        "neural networks"
+      ],
+      "label": "essential"
+    },
+    {
+      "id": "embeddings",
+      "name": "Word embeddings",
+      "aliases": [
+        "embeddings",
+        "token embeddings"
+      ],
+      "label": "essential"
+    },
+    {
+      "id": "rnn",
+      "name": "Recurrent neural networks",
+      "aliases": [
+        "RNN",
+        "recurrent network"
+      ],
+      "label": "essential"
+    },
+    {
+      "id": "seq2seq",
+      "name": "Sequence-to-sequence model",
+      "aliases": [
+        "sequence to sequence",
+        "seq2seq"
+      ],
+      "label": "acceptable"
+    },
+    {
+      "id": "attention",
+      "name": "Attention",
+      "aliases": [
+        "attention mechanism"
+      ],
+      "label": "essential"
+    },
+    {
+      "id": "dot-product",
+      "name": "Dot-product similarity",
+      "aliases": [
+        "scaled dot-product",
+        "dot product"
+      ],
+      "label": "essential"
+    },
+    {
+      "id": "softmax",
+      "name": "Softmax",
+      "aliases": [
+        "softmax function"
+      ],
+      "label": "essential"
+    },
+    {
+      "id": "qkv",
+      "name": "Queries, keys and values",
+      "aliases": [
+        "query key value",
+        "QKV"
+      ],
+      "label": "essential"
+    },
+    {
+      "id": "self-attn",
+      "name": "Self-attention",
+      "aliases": [
+        "self attention",
+        "intra-attention"
+      ],
+      "label": "essential"
+    },
+    {
+      "id": "cross-attn",
+      "name": "Cross-attention",
+      "aliases": [
+        "encoder-decoder attention"
+      ],
+      "label": "acceptable"
+    },
+    {
+      "id": "masked",
+      "name": "Masked self-attention",
+      "aliases": [
+        "causal attention",
+        "causal masking"
+      ],
+      "label": "acceptable"
+    },
+    {
+      "id": "multi-head",
+      "name": "Multi-head attention",
+      "aliases": [
+        "multi-headed attention",
+        "multihead attention"
+      ],
+      "label": "essential"
+    },
+    {
+      "id": "pos-enc",
+      "name": "Positional encoding",
+      "aliases": [
+        "positional embeddings",
+        "position embeddings",
+        "sinusoidal encoding"
+      ],
+      "label": "essential"
+    },
+    {
+      "id": "layernorm",
+      "name": "Layer normalization",
+      "aliases": [
+        "layer norm"
+      ],
+      "label": "acceptable"
+    },
+    {
+      "id": "residual",
+      "name": "Residual connection",
+      "aliases": [
+        "skip connection",
+        "residual connections"
+      ],
+      "label": "acceptable"
+    },
+    {
+      "id": "feedforward",
+      "name": "Position-wise feed-forward layer",
+      "aliases": [
+        "feed-forward sublayer"
+      ],
+      "label": "acceptable"
+    },
+    {
+      "id": "encdec",
+      "name": "Encoder-decoder architecture",
+      "aliases": [
+        "encoder-decoder",
+        "encoder and decoder stacks"
+      ],
+      "label": "essential"
+    },
+    {
+      "id": "language-model",
+      "name": "Language modelling",
+      "aliases": [
+        "language model",
+        "next-token prediction"
+      ],
+      "label": "acceptable"
+    }
+  ],
+  "edges": [
+    [
+      "neural-nets",
+      "rnn"
+    ],
+    [
+      "rnn",
+      "seq2seq"
+    ],
+    [
+      "seq2seq",
+      "attention"
+    ],
+    [
+      "dot-product",
+      "attention"
+    ],
+    [
+      "softmax",
+      "attention"
+    ],
+    [
+      "attention",
+      "cross-attn"
+    ],
+    [
+      "qkv",
+      "self-attn"
+    ],
+    [
+      "attention",
+      "self-attn"
+    ],
+    [
+      "self-attn",
+      "multi-head"
+    ],
+    [
+      "self-attn",
+      "masked"
+    ],
+    [
+      "language-model",
+      "masked"
+    ],
+    [
+      "masked",
+      "encdec"
+    ],
+    [
+      "cross-attn",
+      "encdec"
+    ],
+    [
+      "seq2seq",
+      "encdec"
+    ],
+    [
+      "embeddings",
+      "pos-enc"
+    ],
+    [
+      "embeddings",
+      "rnn"
+    ],
+    [
+      "multi-head",
+      "transformer"
+    ],
+    [
+      "pos-enc",
+      "transformer"
+    ],
+    [
+      "layernorm",
+      "transformer"
+    ],
+    [
+      "residual",
+      "transformer"
+    ],
+    [
+      "feedforward",
+      "transformer"
+    ],
+    [
+      "encdec",
+      "transformer"
+    ]
+  ]
+}
