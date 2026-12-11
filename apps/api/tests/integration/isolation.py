@@ -220,6 +220,10 @@ def purge_concepts(api: Api, ids: list[UUID]) -> None:
     api.owner("DELETE FROM base_map_nodes WHERE concept_id = ANY(:ids)", ids=ids)
     api.owner("DELETE FROM base_maps WHERE root_concept_id = ANY(:ids)", ids=ids)
     api.owner("DELETE FROM concept_aliases WHERE old_id = ANY(:ids) OR new_id = ANY(:ids)", ids=ids)
+    api.owner(
+        "DELETE FROM relate_plans WHERE concept_id = ANY(:ids) OR anchor_concept_id = ANY(:ids)",
+        ids=ids,
+    )
     api.owner("DELETE FROM concepts WHERE id = ANY(:ids)", ids=ids)
     ids.clear()
 

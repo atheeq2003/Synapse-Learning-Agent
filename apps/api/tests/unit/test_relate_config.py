@@ -8,10 +8,14 @@ from synapse.tutor import config
 from synapse.tutor.config import RelateConfigError
 
 GOOD = {
-    "config_version": 1,
+    "config_version": 2,
     "similarity_threshold": 0.7,
     "embedding_neighbours": 10,
     "min_learned": 3,
+    "judge_threshold": 0.7,
+    "judge_retries": 2,
+    "recursion_limit": 25,
+    "lease_seconds": 300,
 }
 
 
@@ -33,6 +37,10 @@ def test_a_good_file_parses() -> None:
         {"embedding_neighbours": 0},
         {"min_learned": -1},
         {"unexpected": True},
+        {"judge_threshold": 1.5},
+        {"judge_retries": 3},
+        {"recursion_limit": 4},
+        {"lease_seconds": 10},
     ],
 )
 def test_a_bad_value_is_refused(change: dict[str, object]) -> None:

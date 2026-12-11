@@ -156,6 +156,16 @@ def seed(api: Api, user: User) -> None:
         u=uid,
         c=concept,
     )
+    # A finished relate plan, plain: it names only the concept (no anchor, no message).
+    api.owner(
+        "INSERT INTO relate_plans (id, user_id, concept_id, graph_version, config_version, status,"
+        " kind, reason, attempts, prompt_versions, created_at, updated_at)"
+        " VALUES (:id, :u, :c, 1, 1, 'done', 'plain', 'no_candidates', 1, '{}'::jsonb,"
+        " now(), now())",
+        id=uuid4(),
+        u=uid,
+        c=concept,
+    )
     for role in ("user", "assistant"):
         message = uuid4()
         api.owner(

@@ -1,7 +1,8 @@
 """Fixture LLM answers and fake embeddings for the topic routes, put on a running test app."""
 
-import itertools
+import hashlib
 import json
+import math
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -47,27 +48,28 @@ class RecordingAdapter(FixtureAdapter):
         return await super().complete(request)
 
 
-# One counter for the whole run: concepts left by earlier tests never share an axis with new ones.
-_AXES = itertools.count()
+def _unit_vector(text: str) -> list[float]:
+    """A deterministic unit vector derived from the text. Two different texts land about 0 apart
+    (random directions in EMBEDDING_DIM dimensions), far below the similarity threshold."""
+    digest = b""
+    counter = 0
+    while len(digest) < EMBEDDING_DIM:
+        digest += hashlib.sha256(f"{counter}:{text}".encode()).digest()
+        counter += 1
+    values = [byte - 127.5 for byte in digest[:EMBEDDING_DIM]]
+    norm = math.sqrt(sum(value * value for value in values))
+    return [value / norm for value in values]
 
 
-class OrthogonalEmbedder:
-    """Every distinct text gets its own axis, so no two concepts are ever near neighbours."""
+class DistinctEmbedder:
+    """Each distinct text gets its own direction, so unrelated concepts are not near neighbours,
+    however many concepts earlier tests left in the shared graph. Equal texts stay equal."""
 
     model = "fake"
     dim = EMBEDDING_DIM
 
-    def __init__(self) -> None:
-        self._axes: dict[str, int] = {}
-
     async def embed(self, texts: Sequence[str]) -> list[list[float]]:
-        vectors = []
-        for text in texts:
-            axis = self._axes.setdefault(text, next(_AXES) % EMBEDDING_DIM)
-            vector = [0.0] * EMBEDDING_DIM
-            vector[axis % EMBEDDING_DIM] = 1.0
-            vectors.append(vector)
-        return vectors
+        return [_unit_vector(text) for text in texts]
 
 
 def install(
@@ -80,7 +82,7 @@ def install(
     app.state.gateway = llm
     app.state.concepts = ConceptWriter(
         app.state.content_database,
-        embedder or OrthogonalEmbedder(),
+        embedder or DistinctEmbedder(),
         llm,
         lambda: datetime.now(UTC),
     )

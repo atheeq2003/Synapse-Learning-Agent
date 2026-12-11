@@ -126,6 +126,7 @@ def test_identity_migration_downgrades_and_upgrades_on_a_fresh_database(stack: S
         assert asyncio.run(tables(fresh.migrate_url)) == {"users", "email_tokens"}
         command.upgrade(config, "head")
         assert asyncio.run(tables(fresh.migrate_url)) == HEAD_TABLES | {
+            "relate_plans",
             "exports",
             "memory_resets",
             "byo_keys",
@@ -153,6 +154,7 @@ def test_identity_migration_downgrades_and_upgrades_on_a_fresh_database(stack: S
         assert asyncio.run(tables(fresh.migrate_url)) == set()
         command.upgrade(config, "head")
         assert asyncio.run(tables(fresh.migrate_url)) == HEAD_TABLES | {
+            "relate_plans",
             "exports",
             "memory_resets",
             "byo_keys",

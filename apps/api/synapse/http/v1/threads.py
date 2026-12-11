@@ -12,7 +12,9 @@ from datetime import UTC, datetime
 from typing import Annotated, Any, Final, Literal, Self
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
+import structlog
+from celery import Celery
+from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 from starlette.types import Receive, Scope, Send
@@ -23,14 +25,17 @@ from synapse.http.problems import problem_handler
 from synapse.http.session import CurrentSession, csrf_header
 from synapse.identity import service as identity
 from synapse.platform.db import Database
+from synapse.platform.jobs import DEFAULT_QUEUE, RELATE_PLAN_TASK, send_async, trace_headers
 from synapse.platform.llm.gateway import LlmGateway
 from synapse.platform.settings import Settings
+from synapse.platform.telemetry.errors import report_exception
 from synapse.tutor import service
 from synapse.tutor.core.analogy import ID_PATTERN
 from synapse.tutor.core.history import MAX_LEARNER_CHARS
 from synapse.tutor.stream import REFUSALS, ReplyStream
 
 router = APIRouter()
+log = structlog.get_logger("synapse.http")
 
 # The schema every `data:` line of a reply stream follows; `build_app` adds it and the models.
 EVENT_SCHEMA: Final = "TutorStreamEvent"
@@ -158,11 +163,44 @@ class ReplyResponse(StreamingResponse):
             await self._stream.abort()
 
 
+async def _dispatch_relate(app: Celery, plan_id: UUID, headers: dict[str, str]) -> None:
+    """Send the relate plan's message after the transaction committed. A failure is logged; the
+    plan row stays queued and is not run until it is sent again."""
+    try:
+        await send_async(
+            app,
+            RELATE_PLAN_TASK,
+            plan_id,
+            queue=DEFAULT_QUEUE,
+            traceparent=headers.get("traceparent"),
+            request_id=headers.get("request_id"),
+        )
+    except Exception as error:
+        log.warning("relate_plan_dispatch_failed", error_type=type(error).__name__)
+        report_exception(error)
+
+
 @router.post("/concepts/{concept_id}/thread", openapi_extra=effects("write") | csrf_header())
-async def open_thread(concept_id: UUID, principal: CurrentSession) -> ThreadOut:
+async def open_thread(
+    concept_id: UUID, request: Request, background: BackgroundTasks, principal: CurrentSession
+) -> ThreadOut:
     """The learner's thread on this concept: the same one every time, created on first use, with
-    its messages. 404 for a concept that does not exist."""
-    return _out(await service.open_thread(principal.uow, concept_id, now=datetime.now(UTC)))
+    its messages. Opening it also queues the concept's relate plan when the learner has enough
+    Learned concepts; the plan is computed in the background. 404 for a concept that does not
+    exist."""
+    now = datetime.now(UTC)
+    view = await service.open_thread(principal.uow, concept_id, now=now)
+    headers = trace_headers()
+    plan_id = await service.request_relate_plan(
+        principal.uow,
+        concept_id,
+        now=now,
+        traceparent=headers.get("traceparent"),
+        request_id=headers.get("request_id"),
+    )
+    if plan_id is not None:
+        background.add_task(_dispatch_relate, request.app.state.celery, plan_id, headers)
+    return _out(view)
 
 
 @router.get("/threads/{thread_id}", openapi_extra=effects("read"))

@@ -19,6 +19,7 @@ from synapse.platform.jobs import (
     MAP_BUILD_TASK,
     PURGE_TRACES_TASK,
     QUESTION_FILL_TASK,
+    RELATE_PLAN_TASK,
     REMINDER_TASK,
     REQUEST_ID,
     RESET_TASK,
@@ -102,6 +103,19 @@ def register(app: Celery) -> None:
             headers = {key: getattr(self.request, key, None) for key in HEADERS}
             return await handlers.handle_extraction(
                 resources.extract, UUID(extraction_id), datetime.now(UTC), headers
+            )
+
+        return runtime.run(work())
+
+    @app.task(shared=False, bind=True, name=RELATE_PLAN_TASK, **RETRY)
+    def relate_plan(self: Task, plan_id: str) -> str:
+        runtime = get_runtime()
+
+        async def work() -> str:
+            resources = await runtime.resources()
+            headers = {key: getattr(self.request, key, None) for key in HEADERS}
+            return await handlers.handle_relate_plan(
+                resources.relate, UUID(plan_id), datetime.now(UTC), headers
             )
 
         return runtime.run(work())

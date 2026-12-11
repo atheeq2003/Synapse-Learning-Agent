@@ -32,6 +32,9 @@ class Entry:
 ENTRIES: Final[tuple[Entry, ...]] = (
     Entry("memory_extractions", "user_id", 4, None, reset_clears=True),
     Entry("episodic_entries", "user_id", 5, "episodic_entries", reset_clears=True),
+    # Relate plans name messages (their source reply) and concepts: they go before the messages.
+    # Derived from memory and tutor replies, so a reset clears them too.
+    Entry("relate_plans", "user_id", 8, None, reset_clears=True),
     Entry("messages", "user_id", 10, "tutor_threads", reset_clears=True),
     Entry("tutor_threads", "user_id", 20, "tutor_threads", reset_clears=True),
     Entry("probe_items", "user_id", 30, None, reset_clears=True),

@@ -35,7 +35,7 @@ from synapse.platform.llm.adapters.fixture import FixtureAdapter
 from synapse.platform.llm.errors import LlmProviderError
 from synapse.platform.llm.prompts import DEFAULT_ROOT
 from tests.integration.conftest import Stack
-from tests.integration.topic_fakes import OrthogonalEmbedder
+from tests.integration.topic_fakes import DistinctEmbedder
 from tests.llm import FakeRecorder, gateway
 
 pytestmark = [pytest.mark.integration, pytest.mark.anyio]
@@ -105,7 +105,7 @@ class Rig:
 
     def builder(self, adapter: FixtureAdapter, **overrides: Any) -> MapBuilder:
         llm = overrides.pop("llm", None) or gateway(DEFAULT_ROOT, FakeRecorder(), adapter)
-        concepts = ConceptWriter(self.content, OrthogonalEmbedder(), llm, self.clock)
+        concepts = ConceptWriter(self.content, DistinctEmbedder(), llm, self.clock)
         options: dict[str, Any] = {"max_depth": 3, "max_nodes": 40, "renew_seconds": 999.0}
         options.update(overrides)
         builder = MapBuilder(
@@ -125,7 +125,7 @@ class Rig:
 
     async def concept(self, name: str) -> UUID:
         llm = gateway(DEFAULT_ROOT, FakeRecorder(), Scripted({}))
-        writer = ConceptWriter(self.content, OrthogonalEmbedder(), llm, self.clock)
+        writer = ConceptWriter(self.content, DistinctEmbedder(), llm, self.clock)
         return (await writer.ensure_concept(name, f"About {name}")).id
 
     async def request(
