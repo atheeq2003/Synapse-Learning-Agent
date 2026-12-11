@@ -22,6 +22,9 @@ export type PanelConcept = {
   score?: number | null;
 };
 
+/** A know or don't-know request from the node menu or a key: the panel runs it once. */
+export type PanelAction = { ref: string; kind: "know" | "dontKnow" };
+
 type Phase =
   | { kind: "idle" }
   | { kind: "starting" }
@@ -47,6 +50,8 @@ export function ConceptPanel({
   onOpenScore,
   onArrive,
   onAskTutor,
+  action,
+  onActionDone,
 }: {
   concept: PanelConcept;
   /** The words for the concept's chip ("Preparing questions", "Verifying"), or null. */
@@ -60,6 +65,10 @@ export function ConceptPanel({
   onArrive?: (ref: string, state: ConceptState) => void;
   /** "Ask the tutor about this": the question goes into the tutor panel's message box. */
   onAskTutor?: (question: string) => void;
+  /** A request from the node menu or a key, for this concept. */
+  action?: PanelAction | null;
+  /** Called as the panel takes the request, so the page can clear it. */
+  onActionDone?: () => void;
 }) {
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [error, setError] = useState<string | null>(null);
@@ -231,6 +240,26 @@ export function ConceptPanel({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [know, dontKnow]);
+
+  // The latest know and don't-know, for the request effect below (which must run once per request).
+  const latestActions = useRef({ know, dontKnow });
+  useEffect(() => {
+    latestActions.current = { know, dontKnow };
+  });
+  // The request already taken: Strict Mode runs an effect twice on mount, and the request must act once.
+  const taken = useRef<PanelAction | null>(null);
+  useEffect(() => {
+    if (action === null || action === undefined || action.ref !== ref || taken.current === action) return;
+    taken.current = action;
+    onActionDone?.();
+    // The same keys-off rule as the window listener: a check or an explanation owns the keys.
+    const busy = phaseRef.current.kind;
+    if (busy === "verification" || busy === "quick" || busy === "explain") return;
+    if (action.kind === "know") void latestActions.current.know();
+    else void latestActions.current.dontKnow();
+    // Runs once per request object; the callbacks are read through the ref above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [action]);
 
   // "Preparing questions": ask again until the API has two checked questions.
   const preparing = phase.kind === "verification" && phase.verification.status === "preparing";

@@ -7,6 +7,8 @@ export type RootData = {
   delay: number;
   /** Opens the topic summary. Absent while the map is still building. */
   onOpen?: () => void;
+  /** The canvas's one tab stop: the button joins the tab order only here. Default true. */
+  tabStop?: boolean;
   [key: string]: unknown;
 };
 export type RootFlowNode = Node<RootData, "root">;
@@ -29,6 +31,7 @@ function RootNodeView({ data }: NodeProps<RootFlowNode>) {
           type="button"
           onClick={data.onOpen}
           aria-label={`${data.name}, open topic summary`}
+          tabIndex={data.tabStop === false ? -1 : undefined}
           className="truncate rounded focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-background"
         >
           {data.name}
