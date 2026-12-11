@@ -377,6 +377,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/dashboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Dashboard
+         * @description The signed-in learner's home page: at most 10 next steps (the review card first when
+         *     reviews are due, then the next concept on each active topic, newest topic first), the topics
+         *     with their state counts, the graph of every concept they hold, and the answers still waiting
+         *     for a grade. States and scores are computed by the server from the learner's evidence.
+         */
+        get: operations["get_dashboard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/exports": {
         parameters: {
             query?: never;
@@ -1294,6 +1317,21 @@ export interface components {
             /** Token */
             token: string;
         };
+        /** DashboardOut */
+        DashboardOut: {
+            /** Due Reviews */
+            due_reviews: number;
+            /** Graph */
+            graph: components["schemas"]["GraphClusterOut"][];
+            /** Next Review At */
+            next_review_at: string | null;
+            /** Next Steps */
+            next_steps: components["schemas"]["NextStepOut"][];
+            /** Pending Grades */
+            pending_grades: components["schemas"]["PendingGradeOut"][];
+            /** Topics */
+            topics: components["schemas"]["TopicListItem"][];
+        };
         /** DeletionRequest */
         DeletionRequest: {
             /**
@@ -1449,6 +1487,38 @@ export interface components {
              * @enum {string}
              */
             status: "queued" | "ready" | "failed" | "expired";
+        };
+        /**
+         * GraphClusterOut
+         * @description One topic's concepts, drawn together. A concept sits in the first cluster that holds it.
+         */
+        GraphClusterOut: {
+            /** Concepts */
+            concepts: components["schemas"]["GraphNodeOut"][];
+            /** Name */
+            name: string;
+            /**
+             * Topic Id
+             * Format: uuid
+             */
+            topic_id: string;
+        };
+        /** GraphNodeOut */
+        GraphNodeOut: {
+            /**
+             * Concept Id
+             * Format: uuid
+             */
+            concept_id: string;
+            /** Name */
+            name: string;
+            /** Score */
+            score?: number | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "unknown" | "learning" | "fading" | "learned";
         };
         /** Instance */
         Instance: {
@@ -1929,6 +1999,33 @@ export interface components {
              */
             v: 1;
         };
+        /**
+         * NextStepOut
+         * @description `review`: open the review session (`count` reviews are due). `start` and `continue` open
+         *     the concept's thread on its topic (`topic_id`, `concept_id`).
+         */
+        NextStepOut: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "review" | "start" | "continue";
+            /** Concept Id */
+            concept_id: string | null;
+            /** Concept Name */
+            concept_name: string | null;
+            /** Count */
+            count: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "learn" | "review";
+            /** State */
+            state: ("unknown" | "learning" | "fading" | "learned") | null;
+            /** Topic Id */
+            topic_id: string | null;
+        };
         /** NodeState */
         NodeState: {
             /**
@@ -1975,6 +2072,31 @@ export interface components {
             new_password: string;
             /** Token */
             token: string;
+        };
+        /**
+         * PendingGradeOut
+         * @description An answer waiting for its grade. Nothing counts for it until it is graded.
+         */
+        PendingGradeOut: {
+            /**
+             * Concept Id
+             * Format: uuid
+             */
+            concept_id: string;
+            /** Concept Name */
+            concept_name: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Topic Id */
+            topic_id: string | null;
         };
         /**
          * ProbeItemOut
@@ -3287,6 +3409,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ThreadOut"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_dashboard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashboardOut"];
                 };
             };
             /** @description Problem (RFC 9457 problem+json) */
