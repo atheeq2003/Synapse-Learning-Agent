@@ -60,6 +60,13 @@ _RATING_BY_KEY: Final = text(
     WHERE user_id = :user_id AND idempotency_key = :key AND kind = 'rating'
     """
 )
+_DISMISSED_ANCHORS: Final = text(
+    """
+    SELECT payload FROM episodic_entries
+    WHERE user_id = :user_id AND concept_id = :concept_id AND kind = 'rating'
+        AND payload->>'anchor_concept_id' IS NOT NULL AND payload->>'rating' = 'not_helpful'
+    """
+)
 _RATINGS_OF_THREAD: Final = text(
     """
     SELECT message_id, payload, created_at FROM episodic_entries
@@ -156,6 +163,8 @@ class RatingRow:
     block_id: str | None
     helpful: bool
     created_at: datetime
+    # Set when the rating is of a relate callout: the familiar concept it named.
+    anchor_concept_id: UUID | None = None
 
 
 def _rating(message_id: UUID, payload: object, created_at: datetime) -> RatingRow | None:
@@ -166,7 +175,17 @@ def _rating(message_id: UUID, payload: object, created_at: datetime) -> RatingRo
     value = payload.get("rating")
     if value not in ("helpful", "not_helpful") or not (block is None or isinstance(block, str)):
         return None
-    return RatingRow(message_id, block, value == "helpful", created_at)
+    anchor = _anchor(payload.get("anchor_concept_id"))
+    return RatingRow(message_id, block, value == "helpful", created_at, anchor)
+
+
+def _anchor(value: object) -> UUID | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return UUID(value)
+    except ValueError:
+        return None
 
 
 async def insert_rating(
@@ -179,10 +198,17 @@ async def insert_rating(
     message_id: UUID,
     helpful: bool,
     block_id: str | None,
+    anchor_concept_id: UUID | None,
     key: str,
     now: datetime,
 ) -> None:
-    payload = json.dumps({"rating": "helpful" if helpful else "not_helpful", "block_id": block_id})
+    body: dict[str, str | None] = {
+        "rating": "helpful" if helpful else "not_helpful",
+        "block_id": block_id,
+    }
+    if anchor_concept_id is not None:  # only relate callouts carry it
+        body["anchor_concept_id"] = str(anchor_concept_id)
+    payload = json.dumps(body)
     await session.execute(
         _INSERT_RATING,
         {
@@ -201,6 +227,15 @@ async def insert_rating(
 async def rating_by_key(session: AsyncSession, user_id: UUID, key: str) -> RatingRow | None:
     row = (await session.execute(_RATING_BY_KEY, {"user_id": user_id, "key": key})).one_or_none()
     return None if row is None else _rating(row.message_id, row.payload, row.created_at)
+
+
+async def dismissed_anchors(session: AsyncSession, user_id: UUID, concept_id: UUID) -> set[UUID]:
+    """The familiar concepts the learner called not helpful on this concept's relate callouts."""
+    result = await session.execute(
+        _DISMISSED_ANCHORS, {"user_id": user_id, "concept_id": concept_id}
+    )
+    found = {_anchor((row.payload or {}).get("anchor_concept_id")) for row in result}
+    return {anchor for anchor in found if anchor is not None}
 
 
 async def ratings_of_thread(
