@@ -93,6 +93,7 @@ const GET_DEFAULTS: [string, unknown][] = [
   ["/topics/*/probe", PROBE_OFFER],
   ["/llm-keys", []],
   ["/reviews/summary", { due: 0, next_due_at: null }],
+  ["/reminders", { enabled: true, hour: 8, timezone: "UTC" }],
 ];
 
 async function install(page: Page, unstubbed: string[]): Promise<Api> {
