@@ -4292,7 +4292,7 @@
     },
     "/v1/concepts/{concept_id}/thread": {
       "post": {
-        "description": "The learner's thread on this concept: the same one every time, created on first use, with\nits messages. 404 for a concept that does not exist.",
+        "description": "The learner's thread on this concept: the same one every time, created on first use, with\nits messages. Opening it also queues the concept's relate plan when the learner has enough\nLearned concepts; the plan is computed in the background. 404 for a concept that does not\nexist.",
         "operationId": "open_thread",
         "parameters": [
           {

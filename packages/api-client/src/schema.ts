@@ -368,7 +368,9 @@ export interface paths {
         /**
          * Open Thread
          * @description The learner's thread on this concept: the same one every time, created on first use, with
-         *     its messages. 404 for a concept that does not exist.
+         *     its messages. Opening it also queues the concept's relate plan when the learner has enough
+         *     Learned concepts; the plan is computed in the background. 404 for a concept that does not
+         *     exist.
          */
         post: operations["open_thread"];
         delete?: never;
