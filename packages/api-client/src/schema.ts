@@ -335,6 +335,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/concepts/{concept_id}/refresh-offer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Refresh Offer
+         * @description The weak prerequisite to offer before this concept: a direct prerequisite that the learner
+         *     Learned and that is now Fading or below the mastery threshold, and that has a review due now.
+         *     Null when there is none. Nothing is written. 404 when the concept is not there.
+         */
+        get: operations["get_refresh_offer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/concepts/{concept_id}/refresh-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Refresh Review
+         * @description The one review of this prerequisite for a refresh, with its question. Answer it through
+         *     `POST /v1/reviews/{concept_id}/questions/{question_id}/answer`, which records the evidence on
+         *     this concept. Null when the review is not due or cannot be served. 404 when the concept is not
+         *     there.
+         */
+        get: operations["get_refresh_review"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/concepts/{concept_id}/score": {
         parameters: {
             query?: never;
@@ -2394,6 +2439,41 @@ export interface components {
              */
             rating: "helpful" | "not_helpful";
         };
+        /** RefreshOfferItem */
+        RefreshOfferItem: {
+            /**
+             * Concept Id
+             * Format: uuid
+             */
+            concept_id: string;
+            /** Name */
+            name: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "unknown" | "learning" | "fading" | "learned";
+        };
+        /**
+         * RefreshOfferOut
+         * @description The weak prerequisite to refresh before this concept, or null. `state` is its state now
+         *     (Fading, or below the mastery threshold). Only the learner's own prerequisites are named.
+         */
+        RefreshOfferOut: {
+            offer: components["schemas"]["RefreshOfferItem"] | null;
+        };
+        /**
+         * RefreshReviewOut
+         * @description The one review of the prerequisite for the refresh, or null when it is not due, is waiting
+         *     for a grade, or has no question to serve. The grading fields follow the review session.
+         */
+        RefreshReviewOut: {
+            /** Grading Available */
+            grading_available: boolean;
+            /** Grading Resets On */
+            grading_resets_on: string | null;
+            item: components["schemas"]["ReviewItem"] | null;
+        };
         /**
          * RelateFeedbackRequest
          * @description Call a reply's relate callout not helpful. The `idempotency_key` makes a retry safe.
@@ -3437,6 +3517,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QuickCheckOut"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_refresh_offer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                concept_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefreshOfferOut"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_refresh_review: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                concept_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefreshReviewOut"];
                 };
             };
             /** @description Problem (RFC 9457 problem+json) */

@@ -2325,6 +2325,94 @@
         "title": "RatingRequest",
         "type": "object"
       },
+      "RefreshOfferItem": {
+        "properties": {
+          "concept_id": {
+            "format": "uuid",
+            "title": "Concept Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "unknown",
+              "learning",
+              "fading",
+              "learned"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "concept_id",
+          "name",
+          "state"
+        ],
+        "title": "RefreshOfferItem",
+        "type": "object"
+      },
+      "RefreshOfferOut": {
+        "description": "The weak prerequisite to refresh before this concept, or null. `state` is its state now\n(Fading, or below the mastery threshold). Only the learner's own prerequisites are named.",
+        "properties": {
+          "offer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RefreshOfferItem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "offer"
+        ],
+        "title": "RefreshOfferOut",
+        "type": "object"
+      },
+      "RefreshReviewOut": {
+        "description": "The one review of the prerequisite for the refresh, or null when it is not due, is waiting\nfor a grade, or has no question to serve. The grading fields follow the review session.",
+        "properties": {
+          "grading_available": {
+            "title": "Grading Available",
+            "type": "boolean"
+          },
+          "grading_resets_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grading Resets On"
+          },
+          "item": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewItem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "item",
+          "grading_available",
+          "grading_resets_on"
+        ],
+        "title": "RefreshReviewOut",
+        "type": "object"
+      },
       "RelateFeedbackRequest": {
         "description": "Call a reply's relate callout not helpful. The `idempotency_key` makes a retry safe.",
         "properties": {
@@ -4360,6 +4448,104 @@
         "summary": "Post Quick Check",
         "x-synapse-effects": [
           "write"
+        ]
+      }
+    },
+    "/v1/concepts/{concept_id}/refresh-offer": {
+      "get": {
+        "description": "The weak prerequisite to offer before this concept: a direct prerequisite that the learner\nLearned and that is now Fading or below the mastery threshold, and that has a review due now.\nNull when there is none. Nothing is written. 404 when the concept is not there.",
+        "operationId": "get_refresh_offer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "concept_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Concept Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefreshOfferOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Refresh Offer",
+        "x-synapse-effects": [
+          "read"
+        ]
+      }
+    },
+    "/v1/concepts/{concept_id}/refresh-review": {
+      "get": {
+        "description": "The one review of this prerequisite for a refresh, with its question. Answer it through\n`POST /v1/reviews/{concept_id}/questions/{question_id}/answer`, which records the evidence on\nthis concept. Null when the review is not due or cannot be served. 404 when the concept is not\nthere.",
+        "operationId": "get_refresh_review",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "concept_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Concept Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefreshReviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Refresh Review",
+        "x-synapse-effects": [
+          "read"
         ]
       }
     },
