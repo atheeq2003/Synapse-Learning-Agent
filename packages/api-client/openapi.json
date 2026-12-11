@@ -3283,6 +3283,21 @@
         "title": "Status",
         "type": "object"
       },
+      "StreakOut": {
+        "description": "Consecutive local days with a completed check or review, ending today (or yesterday while\ntoday has none yet).",
+        "properties": {
+          "days": {
+            "minimum": 0.0,
+            "title": "Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "days"
+        ],
+        "title": "StreakOut",
+        "type": "object"
+      },
       "ThreadOut": {
         "properties": {
           "concept_id": {
@@ -6378,6 +6393,63 @@
           }
         },
         "summary": "Get Status",
+        "x-synapse-effects": [
+          "read"
+        ]
+      }
+    },
+    "/v1/streak": {
+      "get": {
+        "operationId": "get_streak",
+        "parameters": [
+          {
+            "description": "The browser's IANA zone; the saved zone when absent.",
+            "in": "query",
+            "name": "tz",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The browser's IANA zone; the saved zone when absent.",
+              "title": "Tz"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreakOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Streak",
         "x-synapse-effects": [
           "read"
         ]
