@@ -44,6 +44,8 @@ export type ConceptData = {
   unfold?: number;
   /** A quick check moved this concept's state: Learned rings and glows, Fading crossfades. */
   arrival?: "learned" | "fading";
+  /** The canvas's one tab stop: its inner controls join the tab order only here. Default true. */
+  tabStop?: boolean;
   [key: string]: unknown;
 };
 
@@ -132,6 +134,7 @@ function ConceptNodeView({ data }: NodeProps<ConceptFlowNode>) {
           type="button"
           data-testid="node-score"
           aria-label={`Why this score? ${data.name}, ${scoreText(data.score)}`}
+          tabIndex={data.tabStop === false ? -1 : undefined}
           className="map-node-score nodrag nopan pointer-events-auto ml-auto shrink-0 rounded-sm px-1 font-mono text-score focus-visible:outline-2 focus-visible:outline-ring"
           onClick={(event) => {
             event.stopPropagation();

@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { INITIAL_STATE, type MapState } from "@/lib/map/reducer";
 import type { Connection } from "@/lib/map/stream";
@@ -297,5 +297,66 @@ describe("TopicScreen", () => {
       expect(await screen.findByRole("alert")).toHaveTextContent("not ready yet");
       await waitFor(() => expect(fake.probeOffer).toHaveBeenCalledTimes(2));
     });
+  });
+});
+
+describe("the map or list view", () => {
+  // The width stub is undone after every test, a failing assertion included.
+  const originalMatchMedia = window.matchMedia;
+  afterEach(() => {
+    window.matchMedia = originalMatchMedia;
+  });
+  const withWidth = (narrow: boolean) => {
+    window.matchMedia = ((query: string) => ({
+      matches: narrow && query === "(max-width: 767px)",
+      media: query,
+      onchange: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia;
+  };
+  const doneMap = () =>
+    set({ nodes: [node("root", 0), node("a")], path: ["a"], status: "done", source: "live" });
+
+  test("a screen under 768 px opens the list", async () => {
+    withWidth(true);
+    doneMap();
+    render(<TopicScreen />);
+    expect(await screen.findByTestId("map-list")).toBeInTheDocument();
+    expect(screen.queryByTestId("canvas")).toBeNull();
+    expect(screen.getByRole("button", { name: "List" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("a wider screen opens the canvas, and L switches the view and moves focus to the toggle", async () => {
+    withWidth(false);
+    doneMap();
+    render(<TopicScreen />);
+    await screen.findByTestId("canvas");
+    await userEvent.keyboard("l");
+    expect(screen.getByTestId("map-list")).toBeInTheDocument();
+    expect(screen.queryByTestId("canvas")).toBeNull();
+    expect(screen.getByTestId("map-view-list")).toHaveFocus();
+    await userEvent.keyboard("L");
+    expect(screen.getByTestId("canvas")).toBeInTheDocument();
+    expect(screen.getByTestId("map-view-map")).toHaveFocus();
+  });
+
+  test("L does nothing while typing in a field", async () => {
+    withWidth(false);
+    doneMap();
+    render(<TopicScreen />);
+    await screen.findByTestId("canvas");
+    const field = document.createElement("input");
+    document.body.appendChild(field);
+    try {
+      field.focus();
+      await userEvent.keyboard("l");
+      expect(screen.getByTestId("canvas")).toBeInTheDocument();
+    } finally {
+      field.remove();
+    }
   });
 });

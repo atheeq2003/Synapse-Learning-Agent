@@ -42,11 +42,22 @@ describe("toolbarText", () => {
 
 describe("MapToolbar", () => {
   const render_ = (s: MapState, extra: Partial<Parameters<typeof MapToolbar>[0]> = {}) =>
-    render(<MapToolbar state={s} connection="open" retrying={false} retryError={null} onRetry={() => undefined} reveal={false} onToggleReveal={() => undefined} {...extra} />);
+    render(<MapToolbar state={s} connection="open" retrying={false} retryError={null} onRetry={() => undefined} reveal={false} onToggleReveal={() => undefined} view="map" onViewChange={() => undefined} {...extra} />);
 
   test("shows Reconnecting… only while building", () => {
     render_(state({ nodes: nodes(2), source: "live" }), { connection: "reconnecting" });
     expect(screen.getByRole("status")).toHaveTextContent("Reconnecting…");
+  });
+
+  test("the Map and List toggle reports the view it picks and marks the one shown", async () => {
+    const onViewChange = vi.fn();
+    const { unmount } = render_(state({ nodes: nodes(1), source: "live" }), { onViewChange });
+    expect(screen.getByRole("button", { name: "Map" })).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(screen.getByRole("button", { name: "List" }));
+    expect(onViewChange).toHaveBeenCalledWith("list");
+    unmount();
+    render_(state({ nodes: nodes(1), source: "live" }), { view: "list" });
+    expect(screen.getByRole("button", { name: "List" })).toHaveAttribute("aria-pressed", "true");
   });
 
   test("offers Retry after a failure and calls it", async () => {

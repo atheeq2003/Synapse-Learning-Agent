@@ -15,6 +15,9 @@ export function toolbarText(state: MapState): string {
   return `Building map · ${count} ${noun} so far`;
 }
 
+/** The two ways to read the map: the canvas, or the list that is its accessible equivalent. */
+export type MapView = "map" | "list";
+
 /** The bar over the canvas. Retry shows only after the build stopped. */
 export function MapToolbar({
   state,
@@ -24,6 +27,8 @@ export function MapToolbar({
   onRetry,
   reveal,
   onToggleReveal,
+  view,
+  onViewChange,
 }: {
   state: MapState;
   connection: Connection;
@@ -33,11 +38,27 @@ export function MapToolbar({
   /** Known concepts are shown again (remembered per topic). */
   reveal: boolean;
   onToggleReveal: () => void;
+  view: MapView;
+  onViewChange: (view: MapView) => void;
 }) {
   const failed = state.status === "failed";
   return (
     <div className="flex flex-wrap items-center gap-3 text-sm" data-testid="map-toolbar">
       <p className="font-medium">{toolbarText(state)}</p>
+      <div role="group" aria-label="Map or list" className="flex items-center gap-1">
+        {(["map", "list"] as const).map((option) => (
+          <Button
+            key={option}
+            size="sm"
+            variant={view === option ? "default" : "outline"}
+            aria-pressed={view === option}
+            data-testid={`map-view-${option}`}
+            onClick={() => onViewChange(option)}
+          >
+            {option === "map" ? "Map" : "List"}
+          </Button>
+        ))}
+      </div>
       {failed && (
         <Button size="sm" variant="outline" onClick={onRetry} disabled={retrying}>
           <RotateCw aria-hidden />

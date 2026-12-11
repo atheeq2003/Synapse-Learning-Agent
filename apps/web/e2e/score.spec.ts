@@ -74,6 +74,8 @@ const alertIn = (scope: Locator) => scope.getByRole("alert").filter({ hasText: /
 async function openMap(page: Page) {
   await page.goto(`/topics/${TOPIC}`);
   await expect(page.getByTestId("map-live")).toHaveText("Map ready.");
+  // The desktop project opens the canvas already; the click keeps these tests on it.
+  await page.getByTestId("map-view-map").click();
 }
 
 const memoryChip = (page: Page) =>

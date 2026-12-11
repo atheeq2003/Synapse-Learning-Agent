@@ -163,7 +163,7 @@ test("a cached map enters with no Building label", async ({ page }) => {
     sse(route, body([{ event: node("root", 0) }, { event: node("a") }, { event: edge("a") }, { event: done(2) }])),
   );
   await page.goto(`/topics/${TOPIC}`);
-  await expect(page.getByTestId("map-toolbar")).toHaveText(/^2 concepts$/);
+  await expect(page.getByText("2 concepts", { exact: true })).toBeVisible();
   await expect(page.getByText("Building map")).toHaveCount(0);
 });
 
