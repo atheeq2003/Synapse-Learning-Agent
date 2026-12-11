@@ -23,6 +23,7 @@ from synapse.learning.core import book as replay
 from synapse.learning.core import explain as explaining
 from synapse.learning.core import knowledge, legacy, questions
 from synapse.learning.core import mastery as scoring
+from synapse.learning.core import refresh as weak_rules
 from synapse.learning.core.knowledge import EffectiveState as EffectiveState
 from synapse.learning.core.knowledge import KnowledgeState
 from synapse.learning.core.mastery import Prerequisites, Rules
@@ -516,6 +517,28 @@ async def states_for(
     the result; a concept with no evidence is Unknown."""
     read = await _read(uow, concept_ids)
     return {concept_id: knowledge.effective_state(ks, now) for concept_id, (ks, _) in read.items()}
+
+
+@dataclass(frozen=True, slots=True)
+class WeakPrerequisite:
+    concept_id: UUID
+    state: EffectiveState
+
+
+async def weak_prerequisites(
+    uow: UnitOfWork, concept_id: UUID, *, now: datetime, threshold: int
+) -> list[WeakPrerequisite]:
+    """The direct prerequisites of a concept that are weak now (see `learning.core.refresh`), the
+    earliest on the path first. Read only. 404 when the concept is not there."""
+    survivor = await graph.resolve_existing_concept(uow.session, concept_id)
+    prerequisites = scoring.prerequisite_map(await graph.prerequisite_edges(uow.session))
+    direct = list(prerequisites.get(survivor, ()))
+    if not direct:
+        return []
+    read = await _read(uow, direct)
+    states = {c: knowledge.effective_state(read[c][0], now) for c in direct}
+    weak = [c for c in direct if weak_rules.is_weak(read[c][0], now, threshold)]
+    return [WeakPrerequisite(c, states[c]) for c in weak_rules.earliest_first(weak, prerequisites)]
 
 
 async def open_misconceptions(

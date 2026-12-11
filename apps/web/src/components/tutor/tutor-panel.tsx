@@ -3,6 +3,7 @@
 import { ArrowLeft, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { RefreshOffer } from "@/components/refresh/refresh-offer";
 import { ScoreExplainer } from "@/components/score/score-explainer";
 import { StateChip } from "@/components/states/state-chip";
 import { Composer } from "@/components/tutor/composer";
@@ -38,6 +39,7 @@ export function TutorPanel({
   focusMessage = null,
   draft = null,
   topicId = null,
+  onRefreshed,
 }: {
   conceptId: string;
   name: string;
@@ -55,6 +57,8 @@ export function TutorPanel({
   draft?: TutorDraft | null;
   /** The topic the map is on, so a familiar concept of another topic can be named. */
   topicId?: string | null;
+  /** A refresh offer moved a state: the map loads again when the panel is left. */
+  onRefreshed?: () => void;
 }) {
   const panel = useRef<HTMLElement>(null);
   const [anchor, setAnchor] = useState<AnchorView | null>(null);
@@ -128,6 +132,15 @@ export function TutorPanel({
       )}
       {/* The thread stays mounted behind the explainer, so a reply keeps streaming. */}
       <div className={explaining ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
+        {/* One offer per visit: it stays mounted behind a relate view or the explainer, only hidden. */}
+        <div hidden={shown !== null}>
+          <RefreshOffer
+            key={conceptId}
+            conceptId={conceptId}
+            onRefreshed={onRefreshed}
+            onLeave={() => panel.current?.focus()}
+          />
+        </div>
         {shown !== null && (
           <div data-testid="tutor-back-bar" className="border-b border-border px-3 py-2">
             <Button

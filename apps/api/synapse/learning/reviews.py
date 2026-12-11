@@ -137,6 +137,62 @@ async def session(uow: UnitOfWork, *, now: datetime, capacity: Capacity) -> Sess
         )
 
 
+@dataclass(frozen=True, slots=True)
+class RefreshOffer:
+    """A weak prerequisite of the concept being opened, offered for a refresh review."""
+
+    concept_id: UUID
+    concept_name: str
+    state: EffectiveState
+
+
+async def refresh_item(
+    uow: UnitOfWork, concept_id: UUID, *, now: datetime, capacity: Capacity
+) -> SessionItem | None:
+    """The one review of a concept for a refresh: its question, when its card is due, nothing about
+    it is waiting for a grade, and a question can be served now. None otherwise. One item only: the
+    first graded answer reschedules the card, so a second would be refused as not due. Read only."""
+    with tracer.start_as_current_span("learning.refresh_item"):
+        await identity.require_active(uow)
+        resolved = await graph.resolve_existing_concept(uow.session, concept_id)
+        cards = await _current_cards(uow)
+        card = cards.get(resolved)
+        if card is None or card.due_at > now:
+            return None
+        if await grades.review_waiting(uow.session, uow.scope.user_id, resolved):
+            return None
+        servable = await fills.concepts_with_checked(
+            uow.session, [resolved], mcq_only=not capacity.grading
+        )
+        if resolved not in servable:
+            return None
+        items, _ = await _items(uow, uow.scope.user_id, (resolved,), cards, now, capacity)
+        return items[0] if items else None
+
+
+async def refresh_offer(
+    uow: UnitOfWork,
+    concept_id: UUID,
+    *,
+    now: datetime,
+    capacity: Capacity,
+    threshold: int,
+) -> RefreshOffer | None:
+    """The weak prerequisite to offer before the concept starts: the earliest on the path that has
+    a refresh item now. None when no weak prerequisite can be refreshed. Read only."""
+    with tracer.start_as_current_span("learning.refresh_offer"):
+        weak = await service.weak_prerequisites(uow, concept_id, now=now, threshold=threshold)
+        for candidate in weak:
+            words = await graph.concept_words(uow.session, candidate.concept_id)
+            if words is None:
+                continue
+            if await refresh_item(uow, candidate.concept_id, now=now, capacity=capacity) is None:
+                continue
+            log.info("refresh_offered", state=candidate.state)
+            return RefreshOffer(candidate.concept_id, words[0], candidate.state)
+        return None
+
+
 async def _items(
     uow: UnitOfWork,
     user_id: UUID,

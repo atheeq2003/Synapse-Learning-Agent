@@ -24,6 +24,7 @@ const fake = vi.hoisted(() => ({
   openThread: vi.fn(),
   getThread: vi.fn(),
   sendMessage: vi.fn(),
+  refreshOffer: vi.fn(),
 }));
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
@@ -68,6 +69,8 @@ beforeEach(() => {
   window.localStorage.clear();
   fake.me.mockResolvedValue({ ok: true, data: { id: "1", email: "a@b.test", email_confirmed: true, created_at: "x" } });
   fake.probeOffer.mockResolvedValue({ ok: true, data: { status: "preparing", ready_concepts: 0, probe: null } });
+  // No refresh is offered unless a test says so.
+  fake.refreshOffer.mockResolvedValue({ ok: true, data: { offer: null } });
   // A thread with one finished reply: opening the tutor streams nothing.
   fake.openThread.mockResolvedValue({
     ok: true,

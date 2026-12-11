@@ -93,6 +93,7 @@ const GET_DEFAULTS: [string, unknown][] = [
   ["/topics/*/probe", PROBE_OFFER],
   ["/llm-keys", []],
   ["/reviews/summary", { due: 0, next_due_at: null }],
+  ["/concepts/*/refresh-offer", { offer: null }],
   [
     "/dashboard",
     {

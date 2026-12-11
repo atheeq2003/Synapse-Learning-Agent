@@ -1,0 +1,9 @@
+# Weak-prerequisite refresh: when a learner is offered a short review of a prerequisite before a
+# concept starts. Read by the API (`synapse.learning.refresh_config`), loaded once and cached.
+#
+# A direct prerequisite is weak when the learner has Learned it before and it is now Fading, or its
+# mastery is below `mastery_below` (0 to 1, as a share of the full score). A prerequisite that was
+# never Learned is never offered.
+config_version: 1
+
+mastery_below: 0.5

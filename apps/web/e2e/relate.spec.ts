@@ -334,6 +334,13 @@ for (const scheme of ["light", "dark"] as const) {
     else await expect(page.locator("html")).not.toHaveClass(/dark/);
 
     const axe = async () => {
+      // The rating row fades in on hover: scan once its transitions have finished, not mid-fade. Infinite
+      // animations (the skeleton's pulse) never finish, so they are left out of the wait.
+      await page.waitForFunction(() =>
+        document
+          .getAnimations()
+          .every((a) => a.playState !== "running" || a.effect?.getComputedTiming().iterations === Infinity),
+      );
       const results = await new AxeBuilder({ page }).include('[data-testid="tutor-panel"]').analyze();
       expect(results.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
     };

@@ -47,6 +47,8 @@ export type ReviewSession = components["schemas"]["ReviewSessionOut"];
 export type ReviewItem = ReviewSession["items"][number];
 export type ReviewSummary = components["schemas"]["ReviewSummaryOut"];
 export type ReviewAnswer = components["schemas"]["ReviewAnswerOut"];
+export type RefreshOffer = components["schemas"]["RefreshOfferOut"];
+export type RefreshReview = components["schemas"]["RefreshReviewOut"];
 export type Dashboard = components["schemas"]["DashboardOut"];
 export type NextStep = Dashboard["next_steps"][number];
 export type GraphCluster = Dashboard["graph"][number];
@@ -415,6 +417,20 @@ export function createWebApi(options: WebApiOptions = {}) {
       ),
     /** The review session now: the due reviews this session covers, each with one question. */
     reviewSession: () => toResult<ReviewSession>(client.GET("/v1/reviews")),
+    /** The weak prerequisite to refresh before this concept, or no offer (`offer` is null). */
+    refreshOffer: (conceptId: string) =>
+      toResult<RefreshOffer>(
+        client.GET("/v1/concepts/{concept_id}/refresh-offer", {
+          params: { path: { concept_id: conceptId } },
+        }),
+      ),
+    /** The one review of a prerequisite for its refresh; `item` is null when there is none now. */
+    refreshReview: (conceptId: string) =>
+      toResult<RefreshReview>(
+        client.GET("/v1/concepts/{concept_id}/refresh-review", {
+          params: { path: { concept_id: conceptId } },
+        }),
+      ),
     /** How many reviews are due now, and when the next one falls due (app rail, empty state). */
     reviewSummary: () => toResult<ReviewSummary>(client.GET("/v1/reviews/summary")),
     /** Grade one review. The API decides the state; `state` is the concept's state now. */

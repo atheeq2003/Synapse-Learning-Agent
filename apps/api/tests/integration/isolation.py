@@ -29,6 +29,7 @@ entry (and for `Owned`, a factory that creates A's resource through the API).
 import asyncio
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 from uuid import UUID, uuid4
 
@@ -468,6 +469,68 @@ def _answer_as_b(api: Api, a: User, b: User) -> Any:
     )
 
 
+A_REFRESH_HIDDEN: Final = "A-PRIVATE-REFRESH"
+
+
+def _fading_prerequisite_of_a(api: Api, a: User) -> tuple[UUID, UUID]:
+    """A's Fading prerequisite (learned once, its review due long ago) and a shared concept that
+    needs it. Returns (prerequisite, dependent)."""
+    prerequisite, dependent = uuid4(), uuid4()
+    MADE_CONCEPTS.extend([prerequisite, dependent])
+    for concept, name in ((prerequisite, A_REFRESH_HIDDEN), (dependent, "Isolation dependent")):
+        api.owner(
+            "INSERT INTO concepts (id, name, description, embedding, created_at)"
+            " VALUES (:id, :n, 'About it', CAST(:v AS vector), now())",
+            id=concept,
+            n=f"{name} {concept.hex[:8]}",
+            v="[" + ",".join(["1"] + ["0"] * (EMBEDDING_DIM - 1)) + "]",
+        )
+    api.owner(
+        "INSERT INTO questions (id, concept_id, status, level, kind, stem, options, answer_index,"
+        " rubric, key_point_ids, prompt_id, model, created_at, checked_at)"
+        " VALUES (:id, :c, 'checked', 'recall', 'mcq', 'A refresh question?', '[\"a\",\"b\"]', 1,"
+        " '[]', ARRAY['kp_main'], 'question_generate@v1', 'fixture', now(), now())",
+        id=uuid4(),
+        c=prerequisite,
+    )
+    api.owner(
+        "INSERT INTO edges (id, src_id, dst_id, type, created_at)"
+        " VALUES (:id, :s, :d, 'prerequisite_of', now())",
+        id=uuid4(),
+        s=prerequisite,
+        d=dependent,
+    )
+    now = datetime.now(UTC)
+    last = now - timedelta(days=30)
+    api.owner(
+        "INSERT INTO knowledge_states (user_id, concept_id, mastery, cleared, applied,"
+        " once_learned, config_version, updated_seq, updated_at, stability_days, fsrs_difficulty,"
+        " due_at, last_review, card_started_at)"
+        " VALUES (:u, :c, 900000, false, true, true, 1, 1, now(), 5.0, 5.0, :due, :last, :started)",
+        u=a.id,
+        c=prerequisite,
+        due=now - timedelta(days=25),
+        last=last,
+        started=last - timedelta(days=1),
+    )
+    return UUID(str(prerequisite)), UUID(str(dependent))
+
+
+def _refresh_offer_of_a(api: Api, a: User) -> dict[str, Any]:
+    """A opens a concept that needs a Fading prerequisite of A's: the offer names it."""
+    _, dependent = _fading_prerequisite_of_a(api, a)
+    response = api.client.get(f"/v1/concepts/{dependent}/refresh-offer", headers=a.headers())
+    assert response.status_code == 200, response.text
+    assert response.json()["offer"] is not None, response.text
+    return {"concept_id": str(dependent)}
+
+
+def _refresh_review_of_a(api: Api, a: User) -> dict[str, Any]:
+    """The Fading prerequisite of A's, asked for its refresh review."""
+    prerequisite, _ = _fading_prerequisite_of_a(api, a)
+    return {"concept_id": str(prerequisite)}
+
+
 def _score_of_a(api: Api, a: User) -> dict[str, Any]:
     """A concept A has a score on, made by A's own "I don't know this"."""
     concept = _concept_with_questions(api)
@@ -625,6 +688,13 @@ REGISTRY: Final[dict[Key, Kind]] = {
     ),
     ("GET", "/v1/reviews"): OwnOnly(200),
     ("GET", "/v1/reviews/summary"): OwnOnly(200),
+    # The refresh offer and its review are the caller's own: B has no evidence on A's prerequisite.
+    ("GET", "/v1/concepts/{concept_id}/refresh-offer"): SharedId(
+        _refresh_offer_of_a, 200, A_REFRESH_HIDDEN
+    ),
+    ("GET", "/v1/concepts/{concept_id}/refresh-review"): SharedId(
+        _refresh_review_of_a, 200, A_REFRESH_HIDDEN
+    ),
     ("GET", "/v1/reminders"): OwnOnly(200),
     ("PATCH", "/v1/reminders"): OwnOnly(200, {"hour": 9}),
     ("POST", "/v1/reminders/unsubscribe"): PreAuth(
