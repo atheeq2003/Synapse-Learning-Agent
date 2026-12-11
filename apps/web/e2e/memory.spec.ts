@@ -236,6 +236,9 @@ test("the keyboard alone searches, expands a row and deletes a note", async ({ p
   await expect(toggle).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  // The notes load after the row opens; the first Tab only reaches the delete control once they
+  // are on screen.
+  await expect(page.getByTestId("memory-notes").getByRole("listitem")).toHaveCount(2);
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: /Delete note: A misconception/ })).toBeFocused();
   await page.keyboard.press("Enter");
