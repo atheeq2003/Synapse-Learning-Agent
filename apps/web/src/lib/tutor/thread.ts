@@ -3,6 +3,16 @@
 import type { MessageOut } from "@/lib/api";
 import type { TutorEvent } from "@/lib/tutor/stream";
 
+/** A reply's relate callout: the familiar concept it builds on and the learner's message it came from. */
+export type TutorRelate = {
+  conceptId: string;
+  conceptName: string;
+  messageId: string;
+  /** A topic of the learner's that holds the concept, if any (the panel names a topic it is not on). */
+  topicId: string | null;
+  topicName: string | null;
+};
+
 export type TutorMessage = {
   id: string;
   role: "user" | "assistant";
@@ -10,6 +20,7 @@ export type TutorMessage = {
   status: "complete" | "streaming" | "failed";
   /** The API's code when a reply failed (`provider_error`, ...). */
   errorCode: string | null;
+  relate: TutorRelate | null;
 };
 
 export type ThreadState = {
@@ -38,15 +49,28 @@ export type ThreadAction =
   | { type: "sending"; tempId: string; content: string | null; retryId: string | null }
   | { type: "event"; event: TutorEvent; tempId: string | null }
   | { type: "refused"; notice: string; messages?: readonly MessageOut[] }
-  | { type: "broken" };
+  | { type: "broken" }
+  | { type: "refreshed"; messages: readonly MessageOut[] }
+  | { type: "relate-dismissed"; messageId: string };
 
 export function fromApi(message: MessageOut): TutorMessage {
+  const relate = message.relate;
   return {
     id: message.id,
     role: message.role,
     content: message.content,
     status: message.status,
     errorCode: message.error_code,
+    relate:
+      relate == null
+        ? null
+        : {
+            conceptId: relate.concept_id,
+            conceptName: relate.concept_name,
+            messageId: relate.message_id,
+            topicId: relate.topic_id ?? null,
+            topicName: relate.topic_name ?? null,
+          },
   };
 }
 
@@ -91,7 +115,7 @@ export function reduceThread(state: ThreadState, action: ThreadAction): ThreadSt
         finished: null,
         messages: [
           ...state.messages,
-          { id: action.tempId, role: "user", content: action.content ?? "", status: "complete", errorCode: null },
+          { id: action.tempId, role: "user", content: action.content ?? "", status: "complete", errorCode: null, relate: null },
         ],
       };
     }
@@ -109,7 +133,7 @@ export function reduceThread(state: ThreadState, action: ThreadAction): ThreadSt
               ? patch(swapped, event.message_id, (m) => ({ ...m, status: "streaming", content: "" }))
               : [
                   ...swapped,
-                  { id: event.message_id, role: "assistant", content: "", status: "streaming", errorCode: null },
+                  { id: event.message_id, role: "assistant", content: "", status: "streaming", errorCode: null, relate: null },
                 ],
           };
         }
@@ -135,9 +159,19 @@ export function reduceThread(state: ThreadState, action: ThreadAction): ThreadSt
               errorCode: event.code,
             })),
           };
+        case "msg.relate":
+          // The callout's names come with the thread; the stream only says which reply has one.
+          return state;
       }
       return state;
     }
+    case "refreshed":
+      return { ...state, messages: action.messages.map(fromApi) };
+    case "relate-dismissed":
+      return {
+        ...state,
+        messages: patch(state.messages, action.messageId, (m) => ({ ...m, relate: null })),
+      };
     case "refused":
       return {
         ...state,

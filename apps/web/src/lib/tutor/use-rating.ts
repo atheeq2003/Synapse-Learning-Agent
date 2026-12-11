@@ -15,7 +15,7 @@ export type RatingState = {
 };
 
 /** A random key; `randomUUID` exists only in secure contexts, so fall back to random bytes. */
-function newKey(): string {
+export function newKey(): string {
   if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");

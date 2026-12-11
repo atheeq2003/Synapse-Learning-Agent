@@ -15,6 +15,11 @@ function bodyOf(...chunks: string[]): ReadableStream<Uint8Array> {
 }
 
 describe("parseTutorEvent", () => {
+  test("accepts the relate event with the anchor and its message", () => {
+    const event = '{"v":1,"type":"msg.relate","message_id":"a1","anchor_concept_id":"c","anchor_message_id":"u"}';
+    expect(parseTutorEvent(event)).toMatchObject({ type: "msg.relate", anchor_message_id: "u" });
+  });
+
   test("accepts the four tutor events at version 1", () => {
     expect(parseTutorEvent('{"v":1,"type":"msg.delta","message_id":"m","text":"hi"}')).toMatchObject({ text: "hi" });
   });

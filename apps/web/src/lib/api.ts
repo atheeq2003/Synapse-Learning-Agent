@@ -507,6 +507,17 @@ export function createWebApi(options: WebApiOptions = {}) {
           },
         }),
       ),
+    /** Call a reply's relate callout not helpful: that familiar concept is not used again here. */
+    relateFeedback: (messageId: string, body: { idempotencyKey: string }) =>
+      toResult<unknown>(
+        client.POST("/v1/messages/{message_id}/relate-feedback", {
+          body: { idempotency_key: body.idempotencyKey },
+          params: {
+            path: { message_id: messageId },
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
+        }),
+      ),
     status: () => toResult<Status>(client.GET("/v1/status")),
     /** The learner's review reminder settings. */
     reminders: () => toResult<Reminders>(client.GET("/v1/reminders")),
