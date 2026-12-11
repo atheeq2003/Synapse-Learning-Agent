@@ -384,6 +384,23 @@ def _reply_of_a(api: Api, a: User) -> dict[str, Any]:
     return {"message_id": str(rows[0].id)}
 
 
+def _relate_reply_of_a(api: Api, a: User) -> dict[str, Any]:
+    """A's finished tutor reply with a relate callout that names A's own learner message (written
+    by the owner role: only ownership counts)."""
+    reply = _reply_of_a(api, a)
+    thread_id = UUID(_thread_of_a(api, a)["thread_id"])
+    learner = api.owner(
+        "SELECT id FROM messages WHERE thread_id = :t AND role = 'user'", t=thread_id
+    )
+    api.owner(
+        "UPDATE messages SET relate_concept_id = :c, relate_message_id = :m WHERE id = :id",
+        c=_concept_with_questions(api),
+        m=learner[0].id,
+        id=UUID(reply["message_id"]),
+    )
+    return reply
+
+
 def _open_thread_as_b(api: Api, a: User, b: User) -> Any:
     return api.client.post(
         f"/v1/concepts/{_concept_with_questions(api)}/thread", headers=b.headers()
@@ -650,6 +667,9 @@ REGISTRY: Final[dict[Key, Kind]] = {
     ("POST", "/v1/threads/{thread_id}/messages"): Owned(_thread_of_a, {"content": "Hello"}),
     ("POST", "/v1/messages/{message_id}/rating"): Owned(
         _reply_of_a, {"rating": "not_helpful", "idempotency_key": "isolation-rating-1"}
+    ),
+    ("POST", "/v1/messages/{message_id}/relate-feedback"): Owned(
+        _relate_reply_of_a, {"idempotency_key": "isolation-relate-1"}
     ),
     ("POST", "/v1/auth/sign-up"): PreAuth(
         lambda api, a, b: _post(api, b, "sign-up", {"email": b.email, "password": PASSWORD}),
