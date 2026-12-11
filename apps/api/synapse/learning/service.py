@@ -19,11 +19,14 @@ from synapse.errors import NotFoundError
 from synapse.graph import service as graph
 from synapse.learning import config as mastery_config
 from synapse.learning import fills, grades, repository
+from synapse.learning import reminder_rows as reminder_store
 from synapse.learning.core import book as replay
 from synapse.learning.core import explain as explaining
 from synapse.learning.core import knowledge, legacy, questions
 from synapse.learning.core import mastery as scoring
 from synapse.learning.core import refresh as weak_rules
+from synapse.learning.core import reminders as reminder_rules
+from synapse.learning.core import streak as streaks
 from synapse.learning.core.knowledge import EffectiveState as EffectiveState
 from synapse.learning.core.knowledge import KnowledgeState
 from synapse.learning.core.mastery import Prerequisites, Rules
@@ -591,6 +594,27 @@ async def review_summary(uow: UnitOfWork, *, now: datetime) -> ReviewDue:
 
     found = await reviews.summary(uow, now=now)
     return ReviewDue(found.due, found.next_due_at)
+
+
+async def practice_streak(uow: UnitOfWork, *, now: datetime, zone: str | None = None) -> int:
+    """Consecutive local days, in the learner's time zone, with a completed check or review (ending
+    today, or yesterday while today has none yet). `zone` is the browser's zone when the caller
+    sends a valid one; otherwise the saved reminder zone, otherwise UTC. Read only; see
+    `core/streak.py`."""
+    with tracer.start_as_current_span("learning.practice_streak"):
+        if zone is None or not reminder_rules.valid_zone(zone):
+            found = await reminder_store.prefs(uow.session, uow.scope.user_id)
+            zone = found.zone if found is not None else "UTC"
+        if not reminder_rules.valid_zone(zone):
+            zone = "UTC"
+        days = await repository.practice_days(
+            uow.session,
+            uow.scope.user_id,
+            kinds=streaks.PRACTICE_KINDS,
+            zone=zone,
+            now=now,
+        )
+        return streaks.count(days, streaks.local_day(now, zone))
 
 
 async def pending_grades(uow: UnitOfWork, *, limit: int) -> list[grades.OpenGrade]:
