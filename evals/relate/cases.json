@@ -1,0 +1,89 @@
+{
+  "method": "Each case is a new concept and a familiar concept with a bridge text. A person marks human as true when the bridge is a useful relate explanation, false when it is not, and null until rated. The bridges are drafts written for this eval, not ratings.",
+  "cases": [
+    {
+      "id": "rnn-from-feedforward",
+      "concept": "Recurrent neural network",
+      "anchor": "Feedforward network",
+      "bridge": "Like a feedforward network, except it keeps a hidden state that carries earlier inputs forward, so each output can depend on the sequence so far.",
+      "human": null
+    },
+    {
+      "id": "lstm-from-rnn",
+      "concept": "LSTM",
+      "anchor": "Recurrent neural network",
+      "bridge": "Like a recurrent network, except it adds gates that decide what to keep and what to forget, which helps the gradient survive long sequences.",
+      "human": null
+    },
+    {
+      "id": "descent-from-derivative",
+      "concept": "Gradient descent",
+      "anchor": "Derivative",
+      "bridge": "Like a derivative, except it is applied repeatedly: each step moves the parameters a small amount against the slope to reduce the loss.",
+      "human": null
+    },
+    {
+      "id": "left-join-from-inner-join",
+      "concept": "LEFT JOIN",
+      "anchor": "INNER JOIN",
+      "bridge": "Like an inner join, except every row from the left table is kept, and the right-hand columns are empty when nothing matches.",
+      "human": null
+    },
+    {
+      "id": "batchnorm-from-standardisation",
+      "concept": "Batch normalisation",
+      "anchor": "Standardisation",
+      "bridge": "Like standardising a dataset, except it is applied to each layer's activations during training, with a learned scale and shift so the network can undo it.",
+      "human": null
+    },
+    {
+      "id": "dropout-from-ensembles",
+      "concept": "Dropout",
+      "anchor": "Ensemble averaging",
+      "bridge": "Like training an ensemble, except the sub-networks share weights and each training step randomly switches some units off.",
+      "human": null
+    },
+    {
+      "id": "descent-from-photosynthesis",
+      "concept": "Gradient descent",
+      "anchor": "Photosynthesis",
+      "bridge": "Like photosynthesis, except it turns light into sugar.",
+      "human": null
+    },
+    {
+      "id": "rnn-false-no-weights",
+      "concept": "Recurrent neural network",
+      "anchor": "Feedforward network",
+      "bridge": "Like a feedforward network, except it has no weights, so it needs no training.",
+      "human": null
+    },
+    {
+      "id": "lstm-names-without-building",
+      "concept": "LSTM",
+      "anchor": "Recurrent neural network",
+      "bridge": "Like a recurrent network. LSTMs are a type of neural network that is used in many applications.",
+      "human": null
+    },
+    {
+      "id": "left-join-reversed",
+      "concept": "LEFT JOIN",
+      "anchor": "INNER JOIN",
+      "bridge": "Like an inner join, except it keeps only the rows where both tables match, so it returns fewer rows.",
+      "human": null
+    },
+    {
+      "id": "batchnorm-garbled",
+      "concept": "Batch normalisation",
+      "anchor": "Standardisation",
+      "bridge": "Like standardisation, except it removes the mean and divides by the variance, then adds the gradient back in.",
+      "human": null
+    },
+    {
+      "id": "dropout-wrong-phase",
+      "concept": "Dropout",
+      "anchor": "Ensemble averaging",
+      "bridge": "Like ensemble averaging, except dropout is used only at test time to make predictions faster.",
+      "human": null
+    }
+  ]
+}
