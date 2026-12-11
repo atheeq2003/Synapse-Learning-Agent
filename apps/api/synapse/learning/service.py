@@ -467,6 +467,12 @@ async def _graph_now(session: AsyncSession, *, now: datetime) -> tuple[int, Prer
     return version, scoring.prerequisite_map(edges)
 
 
+async def current_graph_version(session: AsyncSession) -> int:
+    """The graph version the live prerequisite map has now (the one new evidence would carry).
+    Reads only; nothing is stored."""
+    return scoring.graph_fingerprint(await graph.prerequisite_edges(session))
+
+
 async def hold_writer_lock(uow: UnitOfWork | MaintUnitOfWork) -> None:
     """Take, until the transaction ends, the per-user lock every writer of the user's knowledge
     takes (`record_evidence`). A memory reset holds it while it deletes, so an evidence write

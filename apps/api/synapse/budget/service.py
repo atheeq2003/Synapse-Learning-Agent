@@ -9,6 +9,7 @@ the LLM gateway. Reservations nobody closed are released by `sweep`.
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
+from functools import lru_cache
 from typing import Final
 from uuid import UUID
 
@@ -18,7 +19,7 @@ from opentelemetry import trace
 from synapse.audit.service import Actor, EventType, Result
 from synapse.audit.service import record as record_audit
 from synapse.budget import repository
-from synapse.budget.config import INSTANCE_PLAN, USER_PLAN
+from synapse.budget.config import INSTANCE_PLAN, USER_PLAN, load_budget_config
 from synapse.budget.config import BudgetConfig as BudgetConfig  # re-exported for other modules
 from synapse.budget.core import rules
 from synapse.budget.core.rules import Balance
@@ -47,6 +48,12 @@ class Usage:
 class BreakerStatus:
     is_open: bool
     resets_at: datetime  # the next UTC midnight: when a new day starts at zero
+
+
+@lru_cache(maxsize=1)
+def default_config() -> BudgetConfig:
+    """The budget config from `config/budgets.yaml`, read once per process."""
+    return load_budget_config()
 
 
 async def _day_limit(uow: UnitOfWork, config: BudgetConfig) -> int:
