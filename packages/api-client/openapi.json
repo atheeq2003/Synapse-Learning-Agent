@@ -1328,6 +1328,16 @@
             "title": "Id",
             "type": "string"
           },
+          "relate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RelateOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "role": {
             "enum": [
               "user",
@@ -1481,6 +1491,46 @@
           "code"
         ],
         "title": "MsgError",
+        "type": "object"
+      },
+      "MsgRelate": {
+        "additionalProperties": false,
+        "description": "The reply builds on a familiar concept: the id of the concept and of the message it was\nlearned in (the learner's own). Sent once, after `msg.start` and before the text.",
+        "properties": {
+          "anchor_concept_id": {
+            "format": "uuid",
+            "title": "Anchor Concept Id",
+            "type": "string"
+          },
+          "anchor_message_id": {
+            "format": "uuid",
+            "title": "Anchor Message Id",
+            "type": "string"
+          },
+          "message_id": {
+            "format": "uuid",
+            "title": "Message Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "msg.relate",
+            "default": "msg.relate",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "message_id",
+          "anchor_concept_id",
+          "anchor_message_id"
+        ],
+        "title": "MsgRelate",
         "type": "object"
       },
       "MsgStart": {
@@ -2273,6 +2323,74 @@
           "idempotency_key"
         ],
         "title": "RatingRequest",
+        "type": "object"
+      },
+      "RelateFeedbackRequest": {
+        "description": "Call a reply's relate callout not helpful. The `idempotency_key` makes a retry safe.",
+        "properties": {
+          "idempotency_key": {
+            "description": "A new random value per click.",
+            "maxLength": 100,
+            "minLength": 8,
+            "title": "Idempotency Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "idempotency_key"
+        ],
+        "title": "RelateFeedbackRequest",
+        "type": "object"
+      },
+      "RelateOut": {
+        "description": "A reply's relate callout: the familiar concept it builds on, and the message it was learned\nin (one of the caller's own). `topic_*` name a topic of the caller's that holds the concept, if\nany, so the panel can say when it is another topic.",
+        "properties": {
+          "concept_id": {
+            "format": "uuid",
+            "title": "Concept Id",
+            "type": "string"
+          },
+          "concept_name": {
+            "title": "Concept Name",
+            "type": "string"
+          },
+          "message_id": {
+            "format": "uuid",
+            "title": "Message Id",
+            "type": "string"
+          },
+          "topic_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Id"
+          },
+          "topic_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Name"
+          }
+        },
+        "required": [
+          "concept_id",
+          "concept_name",
+          "message_id",
+          "topic_id",
+          "topic_name"
+        ],
+        "title": "RelateOut",
         "type": "object"
       },
       "RemindersOut": {
@@ -3257,6 +3375,7 @@
             "msg.delta": "#/components/schemas/MsgDelta",
             "msg.done": "#/components/schemas/MsgDone",
             "msg.error": "#/components/schemas/MsgError",
+            "msg.relate": "#/components/schemas/MsgRelate",
             "msg.start": "#/components/schemas/MsgStart"
           },
           "propertyName": "type"
@@ -3264,6 +3383,9 @@
         "oneOf": [
           {
             "$ref": "#/components/schemas/MsgStart"
+          },
+          {
+            "$ref": "#/components/schemas/MsgRelate"
           },
           {
             "$ref": "#/components/schemas/MsgDelta"
@@ -5219,6 +5341,67 @@
           }
         ],
         "summary": "Rate Message",
+        "x-synapse-effects": [
+          "write"
+        ]
+      }
+    },
+    "/v1/messages/{message_id}/relate-feedback": {
+      "post": {
+        "description": "Call a reply's relate callout not helpful: that familiar concept is not used again for this\nconcept. 404 for a message that is not your tutor reply or has no callout; 409\n`message_not_finished` while it still streams or if it failed.",
+        "operationId": "rate_relate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Message Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RelateFeedbackRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Rate Relate",
         "x-synapse-effects": [
           "write"
         ]

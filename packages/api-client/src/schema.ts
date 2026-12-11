@@ -712,6 +712,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/messages/{message_id}/relate-feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rate Relate
+         * @description Call a reply's relate callout not helpful: that familiar concept is not used again for this
+         *     concept. 404 for a message that is not your tutor reply or has no callout; 409
+         *     `message_not_finished` while it still streams or if it failed.
+         */
+        post: operations["rate_relate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/probes/{probe_id}": {
         parameters: {
             query?: never;
@@ -1869,6 +1891,7 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            relate?: components["schemas"]["RelateOut"] | null;
             /**
              * Role
              * @enum {string}
@@ -1965,6 +1988,39 @@ export interface components {
              * @enum {string}
              */
             type: "msg.error";
+            /**
+             * V
+             * @default 1
+             * @constant
+             */
+            v: 1;
+        };
+        /**
+         * MsgRelate
+         * @description The reply builds on a familiar concept: the id of the concept and of the message it was
+         *     learned in (the learner's own). Sent once, after `msg.start` and before the text.
+         */
+        MsgRelate: {
+            /**
+             * Anchor Concept Id
+             * Format: uuid
+             */
+            anchor_concept_id: string;
+            /**
+             * Anchor Message Id
+             * Format: uuid
+             */
+            anchor_message_id: string;
+            /**
+             * Message Id
+             * Format: uuid
+             */
+            message_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "msg.relate";
             /**
              * V
              * @default 1
@@ -2337,6 +2393,41 @@ export interface components {
              * @enum {string}
              */
             rating: "helpful" | "not_helpful";
+        };
+        /**
+         * RelateFeedbackRequest
+         * @description Call a reply's relate callout not helpful. The `idempotency_key` makes a retry safe.
+         */
+        RelateFeedbackRequest: {
+            /**
+             * Idempotency Key
+             * @description A new random value per click.
+             */
+            idempotency_key: string;
+        };
+        /**
+         * RelateOut
+         * @description A reply's relate callout: the familiar concept it builds on, and the message it was learned
+         *     in (one of the caller's own). `topic_*` name a topic of the caller's that holds the concept, if
+         *     any, so the panel can say when it is another topic.
+         */
+        RelateOut: {
+            /**
+             * Concept Id
+             * Format: uuid
+             */
+            concept_id: string;
+            /** Concept Name */
+            concept_name: string;
+            /**
+             * Message Id
+             * Format: uuid
+             */
+            message_id: string;
+            /** Topic Id */
+            topic_id: string | null;
+            /** Topic Name */
+            topic_name: string | null;
         };
         /** RemindersOut */
         RemindersOut: {
@@ -2769,7 +2860,7 @@ export interface components {
          * TutorStreamEvent
          * @description The JSON of one `data:` line of a tutor reply stream; `type` says which.
          */
-        TutorStreamEvent: components["schemas"]["MsgStart"] | components["schemas"]["MsgDelta"] | components["schemas"]["MsgDone"] | components["schemas"]["MsgError"];
+        TutorStreamEvent: components["schemas"]["MsgStart"] | components["schemas"]["MsgRelate"] | components["schemas"]["MsgDelta"] | components["schemas"]["MsgDone"] | components["schemas"]["MsgError"];
         /** UnsubscribeRequest */
         UnsubscribeRequest: {
             /** Token */
@@ -3961,6 +4052,42 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["RatingOut"];
                 };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    rate_relate: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The value of the `synapse_csrf` cookie. */
+                "X-Synapse-CSRF": string;
+            };
+            path: {
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RelateFeedbackRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Problem (RFC 9457 problem+json) */
             default: {
