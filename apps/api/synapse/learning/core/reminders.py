@@ -30,7 +30,8 @@ def valid_zone(name: str) -> bool:
     """True for an IANA zone name the runtime knows (for example `Europe/London`)."""
     try:
         ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError):
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        # OSError: a name the file system refuses (for example, one too long for a path).
         return False
     return True
 
@@ -41,7 +42,7 @@ def local_time(now: datetime, zone: str) -> LocalTime:
     tz: tzinfo
     try:
         tz = ZoneInfo(zone)
-    except (ZoneInfoNotFoundError, ValueError):
+    except (ZoneInfoNotFoundError, ValueError, OSError):
         tz = UTC
     local = now.astimezone(tz)
     return LocalTime(local.date(), local.hour)
