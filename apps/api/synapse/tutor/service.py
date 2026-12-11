@@ -36,6 +36,7 @@ from synapse.tutor.errors import (
     StreamInProgressError,
     UnknownBlockError,
 )
+from synapse.tutor.relate import planner as relate_planner
 
 log = structlog.get_logger("synapse.tutor")
 tracer = trace.get_tracer("synapse.tutor")
@@ -104,6 +105,21 @@ async def open_thread(uow: UnitOfWork, concept_id: UUID, *, now: datetime) -> Th
         if found is None:  # the row was there a moment ago
             raise NotFoundError
         return await _view(uow, found[0], resolved)
+
+
+async def request_relate_plan(
+    uow: UnitOfWork,
+    concept_id: UUID,
+    *,
+    now: datetime,
+    traceparent: str | None,
+    request_id: str | None,
+) -> UUID | None:
+    """Queue the relate plan for a concept the caller is opening. Returns the new plan's id, to be
+    sent after the commit, or None when no job is needed (see `relate.planner.request`)."""
+    return await relate_planner.request(
+        uow, concept_id, now=now, traceparent=traceparent, request_id=request_id
+    )
 
 
 async def read_thread(uow: UnitOfWork, thread_id: UUID) -> ThreadView:
