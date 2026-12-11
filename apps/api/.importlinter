@@ -48,6 +48,7 @@ forbidden_modules =
     langgraph
 ignore_imports =
     synapse.tutor.relate.graph -> langgraph
+    synapse.tutor.relate.graph -> langgraph.**
 unmatched_ignore_imports_alerting = none
 
 [importlinter:contract:no-langchain]
