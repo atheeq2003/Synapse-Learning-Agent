@@ -48,6 +48,7 @@ const BY_CODE: Record<string, string> = {
   byo_key_out_of_credit: "Your Anthropic key has no credit left. Add credit or use another key.",
   byo_key_unreadable: "Your saved Anthropic key could not be read. Delete it and save it again.",
   byo_key_unavailable: "Your Anthropic key cannot be used on this instance right now. Try again later.",
+  reminder_link_invalid: "This link is not valid. Turn reminders off in Settings instead.",
 };
 
 /** A short message with optional actions, for the toast host. */

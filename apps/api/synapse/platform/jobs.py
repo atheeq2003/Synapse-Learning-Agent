@@ -29,8 +29,10 @@ EXPORT_TASK: Final = "synapse.export.build"
 RESET_TASK: Final = "synapse.memory.reset"
 SWEEP_TASK: Final = "synapse.sweep"
 PURGE_TRACES_TASK: Final = "synapse.llm.purge_traces"
+REMINDER_TASK: Final = "synapse.reminders.send"
 SWEEP_EVERY_SECONDS: Final = 30.0
 PURGE_SCHEDULE: Final = crontab(hour=3, minute=20)  # UTC, once a night
+REMINDER_SCHEDULE: Final = crontab(minute=0)  # UTC, every hour on the hour
 TRACEPARENT: Final = "traceparent"
 REQUEST_ID: Final = "request_id"
 
@@ -50,6 +52,13 @@ def build_celery(settings: Settings, include: list[str] | None = None) -> Celery
             "options": {"queue": DEFAULT_QUEUE},
         }
     }
+    # Hourly: the reminder sweep sends each learner at most one email a local day (its own rows).
+    if settings.flags().reminders:
+        beat_schedule["send-reminders"] = {
+            "task": REMINDER_TASK,
+            "schedule": REMINDER_SCHEDULE,
+            "options": {"queue": DEFAULT_QUEUE},
+        }
     # Only where the LLM debug-text purge is on (hosted, or self-host with LLM_TRACE_CONTENT).
     if purge_enabled(settings):
         beat_schedule["purge-llm-traces"] = {

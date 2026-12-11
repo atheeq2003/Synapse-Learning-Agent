@@ -29,6 +29,7 @@ API = Path(__file__).resolve().parents[2]
 LENIENT_LIMITS = Path(__file__).resolve().parent / "lenient_limits.yaml"
 USER_REF_SECRET = "integration-test-user-ref-secret-0123456789"
 EXPORT_LINK_SECRET = "integration-test-export-link-secret-0123456789"
+REMINDER_LINK_SECRET = "integration-test-reminder-link-secret-0123456789"
 # Archives of the integration runs go to a folder of their own, never into the source tree.
 EXPORT_DIR = Path(tempfile.mkdtemp(prefix="synapse-exports-"))
 API_BASE_URL = "https://testserver"
@@ -76,6 +77,7 @@ class Stack:
             "redis_url": self.redis_url,
             "user_ref_secret": USER_REF_SECRET,
             "export_link_secret": EXPORT_LINK_SECRET,
+            "reminder_link_secret": REMINDER_LINK_SECRET,
             "export_local_dir": str(EXPORT_DIR),
             "api_base_url": API_BASE_URL,
             "limits_file": str(LENIENT_LIMITS),

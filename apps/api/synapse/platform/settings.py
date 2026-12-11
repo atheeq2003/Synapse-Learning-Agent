@@ -124,6 +124,8 @@ class Settings(BaseSettings):
     web_base_url: str | None = Field(default=None, validate_default=True)
     resend_api_key: SecretStr | None = Field(default=None, validate_default=True)
     email_from: str | None = Field(default=None, validate_default=True)
+    # Signs the one-click unsubscribe link in reminder emails. Needed when reminders are on.
+    reminder_link_secret: SecretStr | None = Field(default=None, validate_default=True)
     # Session cookies. Unset domain: host-only cookies. Secure off only for plain-HTTP local use.
     cookie_domain: str | None = None
     cookie_secure: bool = True
@@ -374,6 +376,28 @@ class Settings(BaseSettings):
             raise PydanticCustomError("needed_for_email", "Needed when FEATURE_EMAIL is on")
         return value
 
+    @field_validator("reminder_link_secret")
+    @classmethod
+    def _reminder_link_secret(
+        cls, value: SecretStr | None, info: ValidationInfo
+    ) -> SecretStr | None:
+        mode = info.data.get("instance_mode")
+        if mode is None or "feature_email" not in info.data or "feature_reminders" not in info.data:
+            return value  # an invalid value is reported on its own
+        email = _resolve(mode, info.data["feature_email"])
+        override: bool | None = info.data["feature_reminders"]
+        if not (email if override is None else override):
+            return value
+        if value is None:
+            raise PydanticCustomError("needed_for_reminders", "Needed when reminders are on")
+        if len(value.get_secret_value()) < USER_REF_SECRET_MIN_LENGTH:
+            raise PydanticCustomError(
+                "secret_too_short",
+                "Must be at least {length} characters",
+                {"length": USER_REF_SECRET_MIN_LENGTH},
+            )
+        return value
+
     @field_validator("cookie_domain")
     @classmethod
     def _is_domain(cls, value: str | None) -> str | None:
@@ -452,6 +476,8 @@ def _describe(error: ValidationError) -> str:
             name += " (needed when FEATURE_EMAIL is on)"
         elif item["type"] == "oauth_pair":
             name += " (set together with the client id)"
+        elif item["type"] == "needed_for_reminders":
+            name += " (needed when reminders are on)"
         elif item["type"] == "needed_for_oauth":
             name += " (needed when an OAuth provider is on)"
         elif item["type"] == "langfuse_pair":
@@ -461,6 +487,7 @@ def _describe(error: ValidationError) -> str:
             "needed_for_email",
             "needed_for_oauth",
             "needed_for_export",
+            "needed_for_reminders",
         )
         (missing if is_missing else invalid).append(name)
     parts = []

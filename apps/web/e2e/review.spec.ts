@@ -234,6 +234,8 @@ test("reviews with no checked question are left out and the summary says how man
   await page.keyboard.press("1");
   await page.keyboard.press("s");
   await page.keyboard.press("Enter");
+  // Wait for the grade before moving on: a second Enter sent while grading is in flight is lost.
+  await expect(page.getByTestId("check-result")).toHaveText("Not quite.");
   await page.keyboard.press("Enter");
 
   await expect(page.getByTestId("review-count")).toHaveText("1 reviewed");

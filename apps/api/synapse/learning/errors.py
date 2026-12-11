@@ -45,3 +45,17 @@ class GraderUnavailableError(DomainError):
 
     code = "grader_unavailable"
     detail = "Grading is not available right now. Nothing was recorded. Try again in a moment."
+
+
+class ReminderSettingsError(DomainError):
+    """A reminder setting does not fit: the time zone is not one the runtime knows."""
+
+    code = "reminder_settings_invalid"
+    detail = "The reminder settings are not valid."
+
+
+class ReminderLinkError(DomainError):
+    """The unsubscribe link is not one this instance made, or its learner is gone."""
+
+    code = "reminder_link_invalid"
+    detail = "This link is not valid."
