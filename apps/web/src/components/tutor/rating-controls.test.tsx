@@ -19,6 +19,7 @@ const reply = (content: string, status: "complete" | "streaming" | "failed" = "c
   content,
   status,
   errorCode: null,
+  relate: null,
 });
 const show = (message = reply("Loops repeat.")) =>
   render(<Message message={message} first={false} canRetry={false} onRetry={() => undefined} />);
