@@ -81,7 +81,9 @@ jobs:
   map-eval:
     # Offline (recorded fixtures, no Docker, no network, no API key). Checks the reference graphs
     # (schema, sources, cycles), the metric code, the recorded maps for Synapse and the baseline,
-    # the personalisation rules and the prompt-injection set. Any failure fails the PR.
+    # the personalisation rules, the grading agreement and quiz-quality code, the labelled grading
+    # set and the prompt-injection set. Any failure fails the PR; a topic or rubric with no
+    # recording is reported as pending and does not fail it.
     name: map-eval
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -92,12 +94,19 @@ jobs:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
       - run: uv sync --locked
-      - run: uv run pytest tests/unit/test_map_metrics.py tests/evals -q
+      - run: uv run pytest tests/unit/test_map_metrics.py tests/unit/test_grading_agreement.py tests/unit/test_quiz_quality.py tests/evals -q
       - name: Score the recorded maps and write the report
         run: uv run python -m tests.evals.map_eval --out "$RUNNER_TEMP/map-eval.md"
-      - name: Show the report
+      - name: Score the recorded grades and write the report
+        run: uv run python -m tests.evals.grading_eval --out "$RUNNER_TEMP/grading-eval.md"
+      - name: Score the recorded questions and write the report
+        run: uv run python -m tests.evals.quiz_eval --out "$RUNNER_TEMP/quiz-eval.md"
+      - name: Show the reports
         if: always()
-        run: cat "$RUNNER_TEMP/map-eval.md" >> "$GITHUB_STEP_SUMMARY" || true
+        run: |
+          cat "$RUNNER_TEMP/map-eval.md" >> "$GITHUB_STEP_SUMMARY" || true
+          cat "$RUNNER_TEMP/grading-eval.md" >> "$GITHUB_STEP_SUMMARY" || true
+          cat "$RUNNER_TEMP/quiz-eval.md" >> "$GITHUB_STEP_SUMMARY" || true
 
   api-client:
     # The committed client must match a fresh generation from the API's OpenAPI document.
