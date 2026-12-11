@@ -9,6 +9,7 @@ from synapse.http.v1 import (
     answers,
     audit,
     auth,
+    dashboard,
     explain_back,
     exports,
     instance,
@@ -60,4 +61,5 @@ router.include_router(resets.router)
 router.include_router(llm_keys.router)
 router.include_router(scores.router)
 router.include_router(reviews.router)
+router.include_router(dashboard.router)
 router.include_router(reminders.router)
