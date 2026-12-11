@@ -250,6 +250,8 @@ async function stubCheck(
 async function openLoops(page: Page) {
   await page.goto(`/topics/${TOPIC}`);
   await expect(page.getByTestId("map-live")).toHaveText("Map ready.");
+  // The desktop project opens the canvas already; the click keeps these tests on it.
+  await page.getByTestId("map-view-map").click();
   await page.locator(".react-flow__node-concept").first().focus();
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("concept-panel")).toBeVisible();

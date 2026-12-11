@@ -8,7 +8,7 @@ local setup, the worker and browser tests". Run everything with `npm run e2e`, o
 
 Some specs sign in for real (`auth`, `sessions`, `usage`, `banner`, `new-topic`). The others fake
 the whole API so a page's behaviour is tested without a model, an account or a database:
-`map`, `check`, `quick-check`, `explain-back`, `probe`, `tutor`, `topics`, `dashboard`, `memory`, `score`, `delete-account` and `toast`. They all import `test` and
+`map`, `map-keyboard`, `map-list`, `check`, `quick-check`, `explain-back`, `probe`, `tutor`, `topics`, `dashboard`, `memory`, `score`, `delete-account` and `toast`. They all import `test` and
 `expect` from [fixtures.ts](fixtures.ts) instead of `@playwright/test`.
 
 The fixture runs for every test in those specs, with no setup:
