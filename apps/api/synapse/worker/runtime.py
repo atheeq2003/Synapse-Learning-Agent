@@ -51,6 +51,7 @@ from synapse.platform.llm.langfuse import build_eraser, build_trace_store
 from synapse.platform.llm.trace_purge import PurgeReport, purge_enabled, run_purge
 from synapse.platform.settings import Settings, load_settings
 from synapse.platform.telemetry import configure_telemetry, instrument_engine
+from synapse.tutor.relate import planner as relate_planner
 from synapse.tutor.service import sweep_stale
 from synapse.worker.sweeps import every_minute_isolated
 
@@ -80,6 +81,7 @@ class Resources:
     sweep: Callable[[datetime], Awaitable[int]]
     delete: Callable[[UUID, datetime], Awaitable[memory.Outcome]]
     extract: Callable[[UUID, datetime], Awaitable[extraction.Outcome]]
+    relate: Callable[[UUID, datetime], Awaitable[relate_planner.Outcome]]
     export: Callable[[UUID, datetime], Awaitable[exports.Attempt]]
     reset: Callable[[UUID, datetime], Awaitable[resets.Attempt]]
     purge: Callable[[datetime], Awaitable[PurgeReport]]
@@ -196,6 +198,15 @@ class Runtime:
                 database=database,
                 claim=claim_extraction,
                 dispatch=send_extraction,
+                now=now,
+            )
+
+        async def relate(plan_id: UUID, now: datetime) -> relate_planner.Outcome:
+            return await relate_planner.run(
+                sched_db=sched_db,
+                database=database,
+                gateway=gateway,
+                plan_id=plan_id,
                 now=now,
             )
 
@@ -372,6 +383,7 @@ class Runtime:
             sweep,
             delete,
             extract,
+            relate,
             run_export,
             run_reset,
             purge_traces,

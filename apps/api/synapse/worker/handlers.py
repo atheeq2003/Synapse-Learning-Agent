@@ -20,6 +20,7 @@ from synapse.memory.extraction import Outcome as ExtractionOutcome
 from synapse.memory.reset import Attempt as ResetAttempt
 from synapse.memory.service import Outcome as DeletionOutcome
 from synapse.platform.jobs import REQUEST_ID, attach_trace, detach_trace
+from synapse.tutor.relate.planner import Outcome as RelateOutcome
 
 tracer = trace.get_tracer("synapse.worker")
 
@@ -92,6 +93,26 @@ async def handle_extraction(
             tracer.start_as_current_span("worker.memory_extraction"),
         ):
             return await extract(extraction_id, now)
+    finally:
+        detach_trace(token)
+
+
+async def handle_relate_plan(
+    run: Callable[[UUID, datetime], Awaitable[RelateOutcome]],
+    plan_id: UUID,
+    now: datetime,
+    headers: Mapping[str, Any] | None,
+) -> RelateOutcome:
+    """Run one relate plan inside the trace and request id of the request that queued it."""
+    token = attach_trace(headers)
+    request_id = (headers or {}).get(REQUEST_ID)
+    bound = {REQUEST_ID: request_id} if isinstance(request_id, str) and request_id else {}
+    try:
+        with (
+            structlog.contextvars.bound_contextvars(**bound),
+            tracer.start_as_current_span("worker.relate_plan"),
+        ):
+            return await run(plan_id, now)
     finally:
         detach_trace(token)
 
