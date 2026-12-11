@@ -521,6 +521,26 @@ async def open_misconceptions(
     return {concept_id: keys for concept_id, (_, keys) in read.items() if keys}
 
 
+async def proven_concepts(uow: UnitOfWork, concept_ids: Collection[UUID]) -> set[UUID]:
+    """The concepts of `concept_ids` on which the signed-in user has a passed answer of their own
+    (a check, a review or an explanation). Probe answers, inferred passes and self-reports do not
+    count. A concept with evidence under an id merged later counts for the surviving concept.
+    This reads evidence presence only; state still comes from `states_for`."""
+    if not concept_ids:
+        return set()
+    same = await graph.same_concepts(uow.session, list(concept_ids))
+    wanted: set[UUID] = set()
+    for survivor, older in same.values():
+        wanted.add(survivor)
+        wanted.update(older)
+    proven = await repository.proven_ids(uow.session, uow.scope.user_id, wanted)
+    return {
+        concept_id
+        for concept_id in concept_ids
+        if same[concept_id][0] in proven or any(o in proven for o in same[concept_id][1])
+    }
+
+
 async def activity(uow: UnitOfWork) -> dict[UUID, datetime]:
     """When the signed-in user last had evidence on each concept, keyed by the surviving concept
     id (an event stored under an id merged later counts for the concept it was merged into)."""
