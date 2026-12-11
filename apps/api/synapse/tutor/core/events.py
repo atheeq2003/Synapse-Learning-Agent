@@ -22,6 +22,15 @@ class MsgStart(_Event):
     learner_message_id: UUID
 
 
+class MsgRelate(_Event):
+    """The reply builds on a familiar concept: the id of the concept and of the message it was
+    learned in (the learner's own). Sent once, after `msg.start` and before the text."""
+
+    type: Literal["msg.relate"] = "msg.relate"
+    anchor_concept_id: UUID
+    anchor_message_id: UUID
+
+
 class MsgDelta(_Event):
     type: Literal["msg.delta"] = "msg.delta"
     text: str
@@ -40,8 +49,8 @@ class MsgError(_Event):
     code: Literal["provider_error", "tutor_failed", "cancelled", "store_failed"]
 
 
-EVENT_MODELS: Final = (MsgStart, MsgDelta, MsgDone, MsgError)
-TutorEvent = MsgStart | MsgDelta | MsgDone | MsgError
+EVENT_MODELS: Final = (MsgStart, MsgRelate, MsgDelta, MsgDone, MsgError)
+TutorEvent = MsgStart | MsgRelate | MsgDelta | MsgDone | MsgError
 
 
 def frame(event: TutorEvent) -> str:

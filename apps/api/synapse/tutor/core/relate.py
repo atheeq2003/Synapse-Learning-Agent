@@ -164,3 +164,39 @@ def after_decide(
     if failures <= max_retries and pool_size > 0:
         return "choose"
     return "plain"
+
+
+# The relate callout of a tutor reply: the plan's link as the reply uses it, and the data block the
+# tutor prompt reads. Pure, like the rest of this module.
+
+
+@dataclass(frozen=True, slots=True)
+class Link:
+    """A familiar concept a reply builds on: the message it was learned in, and the bridge text."""
+
+    concept_id: UUID
+    message_id: UUID
+    bridge: str
+
+
+def link_of(
+    *,
+    kind: str | None,
+    anchor_concept_id: UUID | None,
+    source_message_id: UUID | None,
+    bridge_text: str | None,
+    dismissed: frozenset[UUID],
+) -> Link | None:
+    """The plan's link, or None: a plain plan, a plan without its parts, or an anchor the learner
+    called not helpful for this concept (it is not used again)."""
+    if kind != "relate" or anchor_concept_id is None or source_message_id is None:
+        return None
+    if bridge_text is None or anchor_concept_id in dismissed:
+        return None
+    return Link(anchor_concept_id, source_message_id, bridge_text)
+
+
+def prompt_block(anchor_name: str, bridge: str) -> str:
+    """The relate data block of the tutor prompt: the familiar concept's name and the draft bridge.
+    Both are quoted data; the prompt says what to do with them. Empty for no link."""
+    return f"Familiar concept: {anchor_name}\nDraft bridge: {bridge}"
