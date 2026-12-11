@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Final
 from uuid import UUID
 
-from sqlalchemy import bindparam, text
+from sqlalchemy import String, bindparam, text
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -204,6 +204,29 @@ async def reachable_prerequisites(session: AsyncSession, start: UUID) -> dict[UU
     return graph
 
 
+# Relate candidates for :id: the concepts one edge of `types` away (either way) and the :limit
+# nearest by embedding, each with its cosine similarity to :id. :id itself is never a candidate.
+_RELATE_NEIGHBOURS: Final = text(
+    """
+    WITH target AS (SELECT embedding FROM concepts WHERE id = :id),
+    linked AS (
+        SELECT CASE WHEN e.src_id = :id THEN e.dst_id ELSE e.src_id END AS other_id
+        FROM edges e
+        WHERE e.type = ANY(:types) AND (e.src_id = :id OR e.dst_id = :id)
+    ),
+    near AS (
+        SELECT c.id AS other_id FROM concepts c
+        WHERE c.id <> :id
+        ORDER BY c.embedding <=> (SELECT embedding FROM concepts WHERE id = :id) LIMIT :limit
+    ),
+    pool AS (SELECT other_id FROM linked UNION SELECT other_id FROM near)
+    SELECT c.id, c.name, c.description, 1 - (c.embedding <=> t.embedding) AS similarity
+    FROM pool p JOIN concepts c ON c.id = p.other_id, target t
+    WHERE c.id <> :id
+    """
+).bindparams(bindparam("types", type_=ARRAY(String)))
+
+
 # The prerequisites of :start and theirs, following edges backward.
 _PREREQUISITES: Final = text(
     """
@@ -233,3 +256,14 @@ async def prerequisites_of(session: AsyncSession, start: UUID) -> dict[UUID, set
     for row in await session.execute(_PREREQUISITES, {"start": start}):
         needs.setdefault(row.dst_id, set()).add(row.src_id)
     return needs
+
+
+async def relate_neighbours(
+    session: AsyncSession, concept_id: UUID, *, edge_types: Sequence[str], limit: int
+) -> list[Neighbour]:
+    """Candidates for relating `concept_id` to a familiar one: its edge neighbours of `edge_types`
+    and its `limit` nearest by embedding, each with its similarity (no duplicates)."""
+    result = await session.execute(
+        _RELATE_NEIGHBOURS, {"id": concept_id, "types": list(edge_types), "limit": limit}
+    )
+    return [Neighbour(row.id, row.name, row.description, float(row.similarity)) for row in result]

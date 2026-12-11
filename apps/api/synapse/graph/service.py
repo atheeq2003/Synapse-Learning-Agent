@@ -24,8 +24,8 @@ from synapse.graph import builds, repository, topics
 from synapse.graph.core import calibration
 from synapse.graph.core.aliases import resolve
 from synapse.graph.core.cycles import would_close_cycle
-from synapse.graph.core.dedup import MatchVerdict, candidates, clean_name, name_key
-from synapse.graph.core.edges import EdgeType
+from synapse.graph.core.dedup import MatchVerdict, Neighbour, candidates, clean_name, name_key
+from synapse.graph.core.edges import RELATE_EDGE_TYPES, EdgeType
 from synapse.graph.core.personal_map import (
     BaseMap,
     BaseNode,
@@ -87,6 +87,14 @@ async def resolve_concept(session: AsyncSession, concept_id: UUID) -> UUID:
     return resolve(await repository.alias_chain(session, concept_id), concept_id)
 
 
+async def resolve_existing_concept(session: AsyncSession, concept_id: UUID) -> UUID:
+    """The surviving concept id for `concept_id`, or NotFoundError when no such concept exists."""
+    survivor = await resolve_concept(session, concept_id)
+    if not await repository.concept_exists(session, survivor):
+        raise NotFoundError
+    return survivor
+
+
 async def resolve_many(session: AsyncSession, concept_ids: Sequence[UUID]) -> dict[UUID, UUID]:
     """Each id mapped to the concept it resolves to, in one read. Every id is in the result."""
     ids = list(dict.fromkeys(concept_ids))
@@ -111,6 +119,17 @@ async def same_concepts(
         concept_id: (survivor, frozenset(older[survivor]))
         for concept_id, survivor in resolved.items()
     }
+
+
+async def relate_neighbours(
+    session: AsyncSession, concept_id: UUID, *, limit: int
+) -> list[Neighbour]:
+    """The candidates for relating `concept_id` to a familiar concept: its `similar_to`,
+    `generalizes` and `contrasts_with` neighbours and its `limit` nearest by embedding, each with
+    its cosine similarity. Shared concepts only; nothing here is per learner."""
+    return await repository.relate_neighbours(
+        session, concept_id, edge_types=RELATE_EDGE_TYPES, limit=limit
+    )
 
 
 async def concept_names(session: AsyncSession, concept_ids: Sequence[UUID]) -> dict[UUID, str]:
