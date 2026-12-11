@@ -60,6 +60,8 @@ ENTRIES: Final[tuple[Entry, ...]] = (
     Entry("sessions", "user_id", 150, None),
     Entry("oauth_accounts", "user_id", 160, None),
     Entry("email_tokens", "user_id", 170, None),
+    # Reminder send rows: bookkeeping for the once-a-day rule, not learner content.
+    Entry("reminder_sends", "user_id", 165, None),
     # Archives are deleted by the export sweep after 24 hours; a deletion removes the rows. A reset
     # removes them too: an archive holds the memory it was built from.
     Entry("exports", "user_id", 180, None, reset_clears=True),
