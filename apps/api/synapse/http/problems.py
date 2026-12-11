@@ -53,6 +53,8 @@ STATUS_BY_CODE: Final[Mapping[str, int]] = {
     "quick_check_closed": 409,
     "explain_back_unavailable": 409,
     "review_not_due": 409,
+    "reminder_settings_invalid": 422,
+    "reminder_link_invalid": 400,
     "grader_unavailable": 503,
     "stream_in_progress": 409,
     "retry_not_possible": 409,
