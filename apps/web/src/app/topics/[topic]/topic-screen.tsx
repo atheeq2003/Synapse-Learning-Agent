@@ -4,11 +4,12 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { ConceptPanel } from "@/components/check/concept-panel";
+import { ConceptPanel, type PanelAction } from "@/components/check/concept-panel";
 import { ProbeOfferCard } from "@/components/probe/probe-offer";
 import { ProbePanel } from "@/components/probe/probe-panel";
 import { type Focus, MapCanvas } from "@/components/map/map-canvas";
-import { MapToolbar } from "@/components/map/map-toolbar";
+import { MapList } from "@/components/map/map-list";
+import { MapToolbar, type MapView } from "@/components/map/map-toolbar";
 import { EverythingKnown, PathRail } from "@/components/map/path-rail";
 import { type TutorDraft, TutorPanel } from "@/components/tutor/tutor-panel";
 import { TopicSummary } from "@/components/map/topic-summary";
@@ -16,6 +17,8 @@ import { SignedInPage } from "@/components/signed-in-page";
 import { type ProbeOut, api } from "@/lib/api";
 import type { ConceptState } from "@/lib/states";
 import { ANNOUNCE_EVERY_MS, announcement } from "@/lib/map/announce";
+import { type NodeActionKind } from "@/lib/map/actions";
+import { NARROW_QUERY } from "@/lib/map/list";
 import { pathRefs, shownState } from "@/lib/map/personal";
 import { rootRef } from "@/lib/map/reducer";
 import { useMapStream } from "@/lib/map/stream";
@@ -32,6 +35,11 @@ import {
 } from "@/lib/probe/probe";
 import { useProbeOffer } from "@/lib/probe/use-probe-offer";
 import { ARRIVAL_MS, type Arrival, arrivalFor } from "@/lib/quick-check/quick-check";
+
+/** The view a map opens in: the list on a narrow screen, the canvas otherwise. */
+function startingView(): MapView {
+  return typeof window.matchMedia === "function" && window.matchMedia(NARROW_QUERY).matches ? "list" : "map";
+}
 
 /** `/topics/{topic}`: the map, growing as the stream arrives. It only renders what the API sends. */
 export function TopicScreen() {
@@ -53,6 +61,24 @@ function TopicMap({ topicId }: { topicId: string }) {
   const [reveal, setReveal] = useReveal(topicId);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const openRoot = useCallback(() => setSummaryOpen(true), []);
+  // The canvas or the list. Narrow screens start on the list (checked once, when the map opens).
+  // The page renders only after the client has the account, so the window is there to ask.
+  const [view, setView] = useState<MapView>(startingView);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (event.key.toLowerCase() !== "l" || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (target && (/^(input|textarea|select)$/i.test(target.tagName) || target.isContentEditable)) return;
+      const next: MapView = view === "map" ? "list" : "map";
+      setView(next);
+      // The view it leaves may have held the focus; the toggle for the new view takes it.
+      document.querySelector<HTMLElement>(`[data-testid="map-view-${next}"]`)?.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [view]);
+  // A menu pick or key press asks the panel for know / don't know; the panel clears the request.
+  const [pending, setPending] = useState<PanelAction | null>(null);
   const [focus, setFocus] = useState<Focus | null>(null);
   const shown = useMemo(() => shownState(state, reveal), [state, reveal]);
   const path = pathRefs(state);
@@ -201,6 +227,27 @@ function TopicMap({ topicId }: { topicId: string }) {
     setFocusMessage(null);
     setSelected(ref);
   };
+  // What a node's menu, the list or a key asks for. The tutor opens on the node for the actions
+  // that need it; the summary and the score explainer have their own surfaces.
+  const runAction = useCallback(
+    (ref: string, kind: NodeActionKind) => {
+      if (kind === "summary") {
+        setSummaryOpen(true);
+        return;
+      }
+      if (kind === "score") {
+        openScore(ref);
+        return;
+      }
+      select(ref);
+      if (kind === "know" || kind === "dontKnow") setPending({ ref, kind });
+    },
+    [select, openScore],
+  );
+  // Esc with no panel open leaves the canvas: focus goes to the toggle of the view shown.
+  const leaveCanvas = useCallback(() => {
+    document.querySelector<HTMLElement>('[data-testid^="map-view-"][aria-pressed="true"]')?.focus();
+  }, []);
   const closeTutor = useCallback(() => {
     returnTo.current = selected === null ? null : { ref: selected, opener: opener.current };
     setExplaining(null);
@@ -250,6 +297,8 @@ function TopicMap({ topicId }: { topicId: string }) {
         onRetry={() => void retry()}
         reveal={reveal}
         onToggleReveal={() => setReveal(!reveal)}
+        view={view}
+        onViewChange={setView}
       />
       {state.status === "building" && (
         // The path arrives with the stored map; until then it is a placeholder.
@@ -264,21 +313,34 @@ function TopicMap({ topicId }: { topicId: string }) {
           onReveal={() => setReveal(true)}
         />
       )}
-      <div className="relative min-h-0 flex-1" aria-busy={state.status === "building"}>
-        <MapCanvas
-          state={shown}
-          reducedMotion={reducedMotion}
-          reveal={reveal}
-          focus={focus}
-          onOpenRoot={openRoot}
-          onSelect={select}
-          onOpenScore={state.status === "done" ? openScore : undefined}
-          selected={selected}
-          chips={chips}
-          leaving={leaving}
-          unfold={unfold}
-          arrivals={arrivals}
-        />
+      <div className="relative min-h-0 flex-1 overflow-hidden" aria-busy={state.status === "building"}>
+        {view === "list" ? (
+          <MapList
+            state={shown}
+            path={path}
+            chips={chips}
+            selected={selected}
+            onAction={runAction}
+            onOpenRoot={state.status === "done" ? openRoot : undefined}
+          />
+        ) : (
+          <MapCanvas
+            state={shown}
+            reducedMotion={reducedMotion}
+            reveal={reveal}
+            focus={focus}
+            onOpenRoot={openRoot}
+            onSelect={select}
+            onOpenScore={state.status === "done" ? openScore : undefined}
+            selected={selected}
+            chips={chips}
+            leaving={leaving}
+            unfold={unfold}
+            arrivals={arrivals}
+            onAction={runAction}
+            onLeave={leaveCanvas}
+          />
+        )}
         {offerShown && (
           <ProbeOfferCard
             status={offer.status}
@@ -309,6 +371,8 @@ function TopicMap({ topicId }: { topicId: string }) {
           onChip={setChip}
           onChanged={restart}
           onArrive={onArrive}
+          action={pending}
+          onActionDone={() => setPending(null)}
           onClose={closeTutor}
           onOpenScore={() => setExplaining(chosen.ref)}
           onAskTutor={(question) =>
