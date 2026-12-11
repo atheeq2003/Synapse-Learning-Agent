@@ -3,7 +3,11 @@
 # The finder scores each candidate by the cosine similarity of its embedding to the new concept's.
 # A candidate must reach `similarity_threshold` to be used. The learner must have at least
 # `min_learned` concepts in the Learned state before any anchor is returned.
-config_version: 1
+#
+# The relate planner (one background job per learner, concept and version) picks a candidate,
+# drafts the connection and has a judge score it. Changing any value here starts a new config
+# version, so plans made earlier are not reused.
+config_version: 2
 
 # Cosine similarity a candidate must reach (0 to 1). Edge candidates are scored the same way.
 similarity_threshold: 0.70
@@ -13,3 +17,16 @@ embedding_neighbours: 10
 
 # Concepts in the Learned state a learner needs before any anchor is returned.
 min_learned: 3
+
+# The judge scores each rubric line (correct, relevant, uses the anchor) from 0 to 1. A bridge is
+# used only when every line reaches this score.
+judge_threshold: 0.70
+
+# After a failed judge the planner tries the next candidate this many more times (at most 2).
+judge_retries: 2
+
+# Steps the planner graph may take in one run. The default has room for three attempts.
+recursion_limit: 25
+
+# A queued or running plan that has not moved for this many seconds may be taken over.
+lease_seconds: 300

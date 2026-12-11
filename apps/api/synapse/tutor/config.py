@@ -24,6 +24,14 @@ class RelateConfig(BaseModel):
     similarity_threshold: float = Field(ge=0.0, le=1.0)
     embedding_neighbours: int = Field(ge=1, le=50)
     min_learned: int = Field(ge=0, le=100)
+    # The judge's lowest acceptable score (0 to 1) on each rubric line before a bridge is used.
+    judge_threshold: float = Field(ge=0.0, le=1.0)
+    # Retries with the next candidate after a failed judge. At most two; attempts are retries + 1.
+    judge_retries: int = Field(ge=0, le=2)
+    # Steps the relate planner graph may take. A run uses about 4 steps per attempt.
+    recursion_limit: int = Field(ge=5, le=100)
+    # A plan job that stops making progress for this long may be taken over by another run.
+    lease_seconds: int = Field(ge=30, le=3600)
 
 
 def parse(raw: object) -> RelateConfig:
