@@ -68,3 +68,66 @@ describe("thread reducer", () => {
     expect(run({ type: "unavailable" }).phase).toBe("unavailable");
   });
 });
+
+describe("relate callouts", () => {
+  const relate = {
+    concept_id: "c-loops",
+    concept_name: "Loops",
+    message_id: "u-day2",
+    topic_id: null,
+    topic_name: null,
+  };
+  const loaded = {
+    id: "a1",
+    role: "assistant" as const,
+    content: "Like loops, except...",
+    status: "complete" as const,
+    error_code: null,
+    created_at: "2026-12-11T10:00:00Z",
+    relate,
+  };
+
+  test("a stored callout is read with its names, and a reply without one has none", () => {
+    const state = run({ type: "loaded", threadId: "t", messages: [loaded, { ...loaded, id: "a2", relate: undefined }] });
+    expect(state.messages[0]?.relate).toEqual({
+      conceptId: "c-loops",
+      conceptName: "Loops",
+      messageId: "u-day2",
+      topicId: null,
+      topicName: null,
+    });
+    expect(state.messages[1]?.relate).toBeNull();
+  });
+
+  test("msg.relate leaves the text alone; the reload brings the names", () => {
+    const state = run(
+      { type: "loaded", threadId: "t", messages: [] },
+      { type: "sending", tempId: "pending-1", content: "Explain", retryId: null },
+      { type: "event", tempId: "pending-1", event: start },
+      {
+        type: "event",
+        tempId: "pending-1",
+        event: { type: "msg.relate", v: 1, message_id: "a1", anchor_concept_id: "c-loops", anchor_message_id: "u-day2" },
+      },
+    );
+    expect(state.messages.find((m) => m.id === "a1")?.relate).toBeNull();
+    const refreshed = reduceThread(state, { type: "refreshed", messages: [loaded] });
+    expect(refreshed.messages).toHaveLength(1);
+    expect(refreshed.messages[0]?.relate?.conceptName).toBe("Loops");
+  });
+
+  test("a dismissed callout is hidden on that reply only", () => {
+    const state = run({ type: "loaded", threadId: "t", messages: [loaded, { ...loaded, id: "a2" }] });
+    const next = reduceThread(state, { type: "relate-dismissed", messageId: "a1" });
+    expect(next.messages.map((m) => m.relate)).toEqual([null, state.messages[1]?.relate]);
+  });
+
+  test("a topic that is named when it is another one's", () => {
+    const state = run({
+      type: "loaded",
+      threadId: "t",
+      messages: [{ ...loaded, relate: { ...relate, topic_id: "topic-2", topic_name: "Neural nets" } }],
+    });
+    expect(state.messages[0]?.relate?.topicName).toBe("Neural nets");
+  });
+});

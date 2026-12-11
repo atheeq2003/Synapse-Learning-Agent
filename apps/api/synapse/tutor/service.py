@@ -30,6 +30,7 @@ from synapse.tutor.core import analogy as analogy_core
 from synapse.tutor.core import history as core
 from synapse.tutor.core import level as level_core
 from synapse.tutor.core import notes as notes_core
+from synapse.tutor.core import relate as relate_core
 from synapse.tutor.errors import (
     MessageNotFinishedError,
     RetryNotPossibleError,
@@ -41,9 +42,21 @@ from synapse.tutor.relate import planner as relate_planner
 log = structlog.get_logger("synapse.tutor")
 tracer = trace.get_tracer("synapse.tutor")
 
-PROMPT_ID: Final = "tutor_reply@v4"
+PROMPT_ID: Final = "tutor_reply@v5"
 SWEEP_BATCH: Final = 50
 _STALE: Final = timedelta(seconds=core.STALE_AFTER_SECONDS)
+
+
+@dataclass(frozen=True, slots=True)
+class RelateView:
+    """A reply's relate callout: the familiar concept, the message it was learned in, and the
+    topic that holds that concept (None when no topic of the learner's holds it)."""
+
+    concept_id: UUID
+    concept_name: str
+    message_id: UUID
+    topic_id: UUID | None
+    topic_name: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +68,7 @@ class MessageView:
     error_code: str | None
     reply_to_id: UUID | None
     created_at: datetime
+    relate: RelateView | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +76,15 @@ class ThreadView:
     id: UUID
     concept_id: UUID
     messages: list[MessageView]
+
+
+@dataclass(frozen=True, slots=True)
+class RelateRef:
+    """What the stream announces with `msg.relate`: the familiar concept and the learner's message
+    it was learned in."""
+
+    concept_id: UUID
+    message_id: UUID
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,18 +96,53 @@ class Reply:
     learner_message_id: UUID
     variables: dict[str, str]  # the prompt's variables
     lease: datetime  # the row's `updated_at` as this stream wrote it; see `heartbeat`
+    relate: RelateRef | None = None  # the callout this reply makes, if it builds on a concept
 
 
-def _views(rows: list[repository.MessageRow]) -> list[MessageView]:
-    return [
-        MessageView(r.id, r.role, r.content, r.status, r.error_code, r.reply_to_id, r.created_at)
+async def _views(
+    uow: UnitOfWork, concept_id: UUID, rows: list[repository.MessageRow]
+) -> list[MessageView]:
+    """The messages with their callouts. A callout the learner called not helpful is left out, and
+    names are read in one pass for the callouts that remain."""
+    dismissed = await memory.dismissed_anchors(uow, concept_id)
+    shown = {
+        r.relate_concept_id
         for r in rows
-    ]
+        if r.relate_concept_id is not None and r.relate_concept_id not in dismissed
+    }
+    names = await graph.concept_names(uow.session, sorted(shown))
+    topics = await graph.topics_holding(uow, sorted(names))
+    views = []
+    for r in rows:
+        relate = None
+        anchor = r.relate_concept_id
+        if anchor is not None and anchor in names and r.relate_message_id is not None:
+            held = topics.get(anchor, [])
+            relate = RelateView(
+                anchor,
+                names[anchor],
+                r.relate_message_id,
+                held[0].topic_id if held else None,
+                held[0].name if held else None,
+            )
+        views.append(
+            MessageView(
+                r.id,
+                r.role,
+                r.content,
+                r.status,
+                r.error_code,
+                r.reply_to_id,
+                r.created_at,
+                relate,
+            )
+        )
+    return views
 
 
 async def _view(uow: UnitOfWork, thread_id: UUID, concept_id: UUID) -> ThreadView:
     rows = await repository.messages(uow.session, uow.scope.user_id, thread_id)
-    return ThreadView(thread_id, concept_id, _views(rows))
+    return ThreadView(thread_id, concept_id, await _views(uow, concept_id, rows))
 
 
 async def open_thread(uow: UnitOfWork, concept_id: UUID, *, now: datetime) -> ThreadView:
@@ -120,6 +178,31 @@ async def request_relate_plan(
     return await relate_planner.request(
         uow, concept_id, now=now, traceparent=traceparent, request_id=request_id
     )
+
+
+async def rate_relate(uow: UnitOfWork, message_id: UUID, *, key: str, now: datetime) -> None:
+    """Call a reply's relate callout not helpful. The familiar concept is not used again for this
+    concept. Stored like the other ratings, as the newest row for its key. 404 for a message that
+    is not the caller's tutor reply or has no callout; 409 while it is not finished."""
+    with tracer.start_as_current_span("tutor.rate_relate"):
+        await identity.require_active(uow)
+        found = await repository.ratable(uow.session, uow.scope.user_id, message_id)
+        if found is None or found.role != "assistant" or found.relate_concept_id is None:
+            raise NotFoundError
+        if found.status != "complete":
+            raise MessageNotFinishedError
+        await memory.record_rating(
+            uow,
+            concept_id=found.concept_id,
+            thread_id=found.thread_id,
+            message_id=message_id,
+            helpful=False,
+            block_id=None,
+            key=key,
+            now=now,
+            anchor_concept_id=found.relate_concept_id,
+        )
+        log.info("relate_rated_not_helpful")
 
 
 async def read_thread(uow: UnitOfWork, thread_id: UUID) -> ThreadView:
@@ -282,6 +365,14 @@ async def begin_reply(
         notes = notes_core.build_notes(
             [notes_core.Note(n.kind, n.text) for n in await memory.notes_for(uow, concept_id)]
         )
+        link = await _link(uow, concept_id)
+        await repository.set_relate(
+            session,
+            user_id,
+            assistant_id,
+            concept_id=None if link is None else link.concept_id,
+            source_message_id=None if link is None else link.message_id,
+        )
         return Reply(
             thread_id,
             assistant_id,
@@ -292,9 +383,40 @@ async def begin_reply(
                 "level": level,
                 "memory": notes,
                 "conversation": conversation,
+                "relate": "" if link is None else relate_core.prompt_block(*link.names),
             },
             now,
+            None if link is None else RelateRef(link.concept_id, link.message_id),
         )
+
+
+@dataclass(frozen=True, slots=True)
+class _Linked:
+    concept_id: UUID
+    message_id: UUID
+    names: tuple[str, str]  # the familiar concept's name, then the plan's bridge text
+
+
+async def _link(uow: UnitOfWork, concept_id: UUID) -> _Linked | None:
+    """The relate plan's link for this concept, unless the learner called its callout not helpful
+    or the plan has no usable anchor. Only the caller's own plan and ratings are read."""
+    plan = await relate_planner.latest(uow, concept_id)
+    if plan is None:
+        return None
+    dismissed = await memory.dismissed_anchors(uow, concept_id)
+    link = relate_core.link_of(
+        kind=plan.kind,
+        anchor_concept_id=plan.anchor_concept_id,
+        source_message_id=plan.source_message_id,
+        bridge_text=plan.bridge_text,
+        dismissed=dismissed,
+    )
+    if link is None:
+        return None
+    names = await graph.concept_names(uow.session, [link.concept_id])
+    if link.concept_id not in names:
+        return None
+    return _Linked(link.concept_id, link.message_id, (names[link.concept_id], link.bridge))
 
 
 async def finish_reply(

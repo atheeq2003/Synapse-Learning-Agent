@@ -207,11 +207,13 @@ async def record_rating(
     block_id: str | None,
     key: str,
     now: datetime,
+    anchor_concept_id: UUID | None = None,
 ) -> RatingRow:
-    """Append the caller's rating of a tutor message (or one analogy block of it). The caller has
-    already checked that the message is the caller's own. A repeated `key` with the same rating
-    writes nothing and returns the first one; the same key for anything else is refused. A changed
-    mind is a new key and so a newer row."""
+    """Append the caller's rating of a tutor message (or one analogy block of it, or of its relate
+    callout when `anchor_concept_id` names the familiar concept). The caller has already checked
+    that the message is the caller's own. A repeated `key` with the same rating writes nothing and
+    returns the first one; the same key for anything else is refused. A changed mind is a new key
+    and so a newer row."""
     with tracer.start_as_current_span("memory.record_rating"):
         session, user_id = uow.session, uow.scope.user_id
         await repository.insert_rating(
@@ -223,6 +225,7 @@ async def record_rating(
             message_id=message_id,
             helpful=helpful,
             block_id=block_id,
+            anchor_concept_id=anchor_concept_id,
             key=key,
             now=now,
         )
@@ -232,10 +235,18 @@ async def record_rating(
             or stored.message_id != message_id
             or stored.helpful != helpful
             or stored.block_id != block_id
+            or stored.anchor_concept_id != anchor_concept_id
         ):
             # The key was used for something else by this learner: refuse to answer with it.
             raise KeyInUseError
         return stored
+
+
+async def dismissed_anchors(uow: UnitOfWork, concept_id: UUID) -> frozenset[UUID]:
+    """The familiar concepts the caller called not helpful on this concept's relate callouts.
+    Only the caller's own ratings are read."""
+    found = await repository.dismissed_anchors(uow.session, uow.scope.user_id, concept_id)
+    return frozenset(found)
 
 
 async def ratings_of_thread(uow: UnitOfWork, thread_id: UUID) -> list[RatingRow]:

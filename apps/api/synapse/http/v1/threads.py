@@ -15,7 +15,7 @@ from uuid import UUID
 import structlog
 from celery import Celery
 from fastapi import APIRouter, BackgroundTasks, Depends, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 from starlette.types import Receive, Scope, Send
 
@@ -80,6 +80,18 @@ class SendMessageRequest(BaseModel):
         return self
 
 
+class RelateOut(BaseModel):
+    """A reply's relate callout: the familiar concept it builds on, and the message it was learned
+    in (one of the caller's own). `topic_*` name a topic of the caller's that holds the concept, if
+    any, so the panel can say when it is another topic."""
+
+    concept_id: UUID
+    concept_name: str
+    message_id: UUID
+    topic_id: UUID | None
+    topic_name: str | None
+
+
 class MessageOut(BaseModel):
     """`failed` replies keep the text that arrived; `error_code` says why they stopped."""
 
@@ -89,6 +101,7 @@ class MessageOut(BaseModel):
     status: Literal["complete", "streaming", "failed"]
     error_code: str | None
     created_at: datetime
+    relate: RelateOut | None = None
 
 
 class ThreadOut(BaseModel):
@@ -109,6 +122,15 @@ def _out(view: service.ThreadView) -> ThreadOut:
                 status=m.status,
                 error_code=m.error_code,
                 created_at=m.created_at,
+                relate=None
+                if m.relate is None
+                else RelateOut(
+                    concept_id=m.relate.concept_id,
+                    concept_name=m.relate.concept_name,
+                    message_id=m.relate.message_id,
+                    topic_id=m.relate.topic_id,
+                    topic_name=m.relate.topic_name,
+                ),
             )
             for m in view.messages
         ],
@@ -122,6 +144,14 @@ class RatingRequest(BaseModel):
 
     rating: Literal["helpful", "not_helpful"]
     block_id: Annotated[str, StringConstraints(pattern=f"^{ID_PATTERN}$")] | None = None
+    idempotency_key: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=8, max_length=100)
+    ] = Field(description="A new random value per click.")
+
+
+class RelateFeedbackRequest(BaseModel):
+    """Call a reply's relate callout not helpful. The `idempotency_key` makes a retry safe."""
+
     idempotency_key: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=8, max_length=100)
     ] = Field(description="A new random value per click.")
@@ -267,3 +297,24 @@ async def rate_message(
     return RatingOut(
         rating="helpful" if stored.helpful else "not_helpful", block_id=stored.block_id
     )
+
+
+@router.post(
+    "/messages/{message_id}/relate-feedback",
+    status_code=204,
+    response_class=Response,
+    openapi_extra=effects("write") | csrf_header(),
+)
+async def rate_relate(
+    message_id: UUID,
+    body: RelateFeedbackRequest,
+    principal: CurrentSession,
+    _limit: Annotated[Limit, Depends(rate_limited("ratings"))],
+) -> Response:
+    """Call a reply's relate callout not helpful: that familiar concept is not used again for this
+    concept. 404 for a message that is not your tutor reply or has no callout; 409
+    `message_not_finished` while it still streams or if it failed."""
+    await service.rate_relate(
+        principal.uow, message_id, key=body.idempotency_key, now=datetime.now(UTC)
+    )
+    return Response(status_code=204)

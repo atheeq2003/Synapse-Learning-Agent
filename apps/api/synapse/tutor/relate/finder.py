@@ -14,6 +14,7 @@ from opentelemetry import trace
 from synapse.graph import service as graph
 from synapse.identity import service as identity
 from synapse.learning import service as learning
+from synapse.memory import service as memory
 from synapse.platform.db import UnitOfWork
 from synapse.tutor import config as relate_config
 from synapse.tutor import repository
@@ -86,6 +87,9 @@ async def _gathered(
         return [], learned
 
     neighbours = await graph.relate_neighbours(session, target, limit=config.embedding_neighbours)
+    # A familiar concept the learner called not helpful on this concept is not offered again.
+    dismissed = await memory.dismissed_anchors(uow, target)
+    neighbours = [n for n in neighbours if n.concept_id not in dismissed]
     ids = [neighbour.concept_id for neighbour in neighbours]
     states = await learning.states_for(uow, ids, now=now) if ids else {}
     proven = await learning.proven_concepts(uow, ids)

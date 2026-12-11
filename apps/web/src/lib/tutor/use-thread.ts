@@ -15,6 +15,8 @@ export function openingRequest(name: string): string {
 export type Thread = ThreadState & {
   send: (content: string) => Promise<void>;
   retry: (messageId: string) => Promise<void>;
+  /** Hides a reply's relate callout once the learner called it not helpful. */
+  dismissRelate: (messageId: string) => void;
 };
 
 /** Opens the concept's thread, streams the first explanation of a new one, and sends and retries. */
@@ -48,11 +50,18 @@ export function useThread(conceptId: string, conceptName: string): Thread {
         return;
       }
       let ended = false;
+      let related = false;
       await readTutorStream(result.data, (event) => {
         if (event.type === "msg.done" || event.type === "msg.error") ended = true;
+        if (event.type === "msg.relate") related = true;
         dispatch({ type: "event", event, tempId });
       });
       if (!ended) dispatch({ type: "broken" });
+      // The callout's names and topic are read with the thread, once the reply is stored.
+      if (related) {
+        const reloaded = await api().getThread(id);
+        if (reloaded.ok) dispatch({ type: "refreshed", messages: reloaded.data.messages });
+      }
     } catch {
       if (!controller.signal.aborted) dispatch({ type: "broken" });
     } finally {
@@ -83,5 +92,6 @@ export function useThread(conceptId: string, conceptName: string): Thread {
 
   const send = useCallback((content: string) => run({ content }), [run]);
   const retry = useCallback((messageId: string) => run({ retryMessageId: messageId }), [run]);
-  return { ...state, send, retry };
+  const dismissRelate = useCallback((messageId: string) => dispatch({ type: "relate-dismissed", messageId }), []);
+  return { ...state, send, retry, dismissRelate };
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowLeft, X } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { ScoreExplainer } from "@/components/score/score-explainer";
 import { StateChip } from "@/components/states/state-chip";
@@ -10,10 +10,17 @@ import { Message } from "@/components/tutor/message";
 import { Button } from "@/components/ui/button";
 import { useOnline } from "@/hooks/use-online";
 import type { ConceptState } from "@/lib/states";
+import { type TutorRelate } from "@/lib/tutor/thread";
 import { type Thread, useThread } from "@/lib/tutor/use-thread";
 
 /** A question for the message box, for one concept. `seq` changes with each new draft. */
 export type TutorDraft = { text: string; seq: number; conceptId: string };
+
+/**
+ * A familiar concept opened from a relate callout, shown in this panel in place of the concept the
+ * map is on. `fromConceptId` says which concept the callout was on: the view ends when the map moves.
+ */
+type AnchorView = TutorRelate & { fromConceptId: string; name: string };
 
 /**
  * The tutor beside the map: 440 px (520 px from 1440 px) on the right, a full-screen sheet on small
@@ -30,6 +37,7 @@ export function TutorPanel({
   onExplain,
   focusMessage = null,
   draft = null,
+  topicId = null,
 }: {
   conceptId: string;
   name: string;
@@ -45,8 +53,13 @@ export function TutorPanel({
   focusMessage?: string | null;
   /** Text for the message box (not sent): the learner reviews it and sends it. */
   draft?: TutorDraft | null;
+  /** The topic the map is on, so a familiar concept of another topic can be named. */
+  topicId?: string | null;
 }) {
   const panel = useRef<HTMLElement>(null);
+  const [anchor, setAnchor] = useState<AnchorView | null>(null);
+  const shown = anchor !== null && anchor.fromConceptId === conceptId ? anchor : null;
+  const headerName = shown?.name ?? name;
 
   // Focus moves in when the panel opens. Picking another node swaps the thread, not the focus.
   // The explainer, when the panel opens with it, has already taken focus: leave it there.
@@ -69,7 +82,7 @@ export function TutorPanel({
     <aside
       ref={panel}
       tabIndex={-1}
-      aria-label={`Tutor: ${name}`}
+      aria-label={`Tutor: ${headerName}`}
       data-testid="tutor-panel"
       className="fixed inset-0 z-40 flex flex-col bg-background outline-none md:static md:z-auto md:h-full md:w-tutor-panel-width md:shrink-0 md:rounded-lg md:border md:border-border min-[1440px]:md:w-tutor-panel-width-wide"
     >
@@ -78,8 +91,15 @@ export function TutorPanel({
           <ArrowLeft aria-hidden />
           <span className="sr-only">Back to the map</span>
         </Button>
-        <h2 className="min-w-0 flex-1 truncate font-display text-lg">{name}</h2>
-        {state !== undefined && (
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate font-display text-lg">{headerName}</h2>
+          {shown !== null && shown.topicName !== null && shown.topicId !== topicId && (
+            <p data-testid="tutor-anchor-topic" className="truncate text-xs text-muted-foreground">
+              in {shown.topicName}
+            </p>
+          )}
+        </div>
+        {state !== undefined && shown === null && (
           <StateChip
             state={state}
             misconception={misconception}
@@ -108,12 +128,33 @@ export function TutorPanel({
       )}
       {/* The thread stays mounted behind the explainer, so a reply keeps streaming. */}
       <div className={explaining ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
+        {shown !== null && (
+          <div data-testid="tutor-back-bar" className="border-b border-border px-3 py-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                // The button unmounts with the familiar thread: focus goes back to the panel.
+                setAnchor(null);
+                panel.current?.focus();
+              }}
+            >
+              <ArrowLeft aria-hidden />
+              Back to {name}
+            </Button>
+          </div>
+        )}
         <TutorThread
-          key={conceptId}
-          conceptId={conceptId}
-          name={name}
-          focusMessage={explaining ? null : focusMessage}
-          draft={draft?.conceptId === conceptId ? draft : null}
+          key={shown?.conceptId ?? conceptId}
+          conceptId={shown?.conceptId ?? conceptId}
+          name={headerName}
+          focusMessage={explaining ? null : (shown?.messageId ?? focusMessage)}
+          highlight={shown !== null}
+          draft={shown === null && draft?.conceptId === conceptId ? draft : null}
+          onOpenRelate={(relate) =>
+            setAnchor({ ...relate, fromConceptId: conceptId, name: relate.conceptName })
+          }
         />
       </div>
     </aside>
@@ -124,12 +165,17 @@ function TutorThread({
   conceptId,
   name,
   focusMessage,
+  highlight,
   draft,
+  onOpenRelate,
 }: {
   conceptId: string;
   name: string;
   focusMessage: string | null;
+  /** True for a message opened from a relate callout: it is marked, as well as brought into view. */
+  highlight: boolean;
   draft: TutorDraft | null;
+  onOpenRelate: (relate: TutorRelate) => void;
 }) {
   const thread = useThread(conceptId, name);
   const online = useOnline();
@@ -175,12 +221,20 @@ function TutorThread({
         )}
         {thread.phase === "ready" &&
           thread.messages.map((message) => (
-            <div key={message.id} data-message-id={message.id} tabIndex={-1}>
+            <div
+              key={message.id}
+              data-message-id={message.id}
+              data-highlighted={highlight && message.id === focusMessage ? "true" : undefined}
+              tabIndex={-1}
+              className="rounded-md data-[highlighted=true]:bg-muted data-[highlighted=true]:p-2"
+            >
               <Message
                 message={message}
                 first={message.id === firstTutor}
                 canRetry={message.id === last?.id && !thread.busy && online}
                 onRetry={() => void thread.retry(message.id)}
+                onOpenRelate={onOpenRelate}
+                onDismissRelate={thread.dismissRelate}
               />
             </div>
           ))}

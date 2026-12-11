@@ -342,6 +342,7 @@ function TopicMap({ topicId }: { topicId: string }) {
           }}
           focusMessage={focusMessage}
           draft={tutorDraft}
+          topicId={topicId}
         />
       )}
     </div>

@@ -4,7 +4,7 @@ import type { components } from "@synapse/api-client";
 
 export type TutorEvent = components["schemas"]["TutorStreamEvent"];
 
-const TYPES = new Set<string>(["msg.start", "msg.delta", "msg.done", "msg.error"]);
+const TYPES = new Set<string>(["msg.start", "msg.relate", "msg.delta", "msg.done", "msg.error"]);
 
 /** One frame's `data:` JSON as an event, or null when it is not one the web knows (v 1 only). */
 export function parseTutorEvent(data: string): TutorEvent | null {

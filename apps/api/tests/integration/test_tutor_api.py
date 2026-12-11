@@ -38,7 +38,7 @@ class Tutor(FixtureAdapter):
     """Streams `REPLY`; `fail_after` chunks in, it raises a provider error instead."""
 
     def __init__(self, fail_after: int | None = None) -> None:
-        super().__init__({"tutor_reply@v4": REPLY})
+        super().__init__({"tutor_reply@v5": REPLY})
         self.fail_after = fail_after
         self.requests: list[LlmRequest] = []
 
@@ -140,7 +140,7 @@ def test_a_reply_streams_then_is_stored_complete(
     stored = rows(api, user)
     assert [(r.role, r.status) for r in stored] == [("user", "complete"), ("assistant", "complete")]
     assert stored[1].content == REPLY and str(stored[1].id) == seen[0][1]["message_id"]
-    assert stored[1].prompt_id == "tutor_reply@v4" and stored[1].error_code is None
+    assert stored[1].prompt_id == "tutor_reply@v5" and stored[1].error_code is None
     # the learner's words reach the prompt only inside a quoted data block, escaped
     prompt = adapter.requests[0].messages[0].content
     assert '<data name="conversation">' in prompt and "&lt;system>" in prompt
@@ -485,7 +485,9 @@ def test_the_sweeper_leaves_a_live_reply_and_other_users_alone(
     for u, thread in ((user, mine), (other, theirs)):
         assert send(api, u, thread["id"], content="One").status_code == 200
     api.owner(
-        "UPDATE messages SET status = 'streaming', error_code = NULL WHERE role = 'assistant'"
+        "UPDATE messages SET status = 'streaming', error_code = NULL"
+        " WHERE role = 'assistant' AND thread_id = ANY(:threads)",
+        threads=[UUID(mine["id"]), UUID(theirs["id"])],
     )
     # only the first user's reply is old; the other's stream is alive (a recent lease)
     api.owner(

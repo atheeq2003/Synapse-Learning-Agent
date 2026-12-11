@@ -2,8 +2,9 @@ import { useCallback } from "react";
 
 import { Markdown } from "@/components/tutor/markdown";
 import { RatingControls } from "@/components/tutor/rating-controls";
+import { RelateCallout } from "@/components/tutor/relate-callout";
 import { Button } from "@/components/ui/button";
-import type { TutorMessage } from "@/lib/tutor/thread";
+import type { TutorMessage, TutorRelate } from "@/lib/tutor/thread";
 
 /** One message: the learner's text as typed, the tutor's as markdown. No bubble (DESIGN.md). */
 export function Message({
@@ -11,12 +12,17 @@ export function Message({
   first,
   canRetry,
   onRetry,
+  onOpenRelate,
+  onDismissRelate,
 }: {
   message: TutorMessage;
   /** The first tutor message of the thread carries the "AI-generated" caption. */
   first: boolean;
   canRetry: boolean;
   onRetry: () => void;
+  /** Opens the familiar concept a relate callout names. */
+  onOpenRelate?: (relate: TutorRelate) => void;
+  onDismissRelate?: (messageId: string) => void;
 }) {
   const messageId = message.id;
   const rateable = message.status === "complete" && !message.id.startsWith("pending-");
@@ -44,6 +50,14 @@ export function Message({
         <div aria-hidden className="h-5 w-24 animate-pulse rounded bg-muted" />
       ) : (
         <Markdown source={message.content} streaming={streaming} analogyControls={rateable ? analogyControls : undefined} />
+      )}
+      {rateable && message.relate !== null && onOpenRelate && onDismissRelate && (
+        <RelateCallout
+          messageId={message.id}
+          relate={message.relate}
+          onOpen={onOpenRelate}
+          onDismissed={() => onDismissRelate(message.id)}
+        />
       )}
       {rateable && <RatingControls messageId={message.id} scope="message" />}
       {first && <p className="text-xs text-muted-foreground">AI-generated</p>}

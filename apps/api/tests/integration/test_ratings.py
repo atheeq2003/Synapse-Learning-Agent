@@ -32,7 +32,7 @@ REPLY = (
 
 class Analogies(FixtureAdapter):
     def __init__(self) -> None:
-        super().__init__({"tutor_reply@v4": REPLY})
+        super().__init__({"tutor_reply@v5": REPLY})
         self.requests: list[LlmRequest] = []
 
     async def stream(self, request: LlmRequest) -> AsyncGenerator[Chunk]:
@@ -163,7 +163,9 @@ def test_refusals(api: Api, learner: tuple[User, UUID]) -> None:
     assert rate(api, user, reply_id, "meh", "bad-value-1").status_code == 422
     assert rate(api, user, reply_id, "helpful", "k").status_code == 422  # key too short
     assert rate(api, user, reply_id, "helpful", "bad-id-key-1", block_id="A B").status_code == 422
-    count = api.owner("SELECT count(*) AS n FROM episodic_entries")
+    count = api.owner(
+        "SELECT count(*) AS n FROM episodic_entries WHERE thread_id = :t", t=UUID(thread_id)
+    )
     assert count[0].n == 0
 
 
