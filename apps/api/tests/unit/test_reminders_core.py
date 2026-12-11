@@ -45,6 +45,8 @@ def test_a_zone_that_no_longer_resolves_reads_as_utc() -> None:
         ("Mars/Olympus_Mons", False),
         ("../etc/passwd", False),
         ("", False),
+        ("Europe", False),
+        ("a" * 300, False),
     ],
 )
 def test_only_zones_the_runtime_knows_are_valid(name: str, valid: bool) -> None:

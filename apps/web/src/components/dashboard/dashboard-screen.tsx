@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { FirstVisit } from "@/components/dashboard/first-visit";
 import { GraphPanel } from "@/components/dashboard/graph-panel";
 import { NextSteps, PendingGrades, TopicProgress } from "@/components/dashboard/dashboard-parts";
+import { StreakCounter } from "@/components/dashboard/streak-counter";
 import { Button } from "@/components/ui/button";
 import { type Dashboard, api } from "@/lib/api";
 import { failureText } from "@/lib/messages";
@@ -68,7 +69,10 @@ export function DashboardScreen() {
 
   return (
     <div className="space-y-6">
-      <h1 className="font-display text-display">Dashboard</h1>
+      <div className="space-y-1">
+        <h1 className="font-display text-display">Dashboard</h1>
+        <StreakCounter />
+      </div>
       <div className="grid gap-8 lg:grid-cols-2">
         <div className="space-y-8">
           <NextSteps

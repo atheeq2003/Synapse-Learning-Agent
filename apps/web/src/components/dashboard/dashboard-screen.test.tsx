@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 
 import type { Dashboard, Result } from "@/lib/api";
 
-const fake = vi.hoisted(() => ({ dashboard: vi.fn() }));
+const fake = vi.hoisted(() => ({ dashboard: vi.fn(), streak: vi.fn() }));
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
   api: () => fake,
@@ -87,6 +87,8 @@ function answer(data: Dashboard): Result<Dashboard> {
 
 beforeEach(() => {
   fake.dashboard.mockReset();
+  fake.streak.mockReset();
+  fake.streak.mockResolvedValue({ ok: true, data: { days: 0 } });
   nav.push.mockReset();
   seeded.openNewTopicWith.mockReset();
 });

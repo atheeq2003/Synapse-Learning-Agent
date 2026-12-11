@@ -105,6 +105,7 @@ const GET_DEFAULTS: [string, unknown][] = [
       pending_grades: [],
     },
   ],
+  ["/streak*", { days: 0 }],
   ["/reminders", { enabled: true, hour: 8, timezone: "UTC" }],
 ];
 

@@ -5,7 +5,7 @@ user. The app role can insert events, never change one."""
 import json
 from collections.abc import Collection
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Final
 from uuid import UUID
 
@@ -481,6 +481,27 @@ async def activity(session: AsyncSession, user_id: UUID) -> dict[UUID, datetime]
     """When each concept the user has evidence on last got an event (stored ids, not resolved)."""
     result = await session.execute(_ACTIVITY, {"user_id": user_id})
     return {r.concept_id: r.last_at for r in result}
+
+
+# The local days (in :zone) on which the user completed an answer, up to :now. One row per day.
+_PRACTICE_DAYS: Final = text(
+    """
+    SELECT DISTINCT CAST(e.created_at AT TIME ZONE CAST(:zone AS text) AS date) AS day
+    FROM evidence_events e
+    WHERE e.user_id = :user_id AND e.kind = ANY(:kinds) AND e.created_at <= :now
+    """
+).bindparams(bindparam("kinds", type_=ARRAY(Text)))
+
+
+async def practice_days(
+    session: AsyncSession, user_id: UUID, *, kinds: Collection[str], zone: str, now: datetime
+) -> set[date]:
+    """The local days of the user's completed answers (of `kinds`) up to `now`, in `zone`."""
+    result = await session.execute(
+        _PRACTICE_DAYS,
+        {"user_id": user_id, "kinds": sorted(kinds), "zone": zone, "now": now},
+    )
+    return {row.day for row in result}
 
 
 _SNAPSHOT: Final = text("SELECT edges FROM graph_snapshots WHERE graph_version = :version")

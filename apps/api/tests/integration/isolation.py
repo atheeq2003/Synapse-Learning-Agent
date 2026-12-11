@@ -636,6 +636,7 @@ REGISTRY: Final[dict[Key, Kind]] = {
     ("GET", "/v1/usage"): OwnOnly(200),
     ("GET", "/v1/topics"): OwnOnly(200),
     ("GET", "/v1/dashboard"): OwnOnly(200),
+    ("GET", "/v1/streak"): OwnOnly(200),
     ("GET", "/v1/memory"): OwnOnly(200),
     # Concepts are shared, but a score is one learner's: without evidence of their own it is 404.
     ("GET", "/v1/concepts/{concept_id}/score"): SharedId(_score_of_a, 404, "config_version"),

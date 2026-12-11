@@ -1048,6 +1048,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/streak": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Streak */
+        get: operations["get_streak"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/threads/{thread_id}": {
         parameters: {
             query?: never;
@@ -2857,6 +2874,15 @@ export interface components {
              * Format: date-time
              */
             resets_at: string;
+        };
+        /**
+         * StreakOut
+         * @description Consecutive local days with a completed check or review, ending today (or yesterday while
+         *     today has none yet).
+         */
+        StreakOut: {
+            /** Days */
+            days: number;
         };
         /** ThreadOut */
         ThreadOut: {
@@ -4722,6 +4748,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Status"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_streak: {
+        parameters: {
+            query?: {
+                /** @description The browser's IANA zone; the saved zone when absent. */
+                tz?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StreakOut"];
                 };
             };
             /** @description Problem (RFC 9457 problem+json) */
