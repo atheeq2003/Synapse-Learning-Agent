@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { AppShell } from "@/components/app-shell";
-import { useNewTopic } from "@/components/new-topic-provider";
+import { DashboardScreen } from "@/components/dashboard/dashboard-screen";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/auth-card";
@@ -71,8 +71,7 @@ export function HomeScreen() {
         emailConfirmed={state.emailConfirmed}
         onSignedOut={() => setState({ kind: "signed-out" })}
       >
-        <h1 className="font-display text-display">Dashboard</h1>
-        <DashboardEmptyState />
+        <DashboardScreen />
       </AppShell>
     );
   }
@@ -99,18 +98,5 @@ export function HomeScreen() {
         </div>
       </div>
     </main>
-  );
-}
-
-/** No topics yet: the dashboard offers the one thing to do. */
-function DashboardEmptyState() {
-  const { openNewTopic } = useNewTopic();
-  return (
-    <section className="mt-6 max-w-md space-y-3">
-      <p className="text-chat-body">
-        Type a topic to see what stands between you and it.
-      </p>
-      <Button onClick={openNewTopic}>New topic</Button>
-    </section>
   );
 }

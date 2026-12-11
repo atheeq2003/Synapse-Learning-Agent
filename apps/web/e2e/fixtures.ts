@@ -93,6 +93,17 @@ const GET_DEFAULTS: [string, unknown][] = [
   ["/topics/*/probe", PROBE_OFFER],
   ["/llm-keys", []],
   ["/reviews/summary", { due: 0, next_due_at: null }],
+  [
+    "/dashboard",
+    {
+      due_reviews: 0,
+      next_review_at: null,
+      next_steps: [],
+      topics: [],
+      graph: [],
+      pending_grades: [],
+    },
+  ],
   ["/reminders", { enabled: true, hour: 8, timezone: "UTC" }],
 ];
 

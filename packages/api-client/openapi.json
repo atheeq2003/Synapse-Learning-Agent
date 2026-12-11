@@ -200,6 +200,64 @@
         "title": "ConfirmEmail",
         "type": "object"
       },
+      "DashboardOut": {
+        "properties": {
+          "due_reviews": {
+            "title": "Due Reviews",
+            "type": "integer"
+          },
+          "graph": {
+            "items": {
+              "$ref": "#/components/schemas/GraphClusterOut"
+            },
+            "title": "Graph",
+            "type": "array"
+          },
+          "next_review_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Review At"
+          },
+          "next_steps": {
+            "items": {
+              "$ref": "#/components/schemas/NextStepOut"
+            },
+            "title": "Next Steps",
+            "type": "array"
+          },
+          "pending_grades": {
+            "items": {
+              "$ref": "#/components/schemas/PendingGradeOut"
+            },
+            "title": "Pending Grades",
+            "type": "array"
+          },
+          "topics": {
+            "items": {
+              "$ref": "#/components/schemas/TopicListItem"
+            },
+            "title": "Topics",
+            "type": "array"
+          }
+        },
+        "required": [
+          "due_reviews",
+          "next_review_at",
+          "next_steps",
+          "topics",
+          "graph",
+          "pending_grades"
+        ],
+        "title": "DashboardOut",
+        "type": "object"
+      },
       "DeletionRequest": {
         "properties": {
           "confirm": {
@@ -525,6 +583,75 @@
           "created_at"
         ],
         "title": "ExportStatus",
+        "type": "object"
+      },
+      "GraphClusterOut": {
+        "description": "One topic's concepts, drawn together. A concept sits in the first cluster that holds it.",
+        "properties": {
+          "concepts": {
+            "items": {
+              "$ref": "#/components/schemas/GraphNodeOut"
+            },
+            "title": "Concepts",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "topic_id": {
+            "format": "uuid",
+            "title": "Topic Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "topic_id",
+          "name",
+          "concepts"
+        ],
+        "title": "GraphClusterOut",
+        "type": "object"
+      },
+      "GraphNodeOut": {
+        "properties": {
+          "concept_id": {
+            "format": "uuid",
+            "title": "Concept Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "state": {
+            "enum": [
+              "unknown",
+              "learning",
+              "fading",
+              "learned"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "concept_id",
+          "name",
+          "state"
+        ],
+        "title": "GraphNodeOut",
         "type": "object"
       },
       "Instance": {
@@ -1395,6 +1522,95 @@
         "title": "MsgStart",
         "type": "object"
       },
+      "NextStepOut": {
+        "description": "`review`: open the review session (`count` reviews are due). `start` and `continue` open\nthe concept's thread on its topic (`topic_id`, `concept_id`).",
+        "properties": {
+          "action": {
+            "enum": [
+              "review",
+              "start",
+              "continue"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "concept_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Concept Id"
+          },
+          "concept_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Concept Name"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "learn",
+              "review"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "unknown",
+                  "learning",
+                  "fading",
+                  "learned"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "topic_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Id"
+          }
+        },
+        "required": [
+          "kind",
+          "action",
+          "topic_id",
+          "concept_id",
+          "concept_name",
+          "state",
+          "count"
+        ],
+        "title": "NextStepOut",
+        "type": "object"
+      },
       "NodeState": {
         "additionalProperties": false,
         "properties": {
@@ -1488,6 +1704,51 @@
           "new_password"
         ],
         "title": "PasswordResetConfirm",
+        "type": "object"
+      },
+      "PendingGradeOut": {
+        "description": "An answer waiting for its grade. Nothing counts for it until it is graded.",
+        "properties": {
+          "concept_id": {
+            "format": "uuid",
+            "title": "Concept Id",
+            "type": "string"
+          },
+          "concept_name": {
+            "title": "Concept Name",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "topic_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Id"
+          }
+        },
+        "required": [
+          "id",
+          "concept_id",
+          "concept_name",
+          "topic_id",
+          "created_at"
+        ],
+        "title": "PendingGradeOut",
         "type": "object"
       },
       "ProbeItemOut": {
@@ -4084,6 +4345,43 @@
         "summary": "Open Thread",
         "x-synapse-effects": [
           "write"
+        ]
+      }
+    },
+    "/v1/dashboard": {
+      "get": {
+        "description": "The signed-in learner's home page: at most 10 next steps (the review card first when\nreviews are due, then the next concept on each active topic, newest topic first), the topics\nwith their state counts, the graph of every concept they hold, and the answers still waiting\nfor a grade. States and scores are computed by the server from the learner's evidence.",
+        "operationId": "get_dashboard",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Dashboard",
+        "x-synapse-effects": [
+          "read"
         ]
       }
     },

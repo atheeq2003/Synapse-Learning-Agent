@@ -69,6 +69,13 @@ _PENDING: Final = text(
     FROM pending_grades WHERE id = :id AND user_id = :user_id
     """
 )
+_OPEN_PENDING: Final = text(
+    """
+    SELECT id, concept_id, created_at FROM pending_grades
+    WHERE user_id = :user_id AND status = 'pending'
+    ORDER BY created_at DESC, id LIMIT :limit
+    """
+)
 _PENDING_LOCK: Final = text(
     "SELECT id FROM pending_grades WHERE id = :id AND user_id = :user_id AND status = 'pending'"
     " AND next_attempt_at <= :now FOR UPDATE SKIP LOCKED"
@@ -118,6 +125,15 @@ class Pending:
     created_at: datetime
     sure: bool
     evidence: Literal["check", "probe", "quick", "review"]  # the table's check constraint
+
+
+@dataclass(frozen=True, slots=True)
+class OpenGrade:
+    """An answer still waiting for its grade: no evidence is written until it is graded."""
+
+    id: UUID
+    concept_id: UUID
+    created_at: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -251,6 +267,12 @@ async def insert_pending(
 async def pending_by_key(session: AsyncSession, user_id: UUID, key: str) -> tuple[UUID, str] | None:
     row = (await session.execute(_PENDING_BY_KEY, {"user_id": user_id, "key": key})).first()
     return None if row is None else (row.id, row.status)
+
+
+async def open_grades(session: AsyncSession, user_id: UUID, *, limit: int) -> list[OpenGrade]:
+    """The learner's answers still waiting for a grade, newest first."""
+    rows = await session.execute(_OPEN_PENDING, {"user_id": user_id, "limit": limit})
+    return [OpenGrade(row.id, row.concept_id, row.created_at) for row in rows]
 
 
 async def pending(session: AsyncSession, user_id: UUID, pending_id: UUID) -> Pending | None:

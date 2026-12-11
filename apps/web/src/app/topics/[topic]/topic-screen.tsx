@@ -80,14 +80,15 @@ function TopicMap({ topicId }: { topicId: string }) {
     },
     [select],
   );
-  // A link to a source message (`?concept=…&message=…`) opens that concept once the map is stored.
-  const [link, setLink] = useState(readMessageLink);
+  // A link to a concept (`?concept=…`) opens that concept once the map is stored.
+  const [link, setLink] = useState(readConceptLink);
   if (link !== null && state.status === "done") {
     const ref = Object.keys(state.knowledge).find((key) => state.knowledge[key]?.conceptId === link.conceptId);
     setLink(null);
     if (ref !== undefined) {
-      setSelected(ref);
-      setFocusMessage(link.messageId);
+      if (link.explain) openScore(ref);
+      else setSelected(ref);
+      if (link.messageId !== null) setFocusMessage(link.messageId);
     }
   }
   const [chips, setChips] = useState<Readonly<Record<string, string>>>({});
@@ -347,13 +348,14 @@ function TopicMap({ topicId }: { topicId: string }) {
   );
 }
 
-/** The concept and tutor message the address names, if it names both. */
-function readMessageLink(): { conceptId: string; messageId: string } | null {
+/** `?concept=…` opens that concept's tutor; `&explain=1` opens its score explainer instead;
+ *  `&message=…` also points at one message in the thread. */
+function readConceptLink(): { conceptId: string; messageId: string | null; explain: boolean } | null {
   if (typeof window === "undefined") return null;
   const query = new URLSearchParams(window.location.search);
   const conceptId = query.get("concept");
-  const messageId = query.get("message");
-  return conceptId !== null && messageId !== null ? { conceptId, messageId } : null;
+  if (conceptId === null) return null;
+  return { conceptId, messageId: query.get("message"), explain: query.get("explain") === "1" };
 }
 
 /** The text of the polite live region: new concepts in batches, then "Map ready.". */

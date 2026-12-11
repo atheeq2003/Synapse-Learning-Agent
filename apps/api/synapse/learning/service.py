@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from synapse.errors import NotFoundError
 from synapse.graph import service as graph
 from synapse.learning import config as mastery_config
-from synapse.learning import fills, repository
+from synapse.learning import fills, grades, repository
 from synapse.learning.core import book as replay
 from synapse.learning.core import explain as explaining
 from synapse.learning.core import knowledge, legacy, questions
@@ -29,6 +29,15 @@ from synapse.learning.core.mastery import Prerequisites, Rules
 from synapse.learning.core.questions import History, Kind, Level
 from synapse.platform.db import MaintUnitOfWork, UnitOfWork
 from synapse.platform.ids import new_id
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewDue:
+    """How many reviews are due now, and when the next one falls due."""
+
+    due: int
+    next_due_at: datetime | None
+
 
 log = structlog.get_logger("synapse.learning")
 tracer = trace.get_tracer("synapse.learning")
@@ -525,6 +534,20 @@ async def activity(uow: UnitOfWork) -> dict[UUID, datetime]:
         if survivor not in result or last_at > result[survivor]:
             result[survivor] = last_at
     return result
+
+
+async def review_summary(uow: UnitOfWork, *, now: datetime) -> ReviewDue:
+    """How many reviews are due now, and when the next one falls due (read only)."""
+    from synapse.learning import reviews  # imported here: `reviews` imports this module
+
+    found = await reviews.summary(uow, now=now)
+    return ReviewDue(found.due, found.next_due_at)
+
+
+async def pending_grades(uow: UnitOfWork, *, limit: int) -> list[grades.OpenGrade]:
+    """The signed-in learner's answers still waiting for a grade, newest first. Read only: nothing
+    is graded here, and no evidence exists for these answers until they are."""
+    return await grades.open_grades(uow.session, uow.scope.user_id, limit=limit)
 
 
 async def scores_for(

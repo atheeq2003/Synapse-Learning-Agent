@@ -47,6 +47,11 @@ export type ReviewSession = components["schemas"]["ReviewSessionOut"];
 export type ReviewItem = ReviewSession["items"][number];
 export type ReviewSummary = components["schemas"]["ReviewSummaryOut"];
 export type ReviewAnswer = components["schemas"]["ReviewAnswerOut"];
+export type Dashboard = components["schemas"]["DashboardOut"];
+export type NextStep = Dashboard["next_steps"][number];
+export type GraphCluster = Dashboard["graph"][number];
+export type GraphNode = GraphCluster["concepts"][number];
+export type PendingGrade = Dashboard["pending_grades"][number];
 export type ExportStatus = components["schemas"]["ExportStatus"];
 export type ResetStatus = components["schemas"]["ResetStatus"];
 export type LearnerKey = components["schemas"]["KeyOut"];
@@ -518,6 +523,8 @@ export function createWebApi(options: WebApiOptions = {}) {
       toResult<unknown>(client.POST("/v1/reminders/unsubscribe", { body: { token } })),
     usage: () => toResult<Usage>(client.GET("/v1/usage")),
     topics: () => toResult<TopicList>(client.GET("/v1/topics")),
+    /** The home page: next steps, topics, the graph and the grades still waiting. */
+    dashboard: () => toResult<Dashboard>(client.GET("/v1/dashboard")),
     /** One page of the Memory list, newest activity first; `q` searches concept names. */
     memory: (query: { q?: string; cursor?: string; limit?: number } = {}) =>
       toResult<MemoryList>(client.GET("/v1/memory", { params: { query } })),

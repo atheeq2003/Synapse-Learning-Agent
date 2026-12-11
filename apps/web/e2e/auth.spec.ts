@@ -24,12 +24,12 @@ test("a visitor signs up, signs in and signs out", async ({ page }) => {
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^(Dashboard|What do you want to learn\?)$/ })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
 
   // The session survives a reload.
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^(Dashboard|What do you want to learn\?)$/ })).toBeVisible();
 
   // Sign out (the CSRF header is needed for this call).
   await page.getByRole("button", { name: "Account" }).first().click();
@@ -173,7 +173,7 @@ test("revoking a session from the sessions page signs that device out", async ({
     await page.getByLabel("Email").fill(email);
     await page.getByLabel("Password").fill(PASSWORD);
     await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /^(Dashboard|What do you want to learn\?)$/ })).toBeVisible();
   }
 
   // The first device sees both sessions and cannot revoke its own row.

@@ -5,8 +5,9 @@ from datetime import datetime
 from typing import Any, Final
 from uuid import UUID
 
-from sqlalchemy import bindparam, text
+from sqlalchemy import ARRAY, bindparam, text
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 _INSERT: Final = text(
@@ -22,6 +23,10 @@ _GET: Final = text(
     "SELECT id, raw_text, concept_id, status, senses, prompt_id, model, shown_depth"
     " FROM user_topics WHERE id = :id AND user_id = :user_id"
 )
+_GET_MANY: Final = text(
+    "SELECT id, raw_text, concept_id, status, senses, prompt_id, model, shown_depth"
+    " FROM user_topics WHERE id = ANY(:ids) AND user_id = :user_id"
+).bindparams(bindparam("ids", type_=ARRAY(PG_UUID(as_uuid=True))))
 _RESOLVE: Final = text(
     """
     UPDATE user_topics SET concept_id = :concept_id, status = 'resolved', senses = NULL
@@ -104,6 +109,18 @@ async def get(session: AsyncSession, topic_id: UUID, user_id: UUID) -> TopicRow 
     row = (await session.execute(_GET, {"id": topic_id, "user_id": user_id})).first()
     if row is None:
         return None
+    return _topic_row(row)
+
+
+async def get_many(session: AsyncSession, topic_ids: list[UUID], user_id: UUID) -> list[TopicRow]:
+    """The caller's topics among `topic_ids`, in one read. Other users' ids are left out."""
+    if not topic_ids:
+        return []
+    result = await session.execute(_GET_MANY, {"ids": topic_ids, "user_id": user_id})
+    return [_topic_row(row) for row in result]
+
+
+def _topic_row(row: Any) -> TopicRow:
     return TopicRow(
         row.id,
         row.raw_text,

@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -49,6 +49,10 @@ type Props = {
   emailConfirmed: boolean;
   /** The topic is ready to open (calibrated or skipped). */
   onMap: (topicId: string) => void;
+  /** Text to start with (the home page passes the topic the learner typed there). */
+  initialText?: string;
+  /** Look the initial text up as soon as the dialog opens, without a second click. */
+  autoStart?: boolean;
 };
 
 export function NewTopicDialog({ open, onOpenChange, ...flow }: Props) {
@@ -68,9 +72,12 @@ function NewTopicFlow({
   email,
   emailConfirmed,
   onMap,
+  initialText = "",
+  autoStart = false,
 }: Omit<Props, "open">) {
   const [stage, setStage] = useState<Stage>(ENTRY);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(initialText);
+  const started = useRef(false);
 
   function resolved(topic: TopicResolved) {
     if (topic.status === "needs_sense") setStage({ kind: "senses", topic });
@@ -83,8 +90,8 @@ function NewTopicFlow({
       });
   }
 
-  async function lookUp(event: FormEvent) {
-    event.preventDefault();
+  async function lookUp(event?: FormEvent) {
+    event?.preventDefault();
     const topic = text.trim();
     if (!topic || !emailConfirmed) return;
     setStage({ kind: "looking", topic });
@@ -95,6 +102,12 @@ function NewTopicFlow({
       setStage({ kind: "entry", error: failure.message });
     else setStage({ kind: failure.kind });
   }
+
+  useEffect(() => {
+    if (!autoStart || started.current || text.trim() === "") return;
+    started.current = true;
+    void lookUp();
+  });
 
   return (
     <>
