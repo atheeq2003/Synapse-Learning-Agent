@@ -1,6 +1,8 @@
 """The review session: `GET /v1/reviews` (the session now), `GET /v1/reviews/summary` (how many
 are due, for the app rail and the empty state), and
-`POST /v1/reviews/{concept_id}/questions/{question_id}/answer` (grade one review).
+`POST /v1/reviews/{concept_id}/questions/{question_id}/answer` (grade one review). The weak-
+prerequisite refresh shown before a concept: `GET /v1/concepts/{id}/refresh-offer` (the
+prerequisite to refresh, if any) and `GET /v1/concepts/{id}/refresh-review` (its one review).
 
 The session serves checked questions only and calls no model. Grading may be unavailable (the
 breaker is open, the monthly limit is used, or no model is configured); then only multiple-choice
@@ -21,7 +23,7 @@ from synapse.http.client import Limit, rate_limited
 from synapse.http.effects import effects
 from synapse.http.session import CurrentSession, csrf_header
 from synapse.identity import service as identity
-from synapse.learning import reviews
+from synapse.learning import refresh_config, reviews
 from synapse.learning.core.grading import MAX_ANSWER_CHARS
 from synapse.platform.jobs import trace_headers
 from synapse.platform.settings import Settings
@@ -98,6 +100,28 @@ class ReviewAnswerOut(BaseModel):
     state: State
 
 
+class RefreshOfferItem(BaseModel):
+    concept_id: UUID
+    name: str
+    state: State
+
+
+class RefreshOfferOut(BaseModel):
+    """The weak prerequisite to refresh before this concept, or null. `state` is its state now
+    (Fading, or below the mastery threshold). Only the learner's own prerequisites are named."""
+
+    offer: RefreshOfferItem | None
+
+
+class RefreshReviewOut(BaseModel):
+    """The one review of the prerequisite for the refresh, or null when it is not due, is waiting
+    for a grade, or has no question to serve. The grading fields follow the review session."""
+
+    item: ReviewItem | None
+    grading_available: bool
+    grading_resets_on: date | None
+
+
 async def _capacity(
     principal: CurrentSession, request: Request, settings: Settings, now: datetime
 ) -> reviews.Capacity:
@@ -114,6 +138,23 @@ async def _capacity(
     return reviews.Capacity(grading=found.available, resets_on=found.resets_on)
 
 
+def _review_item(item: reviews.SessionItem) -> ReviewItem:
+    return ReviewItem(
+        concept_id=item.concept_id,
+        concept_name=item.concept_name,
+        topic_name=item.topic_name,
+        last_reviewed_days_ago=item.days_since_review,
+        start_state=item.start_state,
+        question=ReviewQuestion(
+            id=item.question.id,
+            level=item.question.level,
+            kind=item.question.kind,
+            stem=item.question.stem,
+            options=list(item.question.options),
+        ),
+    )
+
+
 @router.get("/reviews", openapi_extra=effects("read"))
 async def get_session(request: Request, principal: CurrentSession) -> ReviewSessionOut:
     """The review session now: the most overdue due reviews, each with one checked question.
@@ -124,23 +165,7 @@ async def get_session(request: Request, principal: CurrentSession) -> ReviewSess
     found = await reviews.session(principal.uow, now=now, capacity=capacity)
     return ReviewSessionOut(
         due_total=found.due_total,
-        items=[
-            ReviewItem(
-                concept_id=item.concept_id,
-                concept_name=item.concept_name,
-                topic_name=item.topic_name,
-                last_reviewed_days_ago=item.days_since_review,
-                start_state=item.start_state,
-                question=ReviewQuestion(
-                    id=item.question.id,
-                    level=item.question.level,
-                    kind=item.question.kind,
-                    stem=item.question.stem,
-                    options=list(item.question.options),
-                ),
-            )
-            for item in found.items
-        ],
+        items=[_review_item(item) for item in found.items],
         left_out=found.left_out,
         cap=found.cap,
         grading_available=found.capacity.grading,
@@ -193,4 +218,49 @@ async def post_review_answer(
         status=done.status,
         passed=done.passed,
         state=done.state,
+    )
+
+
+@router.get("/concepts/{concept_id}/refresh-offer", openapi_extra=effects("read"))
+async def get_refresh_offer(
+    concept_id: UUID, request: Request, principal: CurrentSession
+) -> RefreshOfferOut:
+    """The weak prerequisite to offer before this concept: a direct prerequisite that the learner
+    Learned and that is now Fading or below the mastery threshold, and that has a review due now.
+    Null when there is none. Nothing is written. 404 when the concept is not there."""
+    settings: Settings = request.app.state.settings
+    now = datetime.now(UTC)
+    capacity = await _capacity(principal, request, settings, now)
+    found = await reviews.refresh_offer(
+        principal.uow,
+        concept_id,
+        now=now,
+        capacity=capacity,
+        threshold=refresh_config.get().threshold,
+    )
+    if found is None:
+        return RefreshOfferOut(offer=None)
+    return RefreshOfferOut(
+        offer=RefreshOfferItem(
+            concept_id=found.concept_id, name=found.concept_name, state=found.state
+        )
+    )
+
+
+@router.get("/concepts/{concept_id}/refresh-review", openapi_extra=effects("read"))
+async def get_refresh_review(
+    concept_id: UUID, request: Request, principal: CurrentSession
+) -> RefreshReviewOut:
+    """The one review of this prerequisite for a refresh, with its question. Answer it through
+    `POST /v1/reviews/{concept_id}/questions/{question_id}/answer`, which records the evidence on
+    this concept. Null when the review is not due or cannot be served. 404 when the concept is not
+    there."""
+    settings: Settings = request.app.state.settings
+    now = datetime.now(UTC)
+    capacity = await _capacity(principal, request, settings, now)
+    found = await reviews.refresh_item(principal.uow, concept_id, now=now, capacity=capacity)
+    return RefreshReviewOut(
+        item=None if found is None else _review_item(found),
+        grading_available=capacity.grading,
+        grading_resets_on=capacity.resets_on,
     )
