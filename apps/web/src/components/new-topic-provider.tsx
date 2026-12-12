@@ -13,6 +13,7 @@ import {
 
 import { NewTopicDialog } from "@/components/new-topic-dialog";
 import { isNewTopicShortcut } from "@/lib/new-topic";
+import { anyDialogOpen } from "@/lib/shortcuts";
 
 const NewTopicContext = createContext<{
   openNewTopic: () => void;
@@ -52,7 +53,7 @@ export function NewTopicProvider({
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (open || !isNewTopicShortcut(event)) return;
+      if (open || anyDialogOpen() || !isNewTopicShortcut(event)) return;
       event.preventDefault();
       setSeed(null);
       setOpen(true);
