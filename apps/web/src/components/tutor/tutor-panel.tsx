@@ -88,7 +88,7 @@ export function TutorPanel({
       tabIndex={-1}
       aria-label={`Tutor: ${headerName}`}
       data-testid="tutor-panel"
-      className="fixed inset-0 z-40 flex flex-col bg-background outline-none md:static md:z-auto md:h-full md:w-tutor-panel-width md:shrink-0 md:rounded-lg md:border md:border-border min-[1440px]:md:w-tutor-panel-width-wide"
+      className="fixed inset-0 z-40 flex flex-col bg-background outline-none md:absolute md:inset-y-0 md:left-auto md:right-0 md:z-10 md:w-[60%] md:rounded-lg md:border md:border-border lg:static lg:z-auto lg:h-full lg:w-tutor-panel-width lg:shrink-0 wide:w-tutor-panel-width-wide"
     >
       <header className="flex items-center gap-2 border-b border-border p-3">
         <Button type="button" variant="ghost" size="icon" className="md:hidden" onClick={onClose}>

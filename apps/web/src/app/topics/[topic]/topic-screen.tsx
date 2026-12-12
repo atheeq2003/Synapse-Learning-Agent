@@ -24,6 +24,7 @@ import { rootRef } from "@/lib/map/reducer";
 import { useMapStream } from "@/lib/map/stream";
 import { useReducedMotion } from "@/lib/map/use-motion";
 import { useReveal } from "@/lib/map/use-reveal";
+import { cn } from "@/lib/utils";
 import { failureText } from "@/lib/messages";
 import {
   PRUNE_MS,
@@ -286,8 +287,14 @@ function TopicMap({ topicId }: { topicId: string }) {
   }
 
   return (
-    <div className="flex h-[calc(100dvh-7rem)] min-h-[420px] gap-3 md:h-[calc(100dvh-3rem)]">
-    <div className="flex min-w-0 flex-1 flex-col gap-3">
+    <div className="relative flex h-[calc(100dvh-7rem)] min-h-[420px] gap-3 md:h-[calc(100dvh-3rem)]">
+    <div
+      className={cn(
+        "flex min-w-0 flex-1 flex-col gap-3",
+        // From 768 px to 1023 px the tutor overlays the map's right 60%, so the map dims behind it.
+        tutorShown && "transition-opacity md:max-lg:opacity-40",
+      )}
+    >
       <h1 className="font-display text-display-sm">{root?.name ?? "Map"}</h1>
       <MapToolbar
         state={state}

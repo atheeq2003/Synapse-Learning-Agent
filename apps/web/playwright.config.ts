@@ -13,7 +13,14 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [["github"], ["list"]] : "list",
   use: { baseURL: WEB_URL, trace: "retain-on-failure" },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  // Each browser the product supports. CI runs one project per job (see the web-e2e matrix in ci.yml); Edge is
+  // the Chromium engine on the msedge channel, so it needs Microsoft Edge installed.
+  projects: [
+    { name: "chromium", use: { ...devices["Desktop Chrome"] } },
+    { name: "firefox", use: { ...devices["Desktop Firefox"] } },
+    { name: "webkit", use: { ...devices["Desktop Safari"] } },
+    { name: "edge", use: { ...devices["Desktop Edge"], channel: "msedge" } },
+  ],
   webServer: {
     command: "npm run start",
     url: WEB_URL,

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { SignedInPage } from "@/components/signed-in-page";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { useInstance } from "@/hooks/use-instance";
 import { api } from "@/lib/api";
 import { usageLine } from "@/lib/usage";
@@ -54,6 +55,15 @@ export function SettingsScreen() {
           </Link>
         </li>
       </ul>
+      <section aria-labelledby="appearance-heading" className="mt-8">
+        <h2 id="appearance-heading" className="text-sm font-medium text-muted-foreground">
+          Appearance
+        </h2>
+        <div className="mt-2 flex items-center gap-3">
+          <span>Theme</span>
+          <ThemeToggle side="bottom" />
+        </div>
+      </section>
     </SignedInPage>
   );
 }

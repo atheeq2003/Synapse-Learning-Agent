@@ -153,6 +153,10 @@ To run the Playwright specs (`npm run e2e`), set these up first:
 
 Specs that fake the API need no real one; [apps/web/e2e/README.md](apps/web/e2e/README.md) explains the shared fixture.
 
+The specs run in four browsers: Chromium, Firefox, WebKit and Microsoft Edge. Install the engines with
+`npx playwright install chromium firefox webkit` (Edge uses the Microsoft Edge already on your machine). Run one
+browser with `npx playwright test --project=firefox`.
+
 ### Logs, traces and errors
 
 The API writes one JSON object per line to stdout. Every line has `ts` (UTC), `level`, `event`,

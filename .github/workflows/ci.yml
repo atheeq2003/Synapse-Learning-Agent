@@ -180,13 +180,55 @@ jobs:
         env:
           NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
 
+  web-axe:
+    # Axe (WCAG 2.1 AA), the 44px touch targets, the 200% zoom reflow and the four breakpoints on
+    # every non-map surface. The API is stubbed, so this needs only a production build.
+    name: web-axe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/web
+    env:
+      NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+        working-directory: .
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test e2e/accessibility.spec.ts e2e/surface-states.spec.ts --project=chromium
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: axe-report
+          path: apps/web/test-results
+          retention-days: 7
+
   web-e2e:
-    # Sign up, sign in and sign out in a real browser against the real API, Postgres and Redis.
-    # Email is off, so new accounts count as confirmed.
-    name: web-e2e
+    # Sign up, sign in and sign out in a real browser against the real API, Postgres and Redis, and
+    # the whole browser suite. Email is off, so new accounts count as confirmed. One leg per browser
+    # (Chrome, Firefox, Safari and Edge).
+    name: web-e2e (${{ matrix.project }})
     # Pinned: ubuntu-latest moved to 26.04, where `playwright install --with-deps` cannot find its apt fonts.
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - project: chromium
+            browser: chromium
+          - project: firefox
+            browser: firefox
+          - project: webkit
+            browser: webkit
+          - project: edge
+            browser: msedge
     services:
       postgres:
         image: pgvector/pgvector:pg18
@@ -240,13 +282,14 @@ jobs:
           exit 1
       - run: npm ci
       - run: npm run build
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
         working-directory: apps/web
-      - run: npm run e2e
+      - run: npx playwright test --project=${{ matrix.project }}
+        working-directory: apps/web
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.project }}
           path: |
             apps/web/test-results
             api.log

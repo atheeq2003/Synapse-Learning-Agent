@@ -112,11 +112,11 @@ export function AppRail({
       </nav>
       <nav
         aria-label="Main (mobile)"
-        className="fixed inset-x-0 bottom-0 flex items-center gap-1 border-t border-border bg-background px-2 py-1 md:hidden"
+        className="fixed inset-x-0 bottom-0 flex items-center border-t border-border bg-background px-1 py-1 md:hidden"
       >
+        {/* Seven 44px targets fill a 320px screen; the theme choice lives on the settings page. */}
         <NewTopicButton />
         <NavItems pathname={pathname} layout="bar" reviewsDue={reviewsDue} />
-        <ThemeToggle />
         <UserMenu email={email} onSignedOut={onSignedOut} />
       </nav>
     </>
