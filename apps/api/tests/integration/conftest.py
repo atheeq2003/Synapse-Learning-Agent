@@ -126,9 +126,12 @@ async def run_sql(url: str, sql: str) -> None:
 @pytest.fixture(scope="session")
 def stack() -> Iterator[Stack]:
     postgres = PostgresContainer(
-        "pgvector/pgvector:pg18", username="postgres", dbname="synapse", driver="asyncpg"
+        "pgvector/pgvector:0.8.7-pg18-trixie",
+        username="postgres",
+        dbname="synapse",
+        driver="asyncpg",
     )
-    with postgres, RedisContainer("redis:8") as redis:
+    with postgres, RedisContainer("redis:8.6.10-alpine") as redis:
         admin_url = postgres.get_connection_url()
         host = redis.get_container_host_ip()
         port = redis.get_exposed_port(redis.port)
