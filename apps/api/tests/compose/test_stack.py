@@ -148,8 +148,18 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[str, Path]
     try:
         # The guarded CI job builds first (outbound traffic blocked, no building there).
         build = os.environ.get("SYNAPSE_COMPOSE_BUILD", "1") != "0"
-        up = ["up", "--detach", "--wait", "--wait-timeout", str(UP_TIMEOUT_SECONDS)]
-        compose(project, env_file, *(["--build", *up] if build else up))
+        # --build is a flag of "up", so it goes after the verb.
+        flags = ["--build"] if build else []
+        compose(
+            project,
+            env_file,
+            "up",
+            *flags,
+            "--detach",
+            "--wait",
+            "--wait-timeout",
+            str(UP_TIMEOUT_SECONDS),
+        )
         yield project, env_file
     finally:
         save_stack_logs(project, env_file)

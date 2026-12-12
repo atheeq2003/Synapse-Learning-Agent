@@ -10,6 +10,9 @@ RUN uv sync --locked --no-dev --no-install-project
 # Bake the embedding model into the image: the app loads it with no network.
 COPY apps/api/synapse/platform/embedder.py /tmp/embedder_warmup/embedder.py
 RUN .venv/bin/python -c "import sys; sys.path.insert(0, '/tmp/embedder_warmup'); import embedder; embedder.warm_up('/opt/models')"
+# Install the project itself (non-editable), so its console script (synapse) lands in .venv/bin.
+COPY apps/api/synapse ./synapse
+RUN uv sync --locked --no-dev --no-editable
 
 FROM python:3.13-slim
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PATH="/app/apps/api/.venv/bin:$PATH" \
