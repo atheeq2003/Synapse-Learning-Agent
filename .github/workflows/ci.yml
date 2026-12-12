@@ -46,6 +46,22 @@ jobs:
             uv run synapse prompts check --skip-history
           fi
 
+  compose-config:
+    name: compose-config
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      # Interpolation needs the required values; placeholders are enough to check the file.
+      - name: Validate the compose files, with and without the optional profiles
+        env:
+          WEB_BASE_URL: https://app.example.test
+          POSTGRES_PASSWORD: ci-placeholder
+        run: |
+          docker compose -f infra/compose/docker-compose.yml config --quiet
+          docker compose -f infra/compose/docker-compose.yml --profile observability --profile langfuse config --quiet
+          docker compose -f infra/compose/compose.dev.yml config --quiet
+
   api-test:
     name: api-test
     runs-on: ubuntu-latest
