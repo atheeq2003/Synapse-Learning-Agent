@@ -66,6 +66,8 @@ def write_env(path: Path, *, drop: str | None = None) -> None:
         "EXPORT_LINK_SECRET": hex_secret(),
         "WEB_BASE_URL": "http://localhost",
         "SITE_ADDRESS": "http://localhost",
+        # The stack is served over plain http here, and a Secure cookie is never sent back over it.
+        "COOKIE_SECURE": "false",
         "ANTHROPIC_API_KEY": "",
         "LLM_PROVIDER": "fixture",
     }
