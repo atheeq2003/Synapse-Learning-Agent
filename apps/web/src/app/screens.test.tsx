@@ -488,11 +488,12 @@ describe("failure handling", () => {
     await waitFor(() => expect(nav.replace).toHaveBeenCalledWith("/confirm"));
   });
 
-  test("the bottom bar has a theme toggle, and rail links match whole path segments", async () => {
+  test("the rail has the theme toggle, and rail links match whole path segments", async () => {
     fake.me.mockResolvedValue({ ok: true, data: ME });
     render(<HomeScreen />);
     await screen.findByRole("heading", { name: "Dashboard" });
-    expect(screen.getAllByRole("button", { name: /^Theme/ })).toHaveLength(2);
+    // The phone bottom bar leaves the toggle to the settings page.
+    expect(screen.getAllByRole("button", { name: /^Theme/ })).toHaveLength(1);
     expect(isActive("/topics", "/topics")).toBe(true);
     expect(isActive("/topics/abc", "/topics")).toBe(true);
     expect(isActive("/topics-old", "/topics")).toBe(false);

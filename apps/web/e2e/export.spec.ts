@@ -127,9 +127,12 @@ test("the export is started and read with the keyboard alone", async ({ page, ap
 
   const link = page.getByRole("link", { name: "Download your archive" });
   await expect(link).toBeVisible();
-  for (let i = 0; i < 60; i += 1) {
-    await page.keyboard.press("Tab");
-    if (await link.evaluate((el) => el === document.activeElement)) break;
+  // Focus can start after the link (the page's own controls come first), so Shift+Tab walks back too.
+  for (const key of ["Tab", "Shift+Tab"] as const) {
+    for (let i = 0; i < 60; i += 1) {
+      if (await link.evaluate((el) => el === document.activeElement)) break;
+      await page.keyboard.press(key);
+    }
   }
   await expect(link).toBeFocused();
 });

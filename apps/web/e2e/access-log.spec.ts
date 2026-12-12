@@ -79,6 +79,7 @@ test("the access log opens from Settings and lists events newest first", async (
   await page.getByRole("link", { name: "Access log" }).click();
   await expect(page).toHaveURL(/\/settings\/access-log$/);
   await expect(page.getByRole("heading", { name: "Access log" })).toBeVisible();
+  await expect(page.getByRole("row")).toHaveCount(4); // the header and the three events
 
   expect(await eventColumn(page)).toEqual(["Memory reset", "Password changed", "Sign-in"]);
   await expect(page.getByRole("columnheader", { name: "Time" })).toBeVisible();

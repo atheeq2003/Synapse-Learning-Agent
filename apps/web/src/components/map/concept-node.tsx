@@ -2,6 +2,7 @@ import { Handle, type Node, type NodeProps, Position } from "@xyflow/react";
 import { RotateCw } from "lucide-react";
 import { memo } from "react";
 
+import { useFirstShow } from "@/components/map/first-show";
 import { StateGlyph } from "@/components/states/state-chip";
 import { UNFOLD_STAGGER_MS } from "@/lib/probe/probe";
 import {
@@ -38,6 +39,8 @@ export type ConceptData = {
   pathDelay: number;
   /** Milliseconds to wait before the entrance animation (the staggered wave of a cached map). */
   delay: number;
+  /** The canvas's record of nodes already drawn: the entrance plays only on the first draw. */
+  seen?: Set<string>;
   /** The probe proved this concept: it shrinks toward its dependent, `dx` / `dy` px away. */
   leaving?: { dx: number; dy: number };
   /** The probe opened this concept: it unfolds after `unfold` x 60 ms. */
@@ -73,9 +76,10 @@ const BORDER: Record<ConceptState, string> = {
   learned: "border-solid border-state-learned",
 };
 
-function ConceptNodeView({ data }: NodeProps<ConceptFlowNode>) {
+function ConceptNodeView({ id, data }: NodeProps<ConceptFlowNode>) {
   const leaving = data.leaving;
   const unfold = data.unfold;
+  const entering = useFirstShow(data.seen, id);
   const style: React.CSSProperties =
     leaving !== undefined
       ? ({ "--leave-x": `${leaving.dx}px`, "--leave-y": `${leaving.dy}px` } as React.CSSProperties)
@@ -93,7 +97,7 @@ function ConceptNodeView({ data }: NodeProps<ConceptFlowNode>) {
       data-arrival={data.arrival}
       style={style}
       className={cn(
-        leaving !== undefined ? "map-node-leave" : unfold !== undefined ? "map-node-unfold" : "map-node-in",
+        leaving !== undefined ? "map-node-leave" : unfold !== undefined ? "map-node-unfold" : entering ? "map-node-in" : "",
         "relative flex h-[52px] w-[208px] items-center gap-2 rounded-lg border-[1.5px] bg-canvas px-3 text-node-label shadow-[var(--node-shadow)]",
         BORDER[data.knowledge],
         data.incomplete && "border-dotted",

@@ -1,6 +1,8 @@
 import { Handle, type Node, type NodeProps, Position } from "@xyflow/react";
 import { memo } from "react";
 
+import { useFirstShow } from "@/components/map/first-show";
+
 export type RootData = {
   name: string;
   incomplete: boolean;
@@ -9,11 +11,14 @@ export type RootData = {
   onOpen?: () => void;
   /** The canvas's one tab stop: the button joins the tab order only here. Default true. */
   tabStop?: boolean;
+  /** The canvas's record of nodes already drawn: the entrance plays only on the first draw. */
+  seen?: Set<string>;
   [key: string]: unknown;
 };
 export type RootFlowNode = Node<RootData, "root">;
 
-function RootNodeView({ data }: NodeProps<RootFlowNode>) {
+function RootNodeView({ id, data }: NodeProps<RootFlowNode>) {
+  const entering = useFirstShow(data.seen, id);
   return (
     <div
       role="group"
@@ -21,7 +26,7 @@ function RootNodeView({ data }: NodeProps<RootFlowNode>) {
       data-testid="root-node"
       data-incomplete={data.incomplete || undefined}
       style={{ animationDelay: `${data.delay}ms` }}
-      className={`map-node-in flex h-[60px] w-[188px] items-center justify-center rounded-xl bg-foreground px-4 font-display text-node-label-root text-background ${
+      className={`${entering ? "map-node-in " : ""}flex h-[60px] w-[188px] items-center justify-center rounded-xl bg-foreground px-4 font-display text-node-label-root text-background ${
         data.incomplete ? "border-[1.5px] border-dotted border-background" : ""
       }`}
     >

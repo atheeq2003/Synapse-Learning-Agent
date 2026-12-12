@@ -5,6 +5,11 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* The wide layout starts at 1440 px the tutor panel widens there. */
+@theme {
+  --breakpoint-wide: 90rem;
+}
+
 :root {
   --canvas: #F4F5F8;
   --background: #FFFFFF;
@@ -364,5 +369,29 @@
 @media (hover: none) {
   .map-node-score {
     opacity: 1;
+  }
+}
+
+/* Touch targets on a phone: every control is at least 44px in both directions (WCAG 2.5.5).
+   An inline link in running text cannot take a minimum height, so it gets vertical padding instead,
+   which enlarges its hit area without moving the line. */
+@media (max-width: 767px) {
+  a[href],
+  button,
+  input:not([type="hidden"]),
+  select,
+  textarea,
+  [role="button"],
+  [role="tab"],
+  [role="switch"],
+  [role="checkbox"],
+  [role="radio"] {
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+  }
+  p > a[href],
+  li > a[href],
+  dd > a[href] {
+    padding-block: 0.75rem;
   }
 }
