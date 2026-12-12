@@ -252,6 +252,8 @@ async function openLoops(page: Page) {
   await expect(page.getByTestId("map-live")).toHaveText("Map ready.");
   // The desktop project opens the canvas already; the click keeps these tests on it.
   await page.getByTestId("map-view-map").click();
+  // Wait for the canvas to draw the node: a node focused before it is measured can be replaced.
+  await expect(page.locator(".react-flow__node-concept").first()).toBeVisible();
   await page.locator(".react-flow__node-concept").first().focus();
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("concept-panel")).toBeVisible();
@@ -272,11 +274,17 @@ async function answerByKeys(page: Page, count = QUESTIONS.length) {
   }
 }
 
-/** Tab until `target` has focus; the keyboard alone must reach every control. */
+/**
+ * Moves focus with the keyboard until `target` has it; the keyboard alone must reach every control.
+ * Focus can start after the target (an opened tutor takes focus), so when Tab does not reach it,
+ * Shift+Tab walks back to it.
+ */
 async function tabTo(page: Page, target: Locator) {
-  for (let press = 0; press < 40; press += 1) {
-    await page.keyboard.press("Tab");
-    if (await target.evaluate((el) => el === document.activeElement)) break;
+  for (const key of ["Tab", "Shift+Tab"] as const) {
+    for (let press = 0; press < 40; press += 1) {
+      if (await target.evaluate((el) => el === document.activeElement)) return;
+      await page.keyboard.press(key);
+    }
   }
   await expect(target).toBeFocused();
 }
