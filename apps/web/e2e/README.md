@@ -8,7 +8,7 @@ local setup, the worker and browser tests". Run everything with `npm run e2e`, o
 
 Some specs sign in for real (`auth`, `sessions`, `usage`, `banner`, `new-topic`). The others fake
 the whole API so a page's behaviour is tested without a model, an account or a database:
-`map`, `map-keyboard`, `map-list`, `check`, `quick-check`, `explain-back`, `probe`, `tutor`, `topics`, `dashboard`, `memory`, `score`, `delete-account`, `toast` and `command-palette`. They all import `test` and
+`map`, `map-keyboard`, `map-list`, `check`, `quick-check`, `explain-back`, `probe`, `tutor`, `topics`, `dashboard`, `memory`, `score`, `delete-account`, `toast`, `command-palette`, `accessibility` and `surface-states`. They all import `test` and
 `expect` from [fixtures.ts](fixtures.ts) instead of `@playwright/test`.
 
 The fixture runs for every test in those specs, with no setup:
@@ -27,6 +27,15 @@ The fixture runs for every test in those specs, with no setup:
 `cors(route)` gives the headers a hand-written answer needs, because the page and the API are on
 different origins. Use it when a handler calls `route.fulfill` itself and the page reads headers
 such as `Retry-After`.
+
+## Browsers and accessibility
+
+`playwright.config.ts` runs each spec in Chromium, Firefox, WebKit and Microsoft Edge (the `edge` project uses the
+`msedge` channel). `accessibility.spec.ts` checks every non-map surface with axe (WCAG 2.1 AA), 44px touch
+targets on a phone, reflow at 200% zoom, and the four layout breakpoints. `surface-states.spec.ts` covers the
+tutor, the know check and Settings in their 500, 429 and 404 states, with axe in both colour schemes. The shared
+axe and target helpers live in [a11y.ts](a11y.ts). CI runs `web-axe` and one `web-e2e`
+leg per browser.
 
 ## Waiting
 
