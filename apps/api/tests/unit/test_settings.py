@@ -85,6 +85,18 @@ WEB_ONLY_SETTINGS = {
     "SMOKE_EMAIL",
     "SMOKE_PASSWORD",
 }
+# Read by the compose stack (infra/compose) to start its containers, not by the API's Settings.
+COMPOSE_ONLY_SETTINGS = {
+    "POSTGRES_PASSWORD",
+    "SITE_ADDRESS",
+    "LANGFUSE_WEB_URL",
+    "LANGFUSE_DB_PASSWORD",
+    "LANGFUSE_CLICKHOUSE_PASSWORD",
+    "LANGFUSE_S3_PASSWORD",
+    "LANGFUSE_NEXTAUTH_SECRET",
+    "LANGFUSE_SALT",
+    "LANGFUSE_ENCRYPTION_KEY",
+}
 
 
 def test_env_example_lists_every_setting_with_a_comment() -> None:
@@ -94,7 +106,9 @@ def test_env_example_lists_every_setting_with_a_comment() -> None:
         if match := re.match(r"([A-Z0-9_]+)=", line):
             names.add(match[1])
             assert previous.startswith("#"), f"{match[1]} has no comment"
-    assert names == {name.upper() for name in Settings.model_fields} | WEB_ONLY_SETTINGS
+    assert names == (
+        {name.upper() for name in Settings.model_fields} | WEB_ONLY_SETTINGS | COMPOSE_ONLY_SETTINGS
+    )
 
 
 def test_env_example_user_ref_secret_does_not_start_the_app(env: pytest.MonkeyPatch) -> None:
