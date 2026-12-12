@@ -4,6 +4,8 @@
 FROM python:3.13-slim AS build
 COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
+# onnxruntime's official builds send usage events to Microsoft unless this is set before it starts.
+ENV ORT_DISABLE_TELEMETRY=1
 WORKDIR /app/apps/api
 COPY apps/api/pyproject.toml apps/api/uv.lock apps/api/README.md ./
 RUN uv sync --locked --no-dev --no-install-project
@@ -17,6 +19,8 @@ RUN uv sync --locked --no-dev --no-editable
 FROM python:3.13-slim
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PATH="/app/apps/api/.venv/bin:$PATH" \
     PYTHONPATH=/app/apps/api
+# Nothing in this image reports to Microsoft: onnxruntime's telemetry is off for every service.
+ENV ORT_DISABLE_TELEMETRY=1
 RUN useradd --system --uid 10001 --no-create-home synapse \
     && mkdir -p /var/lib/synapse/exports && chown synapse /var/lib/synapse/exports
 WORKDIR /app/apps/api

@@ -6,8 +6,15 @@ may download, and only the image build calls it.
 """
 
 import asyncio
+import os
 from collections.abc import Sequence
 from typing import Final, Protocol
+
+# onnxruntime's official builds send usage events to Microsoft (the 1DS service) from the moment
+# the library starts, before any call can switch them off. This variable stops them, and it must
+# be set before onnxruntime is imported. Synapse sends nothing outside its stack, so it is forced
+# on, not defaulted.
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 
 import onnxruntime
 from fastembed import TextEmbedding

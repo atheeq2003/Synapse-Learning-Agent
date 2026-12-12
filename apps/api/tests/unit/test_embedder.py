@@ -1,5 +1,7 @@
 import asyncio
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import onnxruntime
@@ -68,6 +70,16 @@ def test_onnxruntime_telemetry_is_off_before_the_model_loads(
     monkeypatch.setattr(embedder, "TextEmbedding", fake_engine)
     assert FastEmbedder(str(tmp_path))._load() is engine
     assert calls == ["off", "model"]
+
+
+def test_importing_the_embedder_turns_onnxruntime_telemetry_off() -> None:
+    # A fresh interpreter: the variable has to be set before onnxruntime is first imported.
+    env = {key: value for key, value in os.environ.items() if key != "ORT_DISABLE_TELEMETRY"}
+    code = "import os, synapse.platform.embedder; print(os.environ.get('ORT_DISABLE_TELEMETRY'))"
+    result = subprocess.run(
+        [sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True
+    )
+    assert result.stdout.strip() == "1"
 
 
 def test_a_missing_model_fails_instead_of_downloading(tmp_path: Path) -> None:
