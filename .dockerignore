@@ -7,5 +7,17 @@
 !apps/api/migrations/**
 !apps/api/synapse/**
 !config/**
+!apps/web/Dockerfile
+!apps/web/**
+!packages/api-client/**
+!package.json
+!package-lock.json
+**/.env
+**/.env.*
 **/__pycache__
 **/*.pyc
+**/node_modules
+**/.next
+**/coverage
+**/test-results
+**/playwright-report

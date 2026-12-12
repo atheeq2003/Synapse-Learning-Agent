@@ -3,6 +3,9 @@ import { withSentryConfig } from "@sentry/nextjs/config";
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // The web image (apps/web/Dockerfile) sets this: a self-contained server folder, so the image
+  // needs no source tree at run time. Other builds keep the default output that `next start` reads.
+  ...(process.env.NEXT_STANDALONE === "1" ? { output: "standalone" as const } : {}),
   // The workspace root, where package-lock.json lives. npm scripts run in apps/web.
   turbopack: { root: path.resolve(process.cwd(), "../..") },
   // The generated client is TypeScript source in the workspace.
