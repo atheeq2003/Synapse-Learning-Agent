@@ -9,6 +9,7 @@ import asyncio
 from collections.abc import Sequence
 from typing import Final, Protocol
 
+import onnxruntime
 from fastembed import TextEmbedding
 
 EMBEDDING_MODEL: Final = "BAAI/bge-small-en-v1.5"
@@ -39,6 +40,9 @@ class FastEmbedder:
 
     def _load(self) -> TextEmbedding:
         if self._engine is None:
+            # onnxruntime sends its own telemetry to Microsoft unless it is turned off before the
+            # first session is made. Synapse sends nothing outside its stack.
+            onnxruntime.disable_telemetry_events()
             self._engine = TextEmbedding(
                 EMBEDDING_MODEL, cache_dir=self._cache_dir, local_files_only=True
             )

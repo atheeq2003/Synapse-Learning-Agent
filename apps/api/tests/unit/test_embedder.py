@@ -2,8 +2,10 @@ import asyncio
 import os
 from pathlib import Path
 
+import onnxruntime
 import pytest
 
+from synapse.platform import embedder
 from synapse.platform.embedder import (
     EMBEDDING_DIM,
     EMBEDDING_MODEL,
@@ -50,6 +52,22 @@ def test_vectors_have_the_right_size_and_similar_names_are_close() -> None:
         return float(dot / (sum(x * x for x in a) ** 0.5 * sum(y * y for y in b) ** 0.5))
 
     assert cosine(vectors[0], vectors[1]) > cosine(vectors[0], vectors[2])
+
+
+def test_onnxruntime_telemetry_is_off_before_the_model_loads(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    calls: list[str] = []
+    engine = object()
+
+    def fake_engine(*args: object, **kwargs: object) -> object:
+        calls.append("model")
+        return engine
+
+    monkeypatch.setattr(onnxruntime, "disable_telemetry_events", lambda: calls.append("off"))
+    monkeypatch.setattr(embedder, "TextEmbedding", fake_engine)
+    assert FastEmbedder(str(tmp_path))._load() is engine
+    assert calls == ["off", "model"]
 
 
 def test_a_missing_model_fails_instead_of_downloading(tmp_path: Path) -> None:
