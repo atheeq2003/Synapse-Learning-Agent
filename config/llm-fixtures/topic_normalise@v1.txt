@@ -1,0 +1,1 @@
+{"senses": [{"name": "Gradient Descent", "description": "An iterative method that moves model parameters step by step against the slope of a loss function."}]}

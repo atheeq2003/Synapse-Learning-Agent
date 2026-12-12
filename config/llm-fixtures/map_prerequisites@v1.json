@@ -1,0 +1,22 @@
+{
+  "marker": "The concept to list prerequisites for:",
+  "replies": {
+    "Gradient Descent": {"prerequisites": [
+      {"name": "Partial Derivative", "description": "How fast a function changes when one input changes and the others are held fixed."},
+      {"name": "Loss Function", "description": "A number that measures how far a model's predictions are from the answers."},
+      {"name": "Learning Rate", "description": "How large each step is when the parameters are updated."}
+    ]},
+    "Partial Derivative": {"prerequisites": [
+      {"name": "Derivative", "description": "The rate of change of a function with respect to one variable."}
+    ]},
+    "Derivative": {"prerequisites": [
+      {"name": "Function", "description": "A rule that gives exactly one output for each input."}
+    ]},
+    "Loss Function": {"prerequisites": [
+      {"name": "Function", "description": "A rule that gives exactly one output for each input."}
+    ]},
+    "Function": {"prerequisites": []},
+    "Learning Rate": {"prerequisites": []}
+  },
+  "default": {"prerequisites": []}
+}

@@ -14,6 +14,9 @@ ROLES: Final[tuple[Role, ...]] = ("large", "small")
 CONFIG_DIR: Final = Path(__file__).resolve().parents[5] / "config"
 DEFAULT_ROLES_FILE: Final = CONFIG_DIR / "llm.yaml"
 DEFAULT_PRICES_FILE: Final = CONFIG_DIR / "prices.yaml"
+# The recorded replies the `fixture` provider answers from (one file per prompt id).
+FIXTURE_REPLIES_DIR: Final = CONFIG_DIR / "llm-fixtures"
+FIXTURE_MODEL: Final = "fixture"
 
 
 class RoleSpec(BaseModel):
@@ -60,6 +63,13 @@ class _PricesFile(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     models: dict[str, Price]
+
+
+def with_fixture_roles(config: LlmConfig) -> LlmConfig:
+    """Every role on the `fixture` provider, at no cost, answered from the recordings."""
+    spec = RoleSpec(provider="fixture", model=FIXTURE_MODEL)
+    prices = {**config.prices, FIXTURE_MODEL: Price(input_per_mtok=0, output_per_mtok=0)}
+    return LlmConfig(roles={role: spec for role in ROLES}, prices=prices)
 
 
 def load_llm_config(

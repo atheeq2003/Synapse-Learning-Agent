@@ -93,8 +93,8 @@ module = ["synapse.worker.tasks"]
 disallow_untyped_decorators = false
 
 [[tool.mypy.overrides]]
-# Authlib and Celery's stack ship no type hints.
-module = ["authlib.*", "celery.*", "kombu.*"]
+# Authlib, Celery's stack and onnxruntime ship no type hints.
+module = ["authlib.*", "celery.*", "kombu.*", "onnxruntime", "onnxruntime.*"]
 ignore_missing_imports = true
 follow_untyped_imports = false
 

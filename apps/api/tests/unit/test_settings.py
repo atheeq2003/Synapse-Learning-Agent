@@ -635,3 +635,30 @@ def test_map_limits_must_be_in_range(env: pytest.MonkeyPatch, name: str, value: 
     with pytest.raises(SettingsError) as caught:
         load_settings()
     assert str(caught.value) == f"Cannot start: invalid settings: {name}. See .env.example."
+
+
+def test_fixture_llm_is_refused_on_the_hosted_instance(env: pytest.MonkeyPatch) -> None:
+    env.setenv("INSTANCE_MODE", "hosted")
+    env.setenv("LLM_PROVIDER", "fixture")
+    with pytest.raises(SettingsError) as caught:
+        load_settings()
+    assert "LLM_PROVIDER" in str(caught.value)
+    assert "fixture" not in str(caught.value).lower().replace("llm_provider", "")
+
+
+def test_fixture_llm_is_allowed_on_a_self_hosted_instance(env: pytest.MonkeyPatch) -> None:
+    env.setenv("INSTANCE_MODE", "self_host")
+    env.setenv("LLM_PROVIDER", "fixture")
+    assert load_settings().llm_provider == "fixture"
+
+
+def test_blank_llm_provider_means_the_configured_roles(env: pytest.MonkeyPatch) -> None:
+    env.setenv("LLM_PROVIDER", "")
+    assert load_settings().llm_provider is None
+
+
+def test_unknown_llm_provider_is_rejected(env: pytest.MonkeyPatch) -> None:
+    env.setenv("LLM_PROVIDER", "openai")
+    with pytest.raises(SettingsError) as caught:
+        load_settings()
+    assert "LLM_PROVIDER" in str(caught.value)

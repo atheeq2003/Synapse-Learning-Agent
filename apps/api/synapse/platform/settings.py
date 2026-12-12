@@ -150,6 +150,9 @@ class Settings(BaseSettings):
     # call when both its keys are set (host empty: Langfuse Cloud). `llm_trace_content` decides
     # whether prompt and response text go to Langfuse: unset, only on the hosted instance.
     anthropic_api_key: SecretStr | None = None
+    # `fixture` answers every LLM role from the recorded replies in config/llm-fixtures: no key and
+    # no network. Blank: the providers in config/llm.yaml. Refused on the hosted instance.
+    llm_provider: Literal["fixture"] | None = None
     # Encrypts learners' own provider keys (AES-256-GCM). 32 random bytes, base64 encoded. Needed
     # only where `byo_keys` is on; the key-saving routes answer 503 without it.
     key_encryption_key: SecretStr | None = None
@@ -374,6 +377,15 @@ class Settings(BaseSettings):
             return value
         if _resolve(mode, info.data["feature_email"]):
             raise PydanticCustomError("needed_for_email", "Needed when FEATURE_EMAIL is on")
+        return value
+
+    @field_validator("llm_provider")
+    @classmethod
+    def _fixture_llm_only_off_hosted(cls, value: Any, info: ValidationInfo) -> Any:
+        if value is not None and info.data.get("instance_mode") == "hosted":
+            raise PydanticCustomError(
+                "fixture_llm_hosted", "LLM_PROVIDER=fixture is refused on the hosted instance"
+            )
         return value
 
     @field_validator("reminder_link_secret")

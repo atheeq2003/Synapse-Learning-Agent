@@ -34,7 +34,14 @@ from synapse.platform.llm.adapters.anthropic import AnthropicAdapter
 from synapse.platform.llm.adapters.base import Adapter, Chunk, LlmRequest, Message, Usage
 from synapse.platform.llm.adapters.fixture import FixtureAdapter
 from synapse.platform.llm.budget import INSTANCE_ACCOUNT, BudgetPort, CallEstimate, Reservation
-from synapse.platform.llm.config import LlmConfig, Provider, Role, load_llm_config
+from synapse.platform.llm.config import (
+    FIXTURE_REPLIES_DIR,
+    LlmConfig,
+    Provider,
+    Role,
+    load_llm_config,
+    with_fixture_roles,
+)
 from synapse.platform.llm.cost import cost_micro_usd
 from synapse.platform.llm.errors import (
     LlmConfigError,
@@ -493,12 +500,22 @@ def build_gateway(
     budget: BudgetPort | None = None,
     keys: KeyPort | None = None,
 ) -> LlmGateway:
-    """The gateway for this process: real adapters for the keys that are set, plus `fixture`."""
-    adapters: dict[Provider, Adapter] = {"fixture": FixtureAdapter()}
-    if settings.anthropic_api_key is not None:
-        adapters["anthropic"] = AnthropicAdapter(settings.anthropic_api_key)
+    """The gateway for this process: real adapters for the keys that are set, plus `fixture`.
+
+    With LLM_PROVIDER=fixture every role answers from the recorded replies, and no provider
+    adapter is built.
+    """
+    config = load_llm_config()
+    adapters: dict[Provider, Adapter]
+    if settings.llm_provider == "fixture":
+        config = with_fixture_roles(config)
+        adapters = {"fixture": FixtureAdapter(directory=FIXTURE_REPLIES_DIR)}
+    else:
+        adapters = {"fixture": FixtureAdapter()}
+        if settings.anthropic_api_key is not None:
+            adapters["anthropic"] = AnthropicAdapter(settings.anthropic_api_key)
     return LlmGateway(
-        config=load_llm_config(),
+        config=config,
         prompts=prompts or PromptStore(),
         adapters=adapters,
         recorder=build_recorder(settings),

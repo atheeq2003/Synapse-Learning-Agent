@@ -6,9 +6,17 @@ may download, and only the image build calls it.
 """
 
 import asyncio
+import os
 from collections.abc import Sequence
 from typing import Final, Protocol
 
+# onnxruntime's official builds send usage events to Microsoft (the 1DS service) from the moment
+# the library starts, before any call can switch them off. This variable stops them, and it must
+# be set before onnxruntime is imported. Synapse sends nothing outside its stack, so it is forced
+# on, not defaulted.
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
+
+import onnxruntime
 from fastembed import TextEmbedding
 
 EMBEDDING_MODEL: Final = "BAAI/bge-small-en-v1.5"
@@ -39,6 +47,9 @@ class FastEmbedder:
 
     def _load(self) -> TextEmbedding:
         if self._engine is None:
+            # onnxruntime sends its own telemetry to Microsoft unless it is turned off before the
+            # first session is made. Synapse sends nothing outside its stack.
+            onnxruntime.disable_telemetry_events()
             self._engine = TextEmbedding(
                 EMBEDDING_MODEL, cache_dir=self._cache_dir, local_files_only=True
             )

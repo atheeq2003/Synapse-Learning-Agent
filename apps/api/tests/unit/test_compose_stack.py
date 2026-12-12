@@ -11,6 +11,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[4]
 COMPOSE = ROOT / "infra" / "compose" / "docker-compose.yml"
 CADDYFILE = ROOT / "infra" / "compose" / "Caddyfile"
+WEB_DOCKERFILE = ROOT / "apps" / "web" / "Dockerfile"
 ENV_EXAMPLE = ROOT / ".env.example"
 # A test seam for the file path (see the x-env-file anchor), not an operator setting.
 NOT_DOCUMENTED = {"SYNAPSE_ENV_FILE"}
@@ -148,3 +149,11 @@ def test_every_variable_the_file_reads_is_in_env_example() -> None:
         re.findall(r"^([A-Z][A-Z0-9_]*)=", ENV_EXAMPLE.read_text(encoding="utf-8"), re.MULTILINE)
     )
     assert read - NOT_DOCUMENTED <= documented, sorted(read - documented)
+
+
+def test_next_telemetry_is_off_in_every_web_image_stage() -> None:
+    # The first chunk is the comment header; each stage after it starts with its FROM line.
+    stages = WEB_DOCKERFILE.read_text(encoding="utf-8").split("\nFROM ")[1:]
+    assert len(stages) == 2
+    for stage in stages:
+        assert "NEXT_TELEMETRY_DISABLED=1" in stage, stage.splitlines()[0]
