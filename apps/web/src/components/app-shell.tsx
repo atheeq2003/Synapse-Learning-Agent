@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 
 import { AppRail } from "@/components/app-rail";
 import { NewTopicProvider } from "@/components/new-topic-provider";
+import { ShortcutsProvider } from "@/components/shortcuts-provider";
 import { ToastHost } from "@/components/toast-host";
 import { SystemBanner } from "@/components/system-banner";
 
@@ -21,12 +22,14 @@ export function AppShell({
 }) {
   return (
     <NewTopicProvider email={email} emailConfirmed={emailConfirmed}>
-      <div className="min-h-dvh bg-canvas md:pl-app-rail-width">
-        <AppRail email={email} onSignedOut={onSignedOut} />
-        <SystemBanner />
-        <ToastHost />
-        <main className="p-6 pb-20 md:pb-6">{children}</main>
-      </div>
+      <ShortcutsProvider>
+        <div className="min-h-dvh bg-canvas md:pl-app-rail-width">
+          <AppRail email={email} onSignedOut={onSignedOut} />
+          <SystemBanner />
+          <ToastHost />
+          <main className="p-6 pb-20 md:pb-6">{children}</main>
+        </div>
+      </ShortcutsProvider>
     </NewTopicProvider>
   );
 }
