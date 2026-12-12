@@ -49,6 +49,12 @@ def _parser() -> argparse.ArgumentParser:
         "delete-user", help="delete one user and everything cascading from it, by email"
     )
     delete.add_argument("--email", required=True, help="the user's email address")
+    config = groups.add_parser("config", help="check the settings")
+    config_actions = config.add_subparsers(dest="action", required=True, metavar="ACTION")
+    config_actions.add_parser(
+        "check",
+        help="every setting loads: names each missing or invalid one and exits 1 otherwise",
+    )
     groups.add_parser(
         "smoke",
         help="sign up, sign in and read /v1/me on a running API "
@@ -117,6 +123,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return smoke_main(os.environ)
     if args.group == "prompts":
         return _check_prompts(None if args.skip_history else args.base)
+    if args.group == "config":
+        return _check_settings()
     if args.group == "breaker":
         return _set_breaker_limit(args.usd)
     if args.group == "budget":
@@ -303,6 +311,16 @@ def _set_breaker_limit(usd: float) -> int:
         print(f"Setting the limit failed: {type(cause).__name__}.", file=sys.stderr)
         return 1
     print(f"The daily limit is now ${micro_usd / 1_000_000:g}.")
+    return 0
+
+
+def _check_settings() -> int:
+    try:
+        load_settings()
+    except SettingsError as error:
+        print(error, file=sys.stderr)
+        return 1
+    print("Settings are complete.")
     return 0
 
 
