@@ -11,7 +11,7 @@ import {
   useViewport,
 } from "@xyflow/react";
 import { Crosshair } from "lucide-react";
-import { type KeyboardEvent as ReactKeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "@xyflow/react/dist/style.css";
 
 import { ConceptNode, type ConceptFlowNode } from "@/components/map/concept-node";
@@ -86,6 +86,21 @@ function leavingOffset(
   return to === undefined ? { dx: 0, dy: 0 } : { dx: to.x - from.x, dy: to.y - from.y };
 }
 
+/**
+ * Marks the container when a large map is zoomed out past the label size. It reads the zoom here,
+ * not in the canvas, so a pan or zoom frame does not re-render the whole canvas.
+ */
+function LowZoomFlag({ target, large }: { target: RefObject<HTMLDivElement | null>; large: boolean }) {
+  const { zoom } = useViewport();
+  useEffect(() => {
+    const el = target.current;
+    if (el === null) return;
+    if (large && zoom < LABEL_ZOOM) el.setAttribute("data-low-zoom", "true");
+    else el.removeAttribute("data-low-zoom");
+  }, [target, large, zoom]);
+  return null;
+}
+
 export function MapCanvas(props: CanvasProps) {
   return (
     <ReactFlowProvider>
@@ -97,6 +112,8 @@ export function MapCanvas(props: CanvasProps) {
 function Canvas({ state, reducedMotion, createWorker, reveal = false, focus = null, onOpenRoot, onSelect, selected = null, chips, leaving, unfold, arrivals, onOpenScore, onAction, onLeave }: CanvasProps) {
   const positions = useLayout(state, createWorker);
   const { fitView, getNodes, getViewport, setCenter, zoomIn, zoomOut } = useReactFlow();
+  // Nodes and edges drawn so far: a part panned back into view does not replay its entrance.
+  const [seen] = useState(() => new Set<string>());
   const container = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ ref: string; x: number; y: number } | null>(null);
   // A long press opens the menu; the click its release sends is dropped.
@@ -110,7 +127,6 @@ function Canvas({ state, reducedMotion, createWorker, reveal = false, focus = nu
     setHomeSeq(focus?.seq ?? 0);
   }, [focus]);
   const large = state.nodes.length > LARGE_MAP;
-  const { zoom } = useViewport();
   const root = rootRef(state);
   const incomplete = state.status === "failed";
   const snapshot = state.source === "snapshot";
@@ -133,7 +149,7 @@ function Canvas({ state, reducedMotion, createWorker, reveal = false, focus = nu
           position,
           draggable: false,
           domAttributes: { tabIndex: node.ref === entry ? 0 : -1 },
-          data: { name: node.name, incomplete, delay, onOpen: state.status === "done" ? onOpenRoot : undefined, tabStop: node.ref === entry },
+          data: { name: node.name, incomplete, delay, seen, onOpen: state.status === "done" ? onOpenRoot : undefined, tabStop: node.ref === entry },
         });
         return;
       }
@@ -160,6 +176,7 @@ function Canvas({ state, reducedMotion, createWorker, reveal = false, focus = nu
           pruned: reveal && known !== undefined && known.revealable,
           pathDelay: (step ?? 0) * PATH_STEP_MS,
           delay,
+          seen,
           chip: chips?.[node.ref],
           leaving: leavingOffset(node.ref, leaving, positions),
           unfold: unfold?.[node.ref],
@@ -168,15 +185,15 @@ function Canvas({ state, reducedMotion, createWorker, reveal = false, focus = nu
       });
     });
     return out;
-  }, [state.nodes, state.knowledge, state.status, path, positions, root, incomplete, snapshot, reveal, onOpenRoot, chips, selected, leaving, unfold, arrivals, onOpenScore, entry]);
+  }, [state.nodes, state.knowledge, state.status, path, positions, root, incomplete, snapshot, reveal, onOpenRoot, chips, selected, leaving, unfold, arrivals, onOpenScore, entry, seen]);
 
   const edges = useMemo<PrerequisiteEdgeType[]>(
     () =>
       drawableEdges(state)
         .filter((edge) => positions.has(edge.src) && positions.has(edge.dst))
         // Edges are drawn, not used: they are neither focusable nor selectable (the list announces them).
-        .map((edge) => ({ id: edge.id, source: edge.src, target: edge.dst, type: "prerequisite" as const, focusable: false, selectable: false })),
-    [state, positions],
+        .map((edge) => ({ id: edge.id, source: edge.src, target: edge.dst, type: "prerequisite" as const, focusable: false, selectable: false, data: { seen } })),
+    [state, positions, seen],
   );
 
   const recenter = useCallback(() => {
@@ -353,7 +370,6 @@ function Canvas({ state, reducedMotion, createWorker, reveal = false, focus = nu
       ref={container}
       className="map-canvas relative h-full min-h-[360px] overflow-hidden rounded-lg border border-border bg-canvas"
       data-reduced-motion={reducedMotion || undefined}
-      data-low-zoom={large && zoom < LABEL_ZOOM ? "true" : undefined}
       data-testid="map-canvas"
       onKeyDown={onKeyDown}
       onKeyDownCapture={onKeyDownCapture}
@@ -420,6 +436,7 @@ function Canvas({ state, reducedMotion, createWorker, reveal = false, focus = nu
         aria-label="Prerequisite map"
       >
         <Background gap={24} />
+        <LowZoomFlag target={container} large={large} />
         {large && <MiniMap pannable zoomable ariaLabel="Map overview" />}
       </ReactFlow>
       {menu !== null && (

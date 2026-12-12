@@ -1,18 +1,21 @@
 import { type Edge, type EdgeProps, getBezierPath } from "@xyflow/react";
 import { memo } from "react";
 
-export type PrerequisiteEdgeType = Edge<{ [key: string]: unknown }, "prerequisite">;
+import { useFirstShow } from "@/components/map/first-show";
 
-/** A `prerequisite_of` edge: 1.5px, draws itself (300 ms) when it first appears. */
-function PrerequisiteEdgeView({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition }: EdgeProps<PrerequisiteEdgeType>) {
+export type PrerequisiteEdgeType = Edge<{ seen?: Set<string>; [key: string]: unknown }, "prerequisite">;
+
+/** A `prerequisite_of` edge: 1.5px, draws itself (300 ms) the first time it appears. */
+function PrerequisiteEdgeView({ id, data, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition }: EdgeProps<PrerequisiteEdgeType>) {
   const [path] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
+  const drawing = useFirstShow(data?.seen, id);
   return (
     <path
       id={id}
       d={path}
       pathLength={1}
       fill="none"
-      className="map-edge-draw stroke-edge"
+      className={drawing ? "map-edge-draw stroke-edge" : "stroke-edge"}
       strokeWidth={1.5}
       markerEnd="url(#map-arrow)"
     />
