@@ -1,0 +1,311 @@
+# The Synapse stack on one Docker host (self-hosting). Run it from the repository root:
+#
+#   cp .env.example .env          # then fill it in (the stack reads only this file)
+#   docker compose --env-file .env -f infra/compose/docker-compose.yml up --build
+#
+# Optional profiles: add `--profile observability` (Grafana with an OpenTelemetry collector) or
+# `--profile langfuse` (a self-hosted Langfuse for LLM traces). Caddy is the only service that
+# publishes a port: 80 and 443, one origin, `/` to the web app and `/api` to the API.
+#
+# Start order: postgres and redis are healthy, then migrate runs once (settings check, role
+# bootstrap, schema upgrade), then api, worker and beat start, then web, then caddy.
+
+name: synapse
+
+# The operator's settings. SYNAPSE_ENV_FILE replaces the path (the stack's own tests use it).
+x-env-file: &env-file
+  path: ${SYNAPSE_ENV_FILE:-../../.env}
+  required: false
+
+# Settings that are fixed by the stack, not by the operator. They override the env file (an empty
+# value there would otherwise replace the image's own value). Runtime services never receive the
+# superuser URL or its password: only migrate reads them, so they are set empty here (empty is
+# unset). The env file is passed to every service that needs it, so this is the one guard.
+x-runtime-env: &runtime-env
+  ADMIN_DATABASE_URL: ""
+  POSTGRES_PASSWORD: ""
+  # Caddy is the one proxy in front of the API (rate limits read the client address from it).
+  TRUSTED_PROXY_HOPS: "1"
+  # The embedding model is baked into the image; nothing may download it at run time.
+  EMBEDDING_CACHE_DIR: /opt/models
+  EXPORT_LOCAL_DIR: /var/lib/synapse/exports
+
+x-api-image: &api-image
+  image: synapse-api:local
+  build:
+    context: ../..
+    dockerfile: apps/api/Dockerfile
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg18-trixie
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: synapse
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (the same one as in ADMIN_DATABASE_URL)}"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d synapse"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:8.6.10-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  migrate:
+    <<: *api-image
+    env_file: [*env-file]
+    # Each step stops the run on failure: a missing or invalid setting names it here.
+    command:
+      - sh
+      - -c
+      - synapse config check && synapse roles bootstrap && alembic upgrade head
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    <<: *api-image
+    env_file: [*env-file]
+    environment: *runtime-env
+    expose: ["8000"]
+    volumes:
+      - exports:/var/lib/synapse/exports
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    # The same probe the hosted platform uses: 200 only when Postgres, Redis, the schema head
+    # and the embedding model all check out.
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/readyz', timeout=5)"
+      interval: 10s
+      timeout: 8s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+
+  worker:
+    <<: *api-image
+    env_file: [*env-file]
+    environment: *runtime-env
+    command:
+      - celery
+      - -A
+      - synapse.worker.app
+      - worker
+      - --hostname
+      - worker@%h
+      - -Q
+      - map,default
+      - --loglevel
+      - INFO
+    volumes:
+      - exports:/var/lib/synapse/exports
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      # The node name is worker@<container hostname>, the same as $HOSTNAME in the container.
+      test: ["CMD-SHELL", "celery -A synapse.worker.app inspect ping -d worker@$$HOSTNAME -t 10"]
+      interval: 15s
+      timeout: 15s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+
+  # Beat sends the periodic sweeps. Exactly one: never scale this service, or every schedule
+  # fires twice. Beat is not a worker, so it has no ping check; its state is its log.
+  beat:
+    <<: *api-image
+    env_file: [*env-file]
+    environment: *runtime-env
+    command:
+      - celery
+      - -A
+      - synapse.worker.app
+      - beat
+      - --schedule
+      - /tmp/celerybeat-schedule
+      - --loglevel
+      - INFO
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ../..
+      dockerfile: apps/web/Dockerfile
+      # Read at build time: the browser calls the API through Caddy, at the same origin.
+      args:
+        NEXT_PUBLIC_API_BASE_URL: "${WEB_BASE_URL:?set WEB_BASE_URL in .env (the public address, no trailing slash)}/api"
+        NEXT_PUBLIC_SENTRY_DSN: "${NEXT_PUBLIC_SENTRY_DSN:-}"
+        NEXT_PUBLIC_RELEASE: "${RELEASE:-dev}"
+    image: synapse-web:local
+    expose: ["3000"]
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/').then(r => process.exit(r.status < 500 ? 0 : 1), () => process.exit(1))"
+      interval: 10s
+      timeout: 8s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    # SITE_ADDRESS (from .env) picks the host name Caddy serves and certifies. Default: localhost.
+    # Caddy gets only that value, not the rest of the env file.
+    environment:
+      SITE_ADDRESS: "${SITE_ADDRESS:-localhost}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      web:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # --- profile: observability -----------------------------------------------------------------
+  # Grafana with an OpenTelemetry collector (OTLP over HTTP on port 4318 inside the network).
+  # Set OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-lgtm:4318 in .env to send traces here.
+  otel-lgtm:
+    image: grafana/otel-lgtm:0.43.0
+    profiles: [observability]
+    ports:
+      - "127.0.0.1:3000:3000"
+    restart: unless-stopped
+
+  # --- profile: langfuse ----------------------------------------------------------------------
+  # A self-hosted Langfuse with its own Postgres, ClickHouse and S3-compatible store (MinIO).
+  # After the first start, create a project in its UI and put its keys in .env as
+  # LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY, with LANGFUSE_HOST=http://langfuse-web:3000.
+  langfuse-db:
+    image: postgres:18.7-alpine
+    profiles: [langfuse]
+    environment:
+      POSTGRES_USER: langfuse
+      POSTGRES_PASSWORD: "${LANGFUSE_DB_PASSWORD:-}"
+      POSTGRES_DB: langfuse
+    volumes:
+      - langfuse-db-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U langfuse -d langfuse"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  langfuse-clickhouse:
+    image: clickhouse/clickhouse-server:25.8.33.6-alpine
+    profiles: [langfuse]
+    environment:
+      CLICKHOUSE_USER: langfuse
+      CLICKHOUSE_PASSWORD: "${LANGFUSE_CLICKHOUSE_PASSWORD:-}"
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    volumes:
+      - langfuse-clickhouse-data:/var/lib/clickhouse
+    restart: unless-stopped
+
+  langfuse-minio:
+    # MinIO publishes its server image on quay.io (not Docker Hub).
+    image: quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z
+    profiles: [langfuse]
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: langfuse
+      MINIO_ROOT_PASSWORD: "${LANGFUSE_S3_PASSWORD:-}"
+    volumes:
+      - langfuse-minio-data:/data
+    restart: unless-stopped
+
+  langfuse-web: &langfuse
+    image: langfuse/langfuse:3.227.1
+    profiles: [langfuse]
+    depends_on:
+      langfuse-db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      langfuse-clickhouse:
+        condition: service_started
+      langfuse-minio:
+        condition: service_started
+    environment: &langfuse-env
+      DATABASE_URL: "postgresql://langfuse:${LANGFUSE_DB_PASSWORD:-}@langfuse-db:5432/langfuse"
+      NEXTAUTH_URL: "${LANGFUSE_WEB_URL:-http://localhost:3001}"
+      NEXTAUTH_SECRET: "${LANGFUSE_NEXTAUTH_SECRET:-}"
+      SALT: "${LANGFUSE_SALT:-}"
+      ENCRYPTION_KEY: "${LANGFUSE_ENCRYPTION_KEY:-}"
+      CLICKHOUSE_URL: http://langfuse-clickhouse:8123
+      CLICKHOUSE_MIGRATION_URL: clickhouse://langfuse-clickhouse:9000
+      CLICKHOUSE_USER: langfuse
+      CLICKHOUSE_PASSWORD: "${LANGFUSE_CLICKHOUSE_PASSWORD:-}"
+      CLICKHOUSE_CLUSTER_ENABLED: "false"
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      LANGFUSE_S3_EVENT_UPLOAD_ENABLED: "true"
+      LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_EVENT_UPLOAD_REGION: us-east-1
+      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://langfuse-minio:9000
+      LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: langfuse
+      LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: "${LANGFUSE_S3_PASSWORD:-}"
+      LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+    ports:
+      - "127.0.0.1:3001:3000"
+    restart: unless-stopped
+
+  langfuse-worker:
+    <<: *langfuse
+    image: langfuse/langfuse-worker:3.227.1
+    ports: []
+
+volumes:
+  postgres-data:
+  redis-data:
+  exports:
+  caddy-data:
+  caddy-config:
+  langfuse-db-data:
+  langfuse-clickhouse-data:
+  langfuse-minio-data:

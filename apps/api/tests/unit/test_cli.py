@@ -260,3 +260,20 @@ def test_rescore_prints_the_count_for_the_release_notes(
         "7 concept(s) that were known before mastery scores are not Learned now and are back on"
         " the path.",
     ]
+
+
+def test_config_check_passes_with_complete_settings(
+    env: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["config", "check"]) == 0
+    assert capsys.readouterr().out.strip() == "Settings are complete."
+
+
+def test_config_check_names_a_missing_setting(
+    env: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env.delenv("USER_REF_SECRET")
+    assert main(["config", "check"]) == 1
+    captured = capsys.readouterr()
+    assert "USER_REF_SECRET" in captured.err
+    assert "canary" not in captured.err + captured.out

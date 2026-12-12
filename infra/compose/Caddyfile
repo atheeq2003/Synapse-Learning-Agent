@@ -1,0 +1,14 @@
+# One origin for the whole app: the web app at /, the API at /api (the prefix is removed before
+# the request reaches the API, so its routes stay under /v1). SITE_ADDRESS (from .env) is the host
+# name Caddy serves and certifies; a real domain gets a public certificate, localhost an internal one.
+{$SITE_ADDRESS:localhost} {
+	encode zstd gzip
+
+	handle_path /api/* {
+		reverse_proxy api:8000
+	}
+
+	handle {
+		reverse_proxy web:3000
+	}
+}
