@@ -30,7 +30,7 @@ such as `Retry-After`.
 
 ## Browsers and accessibility
 
-`playwright.config.ts` runs each spec in Chromium, Firefox, WebKit and Microsoft Edge (the `edge` project uses the
+`playwright.config.ts` runs each spec in Chromium, WebKit and Microsoft Edge (the `edge` project uses the
 `msedge` channel). `accessibility.spec.ts` checks every non-map surface with axe (WCAG 2.1 AA), 44px touch
 targets on a phone, reflow at 200% zoom, and the four layout breakpoints. `surface-states.spec.ts` covers the
 tutor, the know check and Settings in their 500, 429 and 404 states, with axe in both colour schemes. The shared

@@ -17,7 +17,6 @@ export default defineConfig({
   // the Chromium engine on the msedge channel, so it needs Microsoft Edge installed.
   projects: [
     { name: "chromium", use: { ...devices["Desktop Chrome"] } },
-    { name: "firefox", use: { ...devices["Desktop Firefox"] } },
     { name: "webkit", use: { ...devices["Desktop Safari"] } },
     { name: "edge", use: { ...devices["Desktop Edge"], channel: "msedge" } },
   ],

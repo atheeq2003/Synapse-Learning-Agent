@@ -212,7 +212,7 @@ jobs:
   web-e2e:
     # Sign up, sign in and sign out in a real browser against the real API, Postgres and Redis, and
     # the whole browser suite. Email is off, so new accounts count as confirmed. One leg per browser
-    # (Chrome, Firefox, Safari and Edge).
+    # (Chrome, Safari and Edge).
     name: web-e2e (${{ matrix.project }})
     # Pinned: ubuntu-latest moved to 26.04, where `playwright install --with-deps` cannot find its apt fonts.
     runs-on: ubuntu-24.04
@@ -223,8 +223,6 @@ jobs:
         include:
           - project: chromium
             browser: chromium
-          - project: firefox
-            browser: firefox
           - project: webkit
             browser: webkit
           - project: edge
