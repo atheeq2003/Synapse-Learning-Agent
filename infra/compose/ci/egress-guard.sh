@@ -8,9 +8,9 @@
 #   report   fail when any attempt was dropped since the probe reset the counter
 #   remove   take the rules out again (always run, even after a failure)
 #
-# Limits: the guard sees traffic the containers forward through the host. Name lookups go through
-# the Docker daemon's resolver, which this does not count; the stack only resolves its own service
-# names, so there is none to count.
+# Limits: the guard sees traffic the containers forward through the host. A dropped attempt is
+# logged to the kernel log with its destination, so report names what the stack tried to reach
+# (a lookup sent to an outside resolver shows up as port 53).
 set -euo pipefail
 
 CHAIN=SYNAPSE_EGRESS
@@ -29,6 +29,11 @@ install() {
   for range in "${LOCAL_RANGES[@]}"; do
     iptables -A "$CHAIN" -d "$range" -j ACCEPT
   done
+  # Log each dropped attempt (kernel log, read by report) with its destination, port and protocol.
+  # The LOG rule does not stop the packet, so the drop below still counts; if the LOG target is
+  # missing on the runner, the logging is skipped and the count is unaffected.
+  iptables -A "$CHAIN" -m limit --limit 60/minute --limit-burst 100 \
+    -j LOG --log-prefix "synapse-egress: " 2>/dev/null || true
   iptables -A "$CHAIN" -j DROP
   iptables -C DOCKER-USER -j "$CHAIN" 2>/dev/null || iptables -I DOCKER-USER -j "$CHAIN"
   echo "outbound guard installed"
@@ -56,6 +61,9 @@ report() {
   blocked=$(drops)
   if [ "$blocked" -ne 0 ]; then
     echo "outbound guard: $blocked outbound attempt(s) were blocked during the run" >&2
+    echo "outbound guard: the logged attempts (destination, port, protocol; the probe's come first):" >&2
+    { dmesg 2>/dev/null || journalctl -k --no-pager 2>/dev/null; } \
+      | grep "synapse-egress: " | tail -n 60 | cut -c1-300 >&2 || true
     exit 1
   fi
   echo "outbound guard: no outbound attempts during the run"
