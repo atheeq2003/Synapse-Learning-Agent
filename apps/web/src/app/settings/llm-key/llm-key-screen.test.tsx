@@ -68,6 +68,14 @@ describe("LLM key settings", () => {
     expect(fake.llmKeys).not.toHaveBeenCalled();
   });
 
+  test("the settings page has an appearance row with the theme toggle", async () => {
+    fake.instance.mockResolvedValue(instance(false));
+    render(<SettingsScreen />);
+    expect(await screen.findByRole("heading", { name: "Appearance" })).toBeInTheDocument();
+    // The rail's toggle and the settings page's toggle: two in all.
+    expect(screen.getAllByRole("button", { name: /^Theme:/ })).toHaveLength(2);
+  });
+
   test("the settings list offers the LLM key link only when learner keys are on", async () => {
     fake.instance.mockResolvedValue(instance(false));
     const { unmount } = render(<SettingsScreen />);
