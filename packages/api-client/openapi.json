@@ -585,6 +585,54 @@
         "title": "ExportStatus",
         "type": "object"
       },
+      "ExtensionRequest": {
+        "additionalProperties": false,
+        "description": "The only two things a \"More depth\" request carries. No free text: the concept is named by\nits id and the levels by a number.",
+        "properties": {
+          "concept_id": {
+            "format": "uuid",
+            "title": "Concept Id",
+            "type": "string"
+          },
+          "depth": {
+            "description": "Levels to add below the concept.",
+            "maximum": 3.0,
+            "minimum": 1.0,
+            "title": "Depth",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "concept_id",
+          "depth"
+        ],
+        "title": "ExtensionRequest",
+        "type": "object"
+      },
+      "ExtensionStarted": {
+        "description": "`status` `running`: the children stream from `.../extensions/{extension_id}/stream`.\n`done`: the concept was already extended; reload the map to see its children.",
+        "properties": {
+          "extension_id": {
+            "format": "uuid",
+            "title": "Extension Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "done"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "extension_id",
+          "status"
+        ],
+        "title": "ExtensionStarted",
+        "type": "object"
+      },
       "GraphClusterOut": {
         "description": "One topic's concepts, drawn together. A concept sits in the first cluster that holds it.",
         "properties": {
@@ -6732,6 +6780,152 @@
         "summary": "Put Topic Calibration",
         "x-synapse-effects": [
           "write"
+        ]
+      }
+    },
+    "/v1/topics/{topic_id}/extensions": {
+      "post": {
+        "description": "Ask for more depth below a concept on the caller's map. Charged to the learner's budget\n(or to their own key). 404 `not_found` for a topic or concept that is not theirs or not on\nthe map; 409 `map_not_ready` while the base map is still building; 422\n`invalid_extension_depth` for more levels than the instance allows.",
+        "operationId": "post_extension",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "topic_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Topic Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExtensionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Post Extension",
+        "x-synapse-effects": [
+          "llm",
+          "write"
+        ]
+      }
+    },
+    "/v1/topics/{topic_id}/extensions/{extension_id}/stream": {
+      "get": {
+        "description": "The children of one extension as they are accepted, then `map.done` (reload the map) or\n`map.failed`. 404 `not_found` for an extension that is not the caller's or not on this topic's\nmap.",
+        "operationId": "get_extension_stream",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "topic_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Topic Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "extension_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Extension Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Entry id to resume after.",
+            "in": "header",
+            "name": "Last-Event-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Entry id to resume after.",
+              "title": "Last-Event-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/MapStreamEvent"
+                }
+              }
+            },
+            "description": "`text/event-stream`. Each event has `event: <type>`, a JSON `data:` line shaped like `MapStreamEvent`, and, when it came from a live build, an `id:` to resume from with `Last-Event-ID`. Lines starting with `:` are pings."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Extension Stream",
+        "x-synapse-effects": [
+          "read"
         ]
       }
     },

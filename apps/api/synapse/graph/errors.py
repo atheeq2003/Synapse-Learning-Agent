@@ -45,3 +45,15 @@ class TopicNotResolvedError(DomainError):
 class InvalidCalibrationError(DomainError):
     code = "invalid_calibration"
     detail = "Those are not valid calibration answers."
+
+
+class MapNotReadyError(DomainError):
+    """The topic's base map is not stored yet, so there is nothing to extend."""
+
+    code = "map_not_ready"
+    detail = "The map is still being built. Try again when it is ready."
+
+
+class InvalidExtensionDepthError(DomainError):
+    code = "invalid_extension_depth"
+    detail = "That many levels is more than this instance allows."

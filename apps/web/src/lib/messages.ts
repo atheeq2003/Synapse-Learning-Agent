@@ -49,6 +49,7 @@ const BY_CODE: Record<string, string> = {
   byo_key_unreadable: "Your saved Anthropic key could not be read. Delete it and save it again.",
   byo_key_unavailable: "Your Anthropic key cannot be used on this instance right now. Try again later.",
   reminder_link_invalid: "This link is not valid. Turn reminders off in Settings instead.",
+  map_not_ready: "The map is still being built. Try again when it is ready.",
 };
 
 /** A short message with optional actions, for the toast host. */

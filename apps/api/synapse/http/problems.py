@@ -65,6 +65,8 @@ STATUS_BY_CODE: Final[Mapping[str, int]] = {
     "export_expired": 410,
     "unknown_block": 422,
     "map_build_busy": 503,
+    "map_not_ready": 409,
+    "invalid_extension_depth": 422,
     "not_found": 404,
     "byo_key_format": 422,
     "byo_keys_unavailable": 503,

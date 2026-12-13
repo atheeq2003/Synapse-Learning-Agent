@@ -161,3 +161,33 @@ def test_a_faded_concept_is_known_on_the_path_like_a_learned_one() -> None:
     result = personal_map(MAP, PrivateExtensions(), states, Calibration(3), NOW)
     assert [i.int - 1 for i in result.path] == [5, 4, 1, 2]
     assert result.known_hidden == 1
+
+
+def test_a_node_the_learner_asked_for_shows_below_the_calibrated_depth() -> None:
+    # Calibrated to depth 1: node 3 (depth 2) is hidden, unless the learner asked for it.
+    base, _ = build({0: 0, 1: 1, 2: 2}, [(1, 0), (2, 1)])
+    deeper = cid(9)
+    asked = personal_map(
+        base,
+        PrivateExtensions(
+            nodes=[BaseNode(deeper, 2, 10_000)],
+            edges=[(deeper, cid(1))],
+            requested=frozenset({deeper}),
+        ),
+        {},
+        Calibration(1),
+        NOW,
+    )
+    shown = {v.id: v.visible for v in asked.nodes}
+    assert shown[deeper] is True
+    assert shown[cid(2)] is False  # the base node below the depth stays hidden
+    assert deeper in asked.path
+
+    not_asked = personal_map(
+        base,
+        PrivateExtensions(nodes=[BaseNode(deeper, 2, 10_000)], edges=[(deeper, cid(1))]),
+        {},
+        Calibration(1),
+        NOW,
+    )
+    assert {v.id: v.visible for v in not_asked.nodes}[deeper] is False

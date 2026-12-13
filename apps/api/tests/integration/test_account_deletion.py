@@ -328,6 +328,39 @@ def seed(api: Api, user: User) -> None:
         id=uuid4(),
         u=uid,
     )
+    # More depth: a learner-key extension with one private concept under the topic.
+    base_map, extension, private = uuid4(), uuid4(), uuid4()
+    api.owner(
+        "INSERT INTO base_maps (id, root_concept_id, prompt_id, model, policy_version, created_at)"
+        " VALUES (:m, :c, 'map_prerequisites@v1', 'fixture', 'policy-1', now())",
+        m=base_map,
+        c=concept,
+    )
+    api.owner(
+        "INSERT INTO map_extensions (id, user_id, base_map_id, parent_concept_id, depth, status,"
+        " key_kind, prompt_id, model, lease_until, created_at, ended_at)"
+        " VALUES (:e, :u, :m, :c, 1, 'done', 'learner', 'map_extend@v1', 'fixture', now(), now(),"
+        " now())",
+        e=extension,
+        u=uid,
+        m=base_map,
+        c=concept,
+    )
+    api.owner(
+        "INSERT INTO map_extension_nodes (extension_id, node_id, user_id, concept_id, name,"
+        " description, depth, position) VALUES (:e, :n, :u, NULL, 'A private step', '', 2, 0)",
+        e=extension,
+        n=private,
+        u=uid,
+    )
+    api.owner(
+        "INSERT INTO map_extension_edges (extension_id, user_id, src_id, dst_id)"
+        " VALUES (:e, :u, :s, :d)",
+        e=extension,
+        u=uid,
+        s=private,
+        d=concept,
+    )
 
 
 def seeded_user(api: Api) -> User:

@@ -12,6 +12,7 @@ from synapse.http.v1 import (
     dashboard,
     explain_back,
     exports,
+    extensions,
     instance,
     llm_keys,
     map_stream,
@@ -48,6 +49,7 @@ router.include_router(sessions.router)
 router.include_router(audit.router)
 router.include_router(status.router)
 router.include_router(map_stream.router)
+router.include_router(extensions.router)
 router.include_router(topics.router)
 router.include_router(answers.router)
 router.include_router(usage.router)

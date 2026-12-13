@@ -43,10 +43,13 @@ class BaseMap:
 
 @dataclass(frozen=True, slots=True)
 class PrivateExtensions:
-    """Concepts and edges only this learner has (BYO-key maps). Empty until those exist."""
+    """What this learner added to a map by asking for more depth: their nodes and edges.
+    `requested` holds the nodes the learner asked for, which show even below the calibrated
+    depth. Empty when they asked for nothing."""
 
     nodes: Sequence[BaseNode] = ()
     edges: Sequence[tuple[UUID, UUID]] = ()
+    requested: frozenset[UUID] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,7 +83,8 @@ def personal_map(
     del now  # Fading is decided by `learning` from the clock, not here
     nodes = [*base_map.nodes, *private_extensions.nodes]
     edges = [*base_map.edges, *private_extensions.edges]
-    within = {n.id: n for n in nodes if n.depth <= calibration.shown_depth}
+    asked = private_extensions.requested
+    within = {n.id: n for n in nodes if n.depth <= calibration.shown_depth or n.id in asked}
     within[base_map.root_id] = next(
         (n for n in nodes if n.id == base_map.root_id), BaseNode(base_map.root_id, 0, -1)
     )

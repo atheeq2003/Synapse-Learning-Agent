@@ -22,6 +22,7 @@ import { NARROW_QUERY } from "@/lib/map/list";
 import { pathRefs, shownState } from "@/lib/map/personal";
 import { rootRef } from "@/lib/map/reducer";
 import { useMapStream } from "@/lib/map/stream";
+import { useMoreDepth } from "@/lib/map/use-more-depth";
 import { useReducedMotion } from "@/lib/map/use-motion";
 import { useReveal } from "@/lib/map/use-reveal";
 import { cn } from "@/lib/utils";
@@ -53,7 +54,10 @@ export function TopicScreen() {
 }
 
 function TopicMap({ topicId }: { topicId: string }) {
-  const { state, connection, restart } = useMapStream(topicId);
+  const { state, connection, restart, add } = useMapStream(topicId);
+  // "More depth" streams its children onto this map; when it ends the map is read again.
+  const moreDepth = useMoreDepth(topicId, add, restart);
+  const { start: startDepth, extending, failure: depthFailure } = moreDepth;
   const reducedMotion = useReducedMotion();
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
@@ -240,10 +244,15 @@ function TopicMap({ topicId }: { topicId: string }) {
         openScore(ref);
         return;
       }
+      if (kind === "deeper") {
+        const conceptId = state.knowledge[ref]?.conceptId;
+        if (conceptId !== undefined) startDepth(ref, conceptId);
+        return;
+      }
       select(ref);
       if (kind === "know" || kind === "dontKnow") setPending({ ref, kind });
     },
-    [select, openScore],
+    [select, openScore, startDepth, state.knowledge],
   );
   // Esc with no panel open leaves the canvas: focus goes to the toggle of the view shown.
   const leaveCanvas = useCallback(() => {
@@ -307,6 +316,11 @@ function TopicMap({ topicId }: { topicId: string }) {
         view={view}
         onViewChange={setView}
       />
+      {depthFailure !== null && (
+        <p role="alert" className="text-sm text-destructive">
+          {depthFailure}
+        </p>
+      )}
       {state.status === "building" && (
         // The path arrives with the stored map; until then it is a placeholder.
         <div aria-hidden data-testid="path-skeleton" className="h-9 animate-pulse rounded-lg bg-muted" />
@@ -326,12 +340,14 @@ function TopicMap({ topicId }: { topicId: string }) {
             state={shown}
             path={path}
             chips={chips}
+            extending={extending}
             selected={selected}
             onAction={runAction}
             onOpenRoot={state.status === "done" ? openRoot : undefined}
           />
         ) : (
           <MapCanvas
+            extending={extending}
             state={shown}
             reducedMotion={reducedMotion}
             reveal={reveal}
@@ -382,6 +398,7 @@ function TopicMap({ topicId }: { topicId: string }) {
           onActionDone={() => setPending(null)}
           onClose={closeTutor}
           onOpenScore={() => setExplaining(chosen.ref)}
+          onMoreDepth={() => startDepth(chosen.ref, chosenKnowledge.conceptId)}
           onAskTutor={(question) =>
             setTutorDraft((draft) => ({ text: question, seq: (draft?.seq ?? 0) + 1, conceptId: chosenKnowledge.conceptId }))
           }

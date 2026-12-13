@@ -263,6 +263,22 @@ test("80 nodes: no minimap; 150 nodes: minimap, and the map stays smooth", async
   await expect(nodes(page).first()).toBeVisible();
   expect(Date.now() - started).toBeLessThan(8000);
 
+  // The first layout and fit are still settling here. Wait until the viewport stops moving, so the
+  // sampling below measures pan and zoom, not the initial render.
+  let lastViewport = "";
+  let stillFor = 0;
+  await expect
+    .poll(
+      async () => {
+        const viewport = (await page.locator(".react-flow__viewport").getAttribute("style")) ?? "";
+        stillFor = viewport === lastViewport ? stillFor + 1 : 0;
+        lastViewport = viewport;
+        return stillFor;
+      },
+      { timeout: 10_000, intervals: [250] },
+    )
+    .toBeGreaterThanOrEqual(4);
+
   // Pan and zoom the canvas while sampling frame gaps: none may freeze the page for long.
   await page.evaluate(() => {
     const w = window as unknown as { __gaps: number[] };

@@ -1165,6 +1165,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/topics/{topic_id}/extensions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Extension
+         * @description Ask for more depth below a concept on the caller's map. Charged to the learner's budget
+         *     (or to their own key). 404 `not_found` for a topic or concept that is not theirs or not on
+         *     the map; 409 `map_not_ready` while the base map is still building; 422
+         *     `invalid_extension_depth` for more levels than the instance allows.
+         */
+        post: operations["post_extension"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/topics/{topic_id}/extensions/{extension_id}/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Extension Stream
+         * @description The children of one extension as they are accepted, then `map.done` (reload the map) or
+         *     `map.failed`. 404 `not_found` for an extension that is not the caller's or not on this topic's
+         *     map.
+         */
+        get: operations["get_extension_stream"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/topics/{topic_id}/map/retry": {
         parameters: {
             query?: never;
@@ -1573,6 +1618,40 @@ export interface components {
              * @enum {string}
              */
             status: "queued" | "ready" | "failed" | "expired";
+        };
+        /**
+         * ExtensionRequest
+         * @description The only two things a "More depth" request carries. No free text: the concept is named by
+         *     its id and the levels by a number.
+         */
+        ExtensionRequest: {
+            /**
+             * Concept Id
+             * Format: uuid
+             */
+            concept_id: string;
+            /**
+             * Depth
+             * @description Levels to add below the concept.
+             */
+            depth: number;
+        };
+        /**
+         * ExtensionStarted
+         * @description `status` `running`: the children stream from `.../extensions/{extension_id}/stream`.
+         *     `done`: the concept was already extended; reload the map to see its children.
+         */
+        ExtensionStarted: {
+            /**
+             * Extension Id
+             * Format: uuid
+             */
+            extension_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "done";
         };
         /**
          * GraphClusterOut
@@ -4952,6 +5031,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CalibrationSaved"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_extension: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The value of the `synapse_csrf` cookie. */
+                "X-Synapse-CSRF": string;
+            };
+            path: {
+                topic_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExtensionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtensionStarted"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_extension_stream: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Entry id to resume after. */
+                "Last-Event-ID"?: string | null;
+            };
+            path: {
+                topic_id: string;
+                extension_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description `text/event-stream`. Each event has `event: <type>`, a JSON `data:` line shaped like `MapStreamEvent`, and, when it came from a live build, an `id:` to resume from with `Last-Event-ID`. Lines starting with `:` are pings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["MapStreamEvent"];
                 };
             };
             /** @description Problem (RFC 9457 problem+json) */

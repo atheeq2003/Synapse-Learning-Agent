@@ -19,7 +19,7 @@ MAX_NAME_CHARS: Final = 80
 MAX_DESCRIPTION_CHARS: Final = 200
 MAX_PREREQUISITES: Final = 8
 
-Drop = Literal["blank", "self", "duplicate_edge", "cycle", "depth", "node_cap"]
+Drop = Literal["blank", "self", "duplicate_edge", "cycle", "depth", "node_cap", "known"]
 
 
 class Prerequisite(BaseModel):

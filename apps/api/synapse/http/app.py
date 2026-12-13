@@ -19,6 +19,7 @@ from synapse.budget.service import Budgeter
 from synapse.byo_keys.cipher import cipher_from_settings
 from synapse.byo_keys.port import learner_keys_for
 from synapse.graph.core.events import EVENT_MODELS
+from synapse.graph.extendstream import ExtensionStreamer
 from synapse.graph.mapstream import READ_TIMEOUT_SECONDS, MapStreamer
 from synapse.graph.service import ConceptWriter
 from synapse.http import health, v1
@@ -93,6 +94,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     app.state.redis = redis
     app.state.map_streamer = MapStreamer(database, stream_redis, max_depth=settings.map_max_depth)
+    app.state.extension_streamer = ExtensionStreamer(database, stream_redis)
     app.state.celery = build_celery(settings)  # sends the map-build message (AD-14)
     app.state.mailer = mailer  # tests put a FakeMailer here
     app.state.limiter = RateLimiter(redis, limits)

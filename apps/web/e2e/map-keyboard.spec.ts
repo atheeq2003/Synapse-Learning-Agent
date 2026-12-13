@@ -115,7 +115,7 @@ test.describe("keyboard on the canvas", () => {
     await page.keyboard.press("Shift+F10");
     const menu = page.getByRole("menu", { name: "Concept actions" });
     await expect(menu).toBeVisible();
-    await expect(menu.getByRole("menuitem")).toHaveText(["Open tutor", "I know this", "I don't know this"]);
+    await expect(menu.getByRole("menuitem")).toHaveText(["Open tutor", "I know this", "I don't know this", "More depth"]);
 
     await page.getByRole("menuitem", { name: "I don't know this" }).focus();
     await page.keyboard.press("Enter");

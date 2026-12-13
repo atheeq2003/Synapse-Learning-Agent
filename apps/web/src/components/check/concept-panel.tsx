@@ -50,6 +50,7 @@ export function ConceptPanel({
   onOpenScore,
   onArrive,
   onAskTutor,
+  onMoreDepth,
   action,
   onActionDone,
 }: {
@@ -65,6 +66,8 @@ export function ConceptPanel({
   onArrive?: (ref: string, state: ConceptState) => void;
   /** "Ask the tutor about this": the question goes into the tutor panel's message box. */
   onAskTutor?: (question: string) => void;
+  /** "More depth": adds the basics under this concept (the children stream onto the map). */
+  onMoreDepth?: () => void;
   /** A request from the node menu or a key, for this concept. */
   action?: PanelAction | null;
   /** Called as the panel takes the request, so the page can clear it. */
@@ -357,6 +360,11 @@ export function ConceptPanel({
           <Button type="button" variant="outline" size="sm" onClick={openExplain}>
             Explain it back
           </Button>
+          {onMoreDepth && (
+            <Button type="button" variant="outline" size="sm" onClick={onMoreDepth}>
+              More depth
+            </Button>
+          )}
         </div>
       )}
       {phase.kind === "explain" && (

@@ -22,6 +22,7 @@ from synapse.platform.settings import Settings
 MAP_QUEUE: Final = "map"
 DEFAULT_QUEUE: Final = "default"
 MAP_BUILD_TASK: Final = "synapse.map.build"
+MAP_EXTEND_TASK: Final = "synapse.map.extend"
 QUESTION_FILL_TASK: Final = "synapse.questions.fill"
 DELETION_TASK: Final = "synapse.account.delete"
 EXTRACTION_TASK: Final = "synapse.memory.extract"
@@ -103,12 +104,16 @@ def send(
     queue: str,
     traceparent: str | None,
     request_id: str | None,
+    with_ids: tuple[UUID, ...] = (),
 ) -> None:
-    """Send the message for one job row. Call it only after the row's transaction committed."""
+    """Send the message for one job row. Call it only after the row's transaction committed.
+    `with_ids` adds ids the task needs after the row's id (an extension also names its learner,
+    so the worker can open that learner's transaction)."""
     headers = {
         key: value for key, value in ((TRACEPARENT, traceparent), (REQUEST_ID, request_id)) if value
     }
-    app.send_task(task, args=[str(row_id)], queue=queue, headers=headers)
+    args = [str(row_id), *(str(i) for i in with_ids)]
+    app.send_task(task, args=args, queue=queue, headers=headers)
 
 
 async def send_async(app: Celery, task: str, row_id: UUID, **kwargs: Any) -> None:

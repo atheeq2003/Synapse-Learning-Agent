@@ -12,6 +12,8 @@ from uuid import UUID
 import structlog
 from opentelemetry import trace
 
+from synapse.graph.extendbuild import ExtensionBuilder
+from synapse.graph.extendbuild import Outcome as ExtensionOutcome
 from synapse.graph.mapbuild import MapBuilder, Outcome
 from synapse.learning.questionfill import Outcome as FillOutcome
 from synapse.learning.questionfill import QuestionFiller
@@ -37,6 +39,22 @@ async def handle_map_build(
             tracer.start_as_current_span("worker.map_build"),
         ):
             return await builder.run(build_id)
+    finally:
+        detach_trace(token)
+
+
+async def handle_map_extend(
+    builder: ExtensionBuilder, extension_id: UUID, user_id: UUID, headers: Mapping[str, Any] | None
+) -> ExtensionOutcome:
+    token = attach_trace(headers)
+    request_id = (headers or {}).get(REQUEST_ID)
+    bound = {REQUEST_ID: request_id} if isinstance(request_id, str) and request_id else {}
+    try:
+        with (
+            structlog.contextvars.bound_contextvars(**bound),
+            tracer.start_as_current_span("worker.map_extend"),
+        ):
+            return await builder.run(extension_id, user_id)
     finally:
         detach_trace(token)
 

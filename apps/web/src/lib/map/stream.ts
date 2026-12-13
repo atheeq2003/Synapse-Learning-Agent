@@ -4,39 +4,28 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
 import { API_BASE_URL } from "@/lib/config";
-import { EVENT_TYPES, parseEvent } from "@/lib/map/events";
+import { EVENT_TYPES, type MapEdgeEvent, type MapNodeEvent, parseEvent } from "@/lib/map/events";
 import { INITIAL_STATE, type MapState, reduce } from "@/lib/map/reducer";
+import { CLOSED, type SourceFactory, browserSource } from "@/lib/map/source";
 
 /** Consecutive failed attempts before the browser stops trying and the map is marked stopped. */
 export const MAX_FAILED_ATTEMPTS = 5;
 
 export type Connection = "connecting" | "open" | "reconnecting" | "unavailable";
 
-/** The part of `EventSource` this hook uses, so a test can stand in for it. */
-export type StreamSource = {
-  readyState: number;
-  onopen: ((event: Event) => void) | null;
-  onerror: ((event: Event) => void) | null;
-  addEventListener(type: string, listener: (event: MessageEvent<string>) => void): void;
-  close(): void;
-};
-
-export type SourceFactory = (url: string) => StreamSource;
-
-const CLOSED = 2;
+export type { SourceFactory, StreamSource } from "@/lib/map/source";
 
 export function streamUrl(topicId: string, baseUrl: string = API_BASE_URL): string {
   return `${baseUrl.replace(/\/$/, "")}/v1/topics/${encodeURIComponent(topicId)}/map/stream`;
 }
-
-const browserSource: SourceFactory = (url) =>
-  new EventSource(url, { withCredentials: true }) as unknown as StreamSource;
 
 export type MapStream = {
   state: MapState;
   connection: Connection;
   /** Start reading again from the beginning, after a retry started a new build. */
   restart: () => void;
+  /** Add one child of an extension as it streams in (More depth); the map keeps its status. */
+  add: (event: MapNodeEvent | MapEdgeEvent) => void;
 };
 
 export function useMapStream(topicId: string, createSource: SourceFactory = browserSource): MapStream {
@@ -101,5 +90,6 @@ export function useMapStream(topicId: string, createSource: SourceFactory = brow
     setGeneration((value) => value + 1);
   }, []);
 
-  return { state, connection, restart };
+  const add = useCallback((event: MapNodeEvent | MapEdgeEvent) => dispatch({ kind: "added", event }), []);
+  return { state, connection, restart, add };
 }
