@@ -166,3 +166,21 @@ describe("the personal view", () => {
     expect(state.path).toBeNull();
   });
 });
+
+describe("map reducer: children of a finished map", () => {
+  it("adds a child to a done map without changing its status, once", () => {
+    let state = reduce(INITIAL_STATE, { kind: "event", event: node("root", 0) });
+    state = reduce(state, { kind: "event", event: { type: "map.done", v: 1, base_map_id: "m", nodes: 1, edges: 0, dropped_edges: [] } as MapEvent });
+    expect(state.status).toBe("done");
+
+    const child = { type: "map.node", v: 1, ref: "deep", name: "DEEP", description: "about deep", depth: 3 } as const;
+    state = reduce(state, { kind: "added", event: child });
+    state = reduce(state, { kind: "added", event: child });
+    state = reduce(state, { kind: "added", event: { type: "map.edge", v: 1, src: "deep", dst: "root", edge_type: "prerequisite_of" } });
+    state = reduce(state, { kind: "added", event: { type: "map.edge", v: 1, src: "deep", dst: "root", edge_type: "prerequisite_of" } });
+
+    expect(state.status).toBe("done");
+    expect(state.nodes.map((n) => n.ref)).toEqual(["root", "deep"]);
+    expect(drawableEdges(state).map((e) => e.id)).toEqual(["deep>root"]);
+  });
+});
