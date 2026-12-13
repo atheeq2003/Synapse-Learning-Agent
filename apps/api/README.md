@@ -194,6 +194,14 @@ uv run celery -A synapse.worker.app beat -l info                    # exactly on
   redelivered message takes over a build whose lease ran out. Beat runs `synapse.sweep` every 30 s, which fails builds
   whose lease expired.
 - **After a commit**, `MapBuilder.on_commit(hook)` lets later features react to a new base map.
+- **More depth** (`graph.extensions.request`, `POST /v1/topics/{id}/extensions`, then the
+  `synapse.map.extend` task): one running or done extension per learner, map and concept. The
+  request carries a concept id and a depth (at most `MAP_EXTEND_MAX_DEPTH`, which is 2 by default;
+  at most `MAP_EXTEND_MAX_NODES` new concepts). The worker asks the `large` role level by level,
+  keeps what `graph.core.extend` accepts (no loops, no repeats, no edge between two concepts already
+  on the map), and streams it to `syn:mapextend:{id}`. A shared result (the instance key) writes its
+  concepts and edges to the shared graph; a learner-key result writes only the learner's own rows.
+  The model call is charged to the learner's budget, or to their own key.
   The worker registers one: a `question_fills` row for each concept of the map that has none, then
   a `synapse.questions.fill` message on the `default` queue.
 - **A question fill** (`learning.questionfill`): generates questions with the `large` role as
