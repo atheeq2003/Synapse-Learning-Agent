@@ -25,7 +25,7 @@ from pydantic import ValidationError
 from redis.asyncio import Redis
 
 from synapse.errors import NotFoundError
-from synapse.graph import builds, topics
+from synapse.graph import builds, extensions, topics
 from synapse.graph.core import calibration
 from synapse.graph.core.dedup import name_key
 from synapse.graph.core.events import (
@@ -46,7 +46,6 @@ from synapse.graph.core.personal_map import (
     BaseMap,
     BaseNode,
     Calibration,
-    PrivateExtensions,
     personal_map,
 )
 from synapse.graph.core.sse import FIRST_ENTRY, comment, frame, parse_last_event_id
@@ -91,6 +90,15 @@ def _failure_code(value: str | None) -> FailureCode:
 
 def _text(value: Any) -> str:
     return value.decode() if isinstance(value, bytes) else str(value)
+
+
+@dataclass(frozen=True, slots=True)
+class _Added:
+    """What the learner added to a stored map: the view, its concepts, and its edges by name."""
+
+    view: extensions.ExtensionView
+    nodes: list[builds.SnapshotNode]
+    edges: list[tuple[str, str]]
 
 
 class _Writer:
@@ -187,9 +195,10 @@ class MapStreamer:
     ) -> AsyncIterator[str]:
         with tracer.start_as_current_span("graph.map_stream.snapshot"):
             async with self._database.user_tx(plan.user_id) as uow:
-                nodes = await builds.snapshot_nodes(uow.session, base_map_id)
-                edges = await builds.snapshot_edges(uow.session, base_map_id)
-                personal = await self._personal(uow, plan, base_map_id, nodes, edges)
+                nodes, edges, added = await self._gather(uow, plan, base_map_id)
+                personal = await self._personal(uow, plan, base_map_id, nodes, edges, added)
+        nodes = [*nodes, *added.nodes]
+        edges = [*edges, *added.edges]
         if reset:
             yield writer.event(MapReset())
         for node in nodes:
@@ -209,6 +218,21 @@ class MapStreamer:
             MapDone(base_map_id=base_map_id, nodes=len(nodes), edges=len(edges), dropped_edges=[])
         )
 
+    async def _gather(
+        self, uow: UnitOfWork, plan: Plan, base_map_id: UUID
+    ) -> tuple[list[builds.SnapshotNode], list[tuple[str, str]], _Added]:
+        """The stored map, and what this learner added to it by asking for more depth.
+        The additions are the learner's own rows; the map itself is shared."""
+        nodes = await builds.snapshot_nodes(uow.session, base_map_id)
+        edges = await builds.snapshot_edges(uow.session, base_map_id)
+        view = await extensions.view(uow.session, plan.user_id, base_map_id)
+        added_nodes = extensions.snapshot_nodes(view)
+        names = {n.id: n.name for n in [*nodes, *added_nodes]}
+        added_edges = [
+            (names[src], names[dst]) for src, dst in view.edges if src in names and dst in names
+        ]
+        return nodes, edges, _Added(view, added_nodes, added_edges)
+
     async def _personal(
         self,
         uow: UnitOfWork,
@@ -216,12 +240,13 @@ class MapStreamer:
         base_map_id: UUID,
         nodes: list[builds.SnapshotNode],
         edges: list[tuple[str, str]],
+        added: _Added,
     ) -> tuple[MapStates, MapPath] | None:
         """The personal view, or None when it cannot be made: the map still streams and ends with
         `map.done`. A savepoint keeps a failed query from poisoning the caller's transaction."""
         try:
             async with uow.session.begin_nested():
-                return await self._personal_view(uow, plan, base_map_id, nodes, edges)
+                return await self._personal_view(uow, plan, base_map_id, nodes, edges, added)
         except Exception:
             log.exception("map_stream_personal_failed", base_map_id=str(base_map_id))
             return None
@@ -231,8 +256,9 @@ class MapStreamer:
         uow: UnitOfWork,
         plan: Plan,
         base_map_id: UUID,
-        nodes: list[builds.SnapshotNode],
-        edges: list[tuple[str, str]],
+        base_nodes: list[builds.SnapshotNode],
+        base_edges: list[tuple[str, str]],
+        added: _Added,
     ) -> tuple[MapStates, MapPath] | None:
         """The learner's view of a stored map: states, what is hidden, and the learning path.
         The rules are `graph.core.personal_map`; this only gathers its inputs. No model call."""
@@ -242,6 +268,7 @@ class MapStreamer:
                 log.warning("map_stream_personal_skipped", base_map_id=str(base_map_id))
                 return None
             now = self._now()
+            nodes = [*base_nodes, *added.nodes]
             states = await learning.states_for(uow, [n.id for n in nodes], now=now)
             flagged = await learning.open_misconceptions(uow, [n.id for n in nodes])
             scores = await learning.scores_for(uow, [n.id for n in nodes], now=now)
@@ -254,10 +281,14 @@ class MapStreamer:
             view = personal_map(
                 BaseMap(
                     root_id,
-                    [BaseNode(n.id, n.depth, n.position) for n in nodes],
-                    [(by_name[a], by_name[b]) for a, b in edges if a in by_name and b in by_name],
+                    [BaseNode(n.id, n.depth, n.position) for n in base_nodes],
+                    [
+                        (by_name[a], by_name[b])
+                        for a, b in base_edges
+                        if a in by_name and b in by_name
+                    ],
                 ),
-                PrivateExtensions(),
+                added.view.as_private(),
                 states,
                 Calibration(depth),
                 now,
@@ -310,9 +341,8 @@ class MapStreamer:
         self, plan: Plan, base_map_id: UUID, writer: _Writer
     ) -> AsyncIterator[str]:
         async with self._database.user_tx(plan.user_id) as uow:
-            nodes = await builds.snapshot_nodes(uow.session, base_map_id)
-            edges = await builds.snapshot_edges(uow.session, base_map_id)
-            personal = await self._personal(uow, plan, base_map_id, nodes, edges)
+            nodes, edges, added = await self._gather(uow, plan, base_map_id)
+            personal = await self._personal(uow, plan, base_map_id, nodes, edges, added)
         for event in personal or ():
             yield writer.event(event)
 

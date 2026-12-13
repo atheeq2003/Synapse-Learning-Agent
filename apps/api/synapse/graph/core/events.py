@@ -13,8 +13,16 @@ EVENT_VERSION: Final = 1
 STREAM_PREFIX: Final = "syn:mapbuild:"
 
 
+EXTENSION_STREAM_PREFIX: Final = "syn:mapextend:"
+
+
 def stream_key(build_id: UUID) -> str:
     return f"{STREAM_PREFIX}{build_id}"
+
+
+def extension_stream_key(extension_id: UUID) -> str:
+    """The Redis Stream an extension's events go to (same events as a base-map build)."""
+    return f"{EXTENSION_STREAM_PREFIX}{extension_id}"
 
 
 class _Event(BaseModel):
