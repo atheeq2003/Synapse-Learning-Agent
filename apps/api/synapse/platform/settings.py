@@ -97,6 +97,10 @@ class Settings(BaseSettings):
     map_max_nodes: int = Field(default=40, ge=2, le=200)
     # A build that has not finished by then fails (it holds the topic's one build slot).
     map_build_timeout_seconds: int = Field(default=600, ge=10, le=3600)
+    # "More depth" on a concept adds at most this many levels below it, and at most this many
+    # new concepts in one go. Both are capped in code at 3 levels and 40 concepts.
+    map_extend_max_depth: int = Field(default=2, ge=1, le=3)
+    map_extend_max_nodes: int = Field(default=12, ge=2, le=40)
     # One deadline for a whole LLM call, retries included. Kept under the 900 s a budget
     # reservation lives, so a call that times out has released its hold before the sweeper does.
     llm_call_deadline_seconds: int = Field(default=300, ge=10, le=840)

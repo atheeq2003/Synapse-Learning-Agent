@@ -53,6 +53,11 @@ ENTRIES: Final[tuple[Entry, ...]] = (
     Entry("evidence_events", "user_id", 80, "evidence_log", reset_clears=True),
     Entry("knowledge_states", "user_id", 90, "knowledge_states", reset_clears=True),
     Entry("user_topics", "user_id", 100, "topics"),
+    # Extra levels a learner asked for under a map: what they added, then the request.
+    # Not exported (derived from the map and the model) and not cleared by a reset.
+    Entry("map_extension_edges", "user_id", 102, None),
+    Entry("map_extension_nodes", "user_id", 104, None),
+    Entry("map_extensions", "user_id", 106, None),
     Entry("questions", "owner_user_id", 110, None),
     # A learner's own provider key (encrypted). Never exported and never cleared by a reset: it
     # goes only with the account.

@@ -23,6 +23,7 @@ from synapse.budget.config import load_budget_config
 from synapse.budget.service import Budgeter
 from synapse.byo_keys.cipher import cipher_from_settings
 from synapse.byo_keys.port import learner_keys_for
+from synapse.graph.extendbuild import ExtensionBuilder
 from synapse.graph.mapbuild import MapBuilder, sweep_expired
 from synapse.graph.service import ConceptWriter
 from synapse.learning import reminders
@@ -77,6 +78,7 @@ def _now() -> datetime:
 @dataclass(slots=True)
 class Resources:
     builder: MapBuilder
+    extender: ExtensionBuilder
     filler: QuestionFiller
     sweep: Callable[[datetime], Awaitable[int]]
     delete: Callable[[UUID, datetime], Awaitable[memory.Outcome]]
@@ -134,6 +136,18 @@ class Runtime:
             clock=_now,
             max_depth=settings.map_max_depth,
             max_nodes=settings.map_max_nodes,
+            deadline_seconds=settings.map_build_timeout_seconds,
+            transient=TRANSIENT,
+        )
+
+        extender = ExtensionBuilder(
+            database=database,
+            content_db=content_db,
+            redis=redis,
+            gateway=gateway,
+            concepts=concepts,
+            clock=_now,
+            max_nodes=settings.map_extend_max_nodes,
             deadline_seconds=settings.map_build_timeout_seconds,
             transient=TRANSIENT,
         )
@@ -379,6 +393,7 @@ class Runtime:
 
         return Resources(
             builder,
+            extender,
             filler,
             sweep,
             delete,

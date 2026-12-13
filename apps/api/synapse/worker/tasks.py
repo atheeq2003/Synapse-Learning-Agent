@@ -17,6 +17,7 @@ from synapse.platform.jobs import (
     EXPORT_TASK,
     EXTRACTION_TASK,
     MAP_BUILD_TASK,
+    MAP_EXTEND_TASK,
     PURGE_TRACES_TASK,
     QUESTION_FILL_TASK,
     RELATE_PLAN_TASK,
@@ -65,6 +66,19 @@ def register(app: Celery) -> None:
             resources = await runtime.resources()
             headers = {key: getattr(self.request, key, None) for key in HEADERS}
             return await handlers.handle_map_build(resources.builder, UUID(build_id), headers)
+
+        return runtime.run(work())
+
+    @app.task(shared=False, bind=True, name=MAP_EXTEND_TASK, **RETRY)
+    def map_extend(self: Task, extension_id: str, user_id: str) -> str:
+        runtime = get_runtime()
+
+        async def work() -> str:
+            resources = await runtime.resources()
+            headers = {key: getattr(self.request, key, None) for key in HEADERS}
+            return await handlers.handle_map_extend(
+                resources.extender, UUID(extension_id), UUID(user_id), headers
+            )
 
         return runtime.run(work())
 
