@@ -25,6 +25,11 @@ class EventType(StrEnum):
     BYO_KEY_DELETED = "byo_key_deleted"
     QUESTION_RETRACTED = "question_retracted"  # an operator action
     PASSWORD_RESET_BY_OPERATOR = "password_reset_by_operator"  # noqa: S105 (an event name)
+    ROLES_BOOTSTRAPPED = "roles_bootstrapped"  # an operator action (the database roles)
+    BASEMAP_REBUILT = "basemap_rebuilt"  # an operator action (a cached base map was dropped)
+    CONCEPTS_MERGED = "concepts_merged"  # an operator action (an alias was written)
+    EMBEDDINGS_REEMBEDDED = "embeddings_reembedded"  # an operator action (every concept)
+    RESCORE_RUN = "rescore_run"  # an operator action (a rescore finished or failed)
 
 
 class Result(StrEnum):

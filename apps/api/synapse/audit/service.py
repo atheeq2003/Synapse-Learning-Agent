@@ -8,22 +8,33 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
+import structlog
 from opentelemetry import trace
 
 from synapse.audit import repository
-from synapse.audit.core import access_log
+from synapse.audit.core import access_log, retention
 from synapse.audit.core.events import Actor, EventType, Result
-from synapse.platform.db import MaintUnitOfWork, UnitOfWork
+from synapse.platform.db import MaintDatabase, MaintUnitOfWork, SystemUnitOfWork, UnitOfWork
 from synapse.platform.ids import new_id
 
 # The event vocabulary is part of this module's public surface, so callers import it from here.
-__all__ = ["Actor", "EventInfo", "EventPage", "EventType", "Result", "list_events", "record"]
+__all__ = [
+    "Actor",
+    "EventInfo",
+    "EventPage",
+    "EventType",
+    "Result",
+    "list_events",
+    "purge_expired",
+    "record",
+]
 
 tracer = trace.get_tracer("synapse.audit")
+log = structlog.get_logger("synapse.audit")
 
 
 async def record(
-    uow: UnitOfWork | MaintUnitOfWork,
+    uow: UnitOfWork | MaintUnitOfWork | SystemUnitOfWork,
     event_type: EventType,
     actor: Actor,
     result: Result,
@@ -85,3 +96,13 @@ async def list_events(uow: UnitOfWork, *, cursor: str | None, limit: int) -> Eve
             last_id, last_at, _, _ = page[-1]
             next_cursor = access_log.encode_cursor(access_log.Cursor(last_at, last_id))
         return EventPage(items=items, next_cursor=next_cursor)
+
+
+async def purge_expired(maint: MaintDatabase, *, now: datetime) -> int:
+    """Delete every entry older than the retention period. The nightly job's only deletion; it
+    runs under the maintenance role and returns how many entries were deleted."""
+    with tracer.start_as_current_span("audit.purge_expired"):
+        async with maint.system_tx() as uow:
+            deleted = await repository.purge_expired(uow.session, cutoff=retention.cutoff(now))
+    log.info("audit_purged", deleted=deleted)
+    return deleted
