@@ -36,6 +36,14 @@ jobs:
     defaults:
       run:
         working-directory: apps/api
+    env:
+      # The eval loads the app settings at startup, so the required ones need values. They are
+      # placeholders: the eval calls only the model, and no database or Redis is reached.
+      INSTANCE_MODE: self_host
+      DATABASE_URL: postgresql+asyncpg://synapse_app@localhost/live_eval
+      REDIS_URL: redis://localhost:6379/0
+      USER_REF_SECRET: live-eval-placeholder-user-ref-secret-0123456789abcdef
+      EXPORT_LINK_SECRET: live-eval-placeholder-export-secret-0123456789abcdef
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
