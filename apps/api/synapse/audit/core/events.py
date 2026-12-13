@@ -24,6 +24,7 @@ class EventType(StrEnum):
     BYO_KEY_FIRST_USED = "byo_key_first_used"  # the first call that used that key
     BYO_KEY_DELETED = "byo_key_deleted"
     QUESTION_RETRACTED = "question_retracted"  # an operator action
+    PASSWORD_RESET_BY_OPERATOR = "password_reset_by_operator"  # noqa: S105 (an event name)
 
 
 class Result(StrEnum):
