@@ -70,7 +70,12 @@ async function stubs(page: Page) {
 async function selectLoops(page: Page) {
   await page.goto(`/topics/${TOPIC}`);
   await expect(page.getByTestId("map-live")).toHaveText("Map ready.");
-  await page.locator(".react-flow__node-concept").first().focus();
+  // Wait for the node to be attached and focused before Enter: the map can re-render right after
+  // "Map ready." and a key press sent to a node that is being replaced opens nothing.
+  const node = page.locator(".react-flow__node-concept").first();
+  await expect(node).toBeVisible();
+  await node.focus();
+  await expect(node).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("concept-panel")).toBeVisible();
 }
