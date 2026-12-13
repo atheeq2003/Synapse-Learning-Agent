@@ -8,11 +8,12 @@ from pydantic import BaseModel
 from synapse.budget import service
 from synapse.budget.config import BudgetConfig
 from synapse.budget.core.rules import month_start, next_reset
+from synapse.http.client import SIGNED_IN_LIMIT
 from synapse.http.effects import effects
 from synapse.http.session import CurrentSession
 from synapse.platform.settings import Settings
 
-router = APIRouter()
+router = APIRouter(dependencies=[SIGNED_IN_LIMIT])
 
 
 class Usage(BaseModel):

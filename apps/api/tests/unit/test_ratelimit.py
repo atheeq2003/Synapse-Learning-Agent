@@ -13,6 +13,7 @@ from synapse.platform.ratelimit import (
     ACCOUNT_ROUTES,
     DEFAULT_FILE,
     ROUTES,
+    USER_ROUTES,
     LimitsError,
     decide,
     load_limits,
@@ -115,7 +116,9 @@ def write(tmp_path: Path, text: str) -> Path:
 def valid_text() -> str:
     rule = "{ limit: 2, window_seconds: 30 }"
     return "\n".join(
-        f"{name}:\n  ip: {rule}" + (f"\n  account: {rule}" if name in ACCOUNT_ROUTES else "")
+        f"{name}:\n  ip: {rule}"
+        + (f"\n  account: {rule}" if name in ACCOUNT_ROUTES else "")
+        + (f"\n  user: {rule}" if name in USER_ROUTES else "")
         for name in ROUTES
     )
 
@@ -158,7 +161,7 @@ def test_a_missing_route_is_named(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("bad", ["0", "-1", "ten"])
 def test_a_bad_value_is_named(tmp_path: Path, bad: str) -> None:
-    text = valid_text().replace("limit: 2", f"limit: {bad}", 1)
+    text = valid_text().replace("sign_in:\n  ip: { limit: 2", f"sign_in:\n  ip: {{ limit: {bad}", 1)
     with pytest.raises(LimitsError, match=r"sign_in\.ip\.limit"):
         load_limits(write(tmp_path, text))
 
@@ -198,6 +201,12 @@ def test_the_problem_carries_retry_after() -> None:
 def test_a_missing_account_rule_is_named(tmp_path: Path) -> None:
     text = valid_text().replace("  account: { limit: 2, window_seconds: 30 }\n", "", 1)
     with pytest.raises(LimitsError, match="account rule"):
+        load_limits(write(tmp_path, text))
+
+
+def test_a_signed_in_route_without_a_user_rule_is_named(tmp_path: Path) -> None:
+    text = valid_text().replace("\n  user: { limit: 2, window_seconds: 30 }", "", 1)
+    with pytest.raises(LimitsError, match="user rule"):
         load_limits(write(tmp_path, text))
 
 

@@ -52,16 +52,17 @@ def test_another_origin_gets_no_allowance(env: pytest.MonkeyPatch) -> None:
 def test_a_plain_response_carries_the_allowance_only_for_the_web_origin(
     env: pytest.MonkeyPatch,
 ) -> None:
-    test_client = client(env, WEB)
-    ok = test_client.get("/livez", headers={"Origin": WEB})
-    assert ok.headers["access-control-allow-origin"] == WEB
-    exposed = ok.headers["access-control-expose-headers"].lower()
-    assert "x-request-id" in exposed
-    assert "retry-after" in exposed
-    other = test_client.get("/livez", headers={"Origin": "https://evil.test"})
-    assert "access-control-allow-origin" not in other.headers
+    with client(env, WEB) as test_client:  # the lifespan sets up the rate limiter the probe uses
+        ok = test_client.get("/livez", headers={"Origin": WEB})
+        assert ok.headers["access-control-allow-origin"] == WEB
+        exposed = ok.headers["access-control-expose-headers"].lower()
+        assert "x-request-id" in exposed
+        assert "retry-after" in exposed
+        other = test_client.get("/livez", headers={"Origin": "https://evil.test"})
+        assert "access-control-allow-origin" not in other.headers
 
 
 def test_without_a_web_address_no_origin_is_allowed(env: pytest.MonkeyPatch) -> None:
-    answer = client(env, None).get("/livez", headers={"Origin": WEB})
+    with client(env, None) as test_client:
+        answer = test_client.get("/livez", headers={"Origin": WEB})
     assert "access-control-allow-origin" not in answer.headers

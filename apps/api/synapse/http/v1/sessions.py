@@ -7,13 +7,13 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Response
 from pydantic import AfterValidator, BaseModel
 
-from synapse.http.client import ClientIpHash
+from synapse.http.client import SIGNED_IN_LIMIT, ClientIpHash
 from synapse.http.effects import effects
 from synapse.http.session import CurrentSession, csrf_header
 from synapse.identity import service
 from synapse.identity.core import devices
 
-router = APIRouter(prefix="/sessions")
+router = APIRouter(prefix="/sessions", dependencies=[SIGNED_IN_LIMIT])
 
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 50

@@ -275,7 +275,12 @@ async def sign_in(
     response_class=Response,
     openapi_extra={**effects("write"), **csrf_header()},
 )
-async def sign_out(principal: CurrentSession, request: Request, ip: ClientIpHash) -> Response:
+async def sign_out(
+    _limit: Annotated[Limit, Depends(rate_limited("write", per_user=True))],
+    principal: CurrentSession,
+    request: Request,
+    ip: ClientIpHash,
+) -> Response:
     """End this session and clear its cookies. Needs the `X-Synapse-CSRF` header."""
     await service.sign_out(principal.uow, session_id=principal.session_id, now=_now(), ip_hash=ip)
     response = Response(status_code=204)

@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from synapse.graph import extensions
 from synapse.graph.core.extend import MAX_EXTEND_DEPTH
 from synapse.graph.extendstream import ExtensionStreamer
+from synapse.http.client import SIGNED_IN_LIMIT, Limit, rate_limited
 from synapse.http.effects import effects
 from synapse.http.session import CurrentSession, csrf_header
 from synapse.http.v1.map_stream import STREAM_RESPONSES, received
@@ -24,7 +25,7 @@ from synapse.platform.jobs import MAP_EXTEND_TASK, MAP_QUEUE, send_async, trace_
 from synapse.platform.settings import Settings
 from synapse.platform.telemetry.errors import report_exception
 
-router = APIRouter()
+router = APIRouter(dependencies=[SIGNED_IN_LIMIT])
 log = structlog.get_logger("synapse.http")
 
 
@@ -79,6 +80,7 @@ async def post_extension(
     body: ExtensionRequest,
     request: Request,
     background: BackgroundTasks,
+    _limit: Annotated[Limit, Depends(rate_limited("extensions", per_user=True))],
     principal: CurrentSession,
 ) -> ExtensionStarted:
     """Ask for more depth below a concept on the caller's map. Charged to the learner's budget

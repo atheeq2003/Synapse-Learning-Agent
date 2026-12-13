@@ -10,9 +10,10 @@ from collections.abc import Awaitable, Callable
 from typing import Literal, Protocol
 
 import structlog
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
+from synapse.http.client import rate_limited
 from synapse.http.effects import effects
 from synapse.platform.embedder import EMBEDDING_DIM, EMBEDDING_MODEL
 
@@ -20,7 +21,7 @@ CHECK_TIMEOUT_SECONDS = 2.0
 
 Status = Literal["ok", "fail"]
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(rate_limited("health"))])
 log = structlog.get_logger("synapse.health")
 
 

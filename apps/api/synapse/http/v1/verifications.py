@@ -15,7 +15,7 @@ from celery import Celery
 from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from pydantic import BaseModel, StringConstraints
 
-from synapse.http.client import Limit, rate_limited
+from synapse.http.client import SIGNED_IN_LIMIT, Limit, rate_limited
 from synapse.http.effects import effects
 from synapse.http.session import CurrentSession, csrf_header
 from synapse.identity import service as identity
@@ -24,7 +24,7 @@ from synapse.platform.jobs import DEFAULT_QUEUE, QUESTION_FILL_TASK, send_async,
 from synapse.platform.settings import Settings
 from synapse.platform.telemetry.errors import report_exception
 
-router = APIRouter()
+router = APIRouter(dependencies=[SIGNED_IN_LIMIT])
 log = structlog.get_logger("synapse.http")
 
 
@@ -114,7 +114,7 @@ async def post_know(
     request: Request,
     background: BackgroundTasks,
     principal: CurrentSession,
-    _limit: Annotated[Limit, Depends(rate_limited("answers"))],
+    _limit: Annotated[Limit, Depends(rate_limited("answers", per_user=True))],
 ) -> VerificationOut:
     """ "I know this": record the self-report and start a verification. The state does not change
     until the answers are graded. 403 `email_not_confirmed`, 404 for a concept that does not
@@ -142,7 +142,7 @@ async def post_dont_know(
     body: SelfReportRequest,
     request: Request,
     principal: CurrentSession,
-    _limit: Annotated[Limit, Depends(rate_limited("answers"))],
+    _limit: Annotated[Limit, Depends(rate_limited("answers", per_user=True))],
 ) -> DontKnowOut:
     """ "I don't know this": the concept is Unknown again at once and goes back on the path; any
     verification of it ends. 403 `email_not_confirmed`, 404 for a concept that does not exist."""

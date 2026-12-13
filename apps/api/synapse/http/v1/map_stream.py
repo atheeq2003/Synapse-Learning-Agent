@@ -8,10 +8,11 @@ from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import StreamingResponse
 
 from synapse.graph.mapstream import MapStreamer
+from synapse.http.client import SIGNED_IN_LIMIT, Limit, rate_limited
 from synapse.http.effects import effects
 from synapse.http.session import CurrentSession
 
-router = APIRouter()
+router = APIRouter(dependencies=[SIGNED_IN_LIMIT])
 
 # The schema every `data:` line of the stream follows; `build_app` adds it and the models.
 EVENT_SCHEMA: Final = "MapStreamEvent"
@@ -45,6 +46,7 @@ async def get_map_stream(
     topic_id: UUID,
     request: Request,
     started: Annotated[float, Depends(received)],
+    _limit: Annotated[Limit, Depends(rate_limited("map_stream", per_user=True))],
     principal: CurrentSession,
     last_event_id: Annotated[
         str | None, Header(alias="Last-Event-ID", description="Entry id to resume after.")

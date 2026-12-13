@@ -1,6 +1,6 @@
 """Sliding-window rate limits in Redis, with the values in `config/limits.yaml`.
 
-Each attempt is added to a sorted set of timestamps under `syn:rl:<route>:<ip|account>:<hash>`;
+Each attempt is added to a sorted set of timestamps under `syn:rl:<route>:<ip|account|user>:<hash>`;
 the window is trimmed and the count judged by the pure `decide`. An attempt that is refused is
 taken out again, so a client that keeps hammering a blocked route cannot keep itself blocked.
 Only keyed hashes of the IP and the email are used as subjects.
@@ -10,7 +10,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Final, Literal
 from uuid import uuid4
 
 import structlog
@@ -23,6 +23,8 @@ from synapse.errors import RateLimitedError
 
 DEFAULT_FILE: Final = Path(__file__).resolve().parents[4] / "config" / "limits.yaml"
 ROUTES: Final = (
+    "health",
+    "instance",
     "sign_in",
     "sign_up",
     "password_reset",
@@ -32,13 +34,35 @@ ROUTES: Final = (
     "oauth_start",
     "oauth_callback",
     "status",
+    "unsubscribe",
+    "read",
+    "write",
     "topics",
     "answers",
     "tutor",
     "ratings",
+    "map_stream",
+    "extensions",
+    "export",
+    "memory_reset",
+    "account_deletion",
 )
 # Routes that also count attempts per account: their rule must be in the file.
 ACCOUNT_ROUTES: Final = ("sign_in", "password_reset", "confirm_resend")
+# Routes a signed-in caller reaches: their rule must also have a `user` rule (per signed-in user).
+USER_ROUTES: Final = (
+    "read",
+    "write",
+    "topics",
+    "answers",
+    "tutor",
+    "ratings",
+    "map_stream",
+    "extensions",
+    "export",
+    "memory_reset",
+    "account_deletion",
+)
 
 log = structlog.get_logger("synapse.platform")
 
@@ -59,6 +83,7 @@ class RouteLimits(BaseModel):
 
     ip: Rule
     account: Rule | None = None
+    user: Rule | None = None
 
 
 Limits = dict[str, RouteLimits]
@@ -93,6 +118,9 @@ def load_limits(path: Path | str | None = None) -> Limits:
     lacking = [name for name in ACCOUNT_ROUTES if limits[name].account is None]
     if lacking:
         raise LimitsError(f"The limits file {target.name} misses the account rule for {lacking}")
+    lacking = [name for name in USER_ROUTES if limits[name].user is None]
+    if lacking:
+        raise LimitsError(f"The limits file {target.name} misses the user rule for {lacking}")
     return limits
 
 
@@ -123,14 +151,16 @@ class RateLimiter:
         self._redis = redis
         self._limits = limits
 
-    async def hit(self, route: str, kind: str, subject: str, now: float) -> None:
+    async def hit(
+        self, route: str, kind: Literal["ip", "account", "user"], subject: str, now: float
+    ) -> None:
         """Count one attempt; raise `RateLimitedError` when it is over the route's rule.
 
         When Redis cannot be reached the attempt goes through (and is logged): `/readyz` already
         takes an instance without Redis out of service.
         """
         rules = self._limits[route]
-        rule = rules.ip if kind == "ip" else rules.account
+        rule = {"ip": rules.ip, "account": rules.account, "user": rules.user}[kind]
         if rule is None:
             return
         key = f"syn:rl:{route}:{kind}:{subject}"

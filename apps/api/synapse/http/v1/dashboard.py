@@ -10,12 +10,13 @@ from pydantic import BaseModel
 
 from synapse.graph import dashboard as home
 from synapse.graph.core.dashboard import MAX_CARDS
+from synapse.http.client import SIGNED_IN_LIMIT
 from synapse.http.effects import effects
 from synapse.http.session import CurrentSession
 from synapse.http.v1.topics import TopicListItem
 from synapse.platform.settings import Settings
 
-router = APIRouter()
+router = APIRouter(dependencies=[SIGNED_IN_LIMIT])
 
 State = Literal["unknown", "learning", "fading", "learned"]
 

@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from synapse.budget import service as budget
 from synapse.budget.config import BudgetConfig
-from synapse.http.client import Limit, rate_limited
+from synapse.http.client import SIGNED_IN_LIMIT, Limit, rate_limited
 from synapse.http.effects import effects
 from synapse.http.session import CurrentSession, csrf_header
 from synapse.identity import service as identity
@@ -28,7 +28,7 @@ from synapse.learning.core.grading import MAX_ANSWER_CHARS
 from synapse.platform.jobs import trace_headers
 from synapse.platform.settings import Settings
 
-router = APIRouter()
+router = APIRouter(dependencies=[SIGNED_IN_LIMIT])
 
 State = Literal["unknown", "learning", "fading", "learned"]
 
@@ -191,7 +191,7 @@ async def post_review_answer(
     body: ReviewAnswerRequest,
     request: Request,
     principal: CurrentSession,
-    _limit: Annotated[Limit, Depends(rate_limited("answers"))],
+    _limit: Annotated[Limit, Depends(rate_limited("answers", per_user=True))],
 ) -> ReviewAnswerOut:
     """Grade one review of a concept that is due now. A repeated `idempotency_key` returns the
     first result. 403 `email_not_confirmed`; 404 for a concept or question that is not yours to

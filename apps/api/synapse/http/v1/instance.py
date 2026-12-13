@@ -1,12 +1,13 @@
 """`GET /v1/instance`: how this instance runs, so clients show only what it supports."""
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
+from synapse.http.client import rate_limited
 from synapse.http.effects import effects
 from synapse.platform.settings import InstanceFlags, InstanceMode, OAuthProviderName, Settings
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(rate_limited("instance"))])
 
 
 class Instance(BaseModel):
