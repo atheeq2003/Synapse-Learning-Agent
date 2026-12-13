@@ -1,0 +1,12 @@
+{
+  "config_version": 2,
+  "config_digest": "99ac9781a8a67aa930e063b5e9268c175893ba09a12b6fb0cdc3975ca2db1aeb",
+  "prompts": {
+    "relate_choose@v1": "4a38faacf165327e9f1b7c605c3ab8c7ffd691c629a90d98f46fb3db750722ff",
+    "relate_bridge@v1": "4f6fabb9142f077cb0b5340a2832a902a97016e7f722e660171a5f8dff25efdd",
+    "relate_judge@v1": "d150a805b61cb8c2be72f07ce6b5842bef6bdb5dfa6dc3f965928d087902a914"
+  },
+  "recorded_on": "2026-12-13",
+  "agree": null,
+  "total": null
+}
