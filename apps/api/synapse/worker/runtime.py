@@ -18,6 +18,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 from sqlalchemy.exc import OperationalError
 
+from synapse.audit import service as audit
 from synapse.budget import service as budget_service
 from synapse.budget.config import load_budget_config
 from synapse.budget.service import Budgeter
@@ -87,6 +88,7 @@ class Resources:
     export: Callable[[UUID, datetime], Awaitable[exports.Attempt]]
     reset: Callable[[UUID, datetime], Awaitable[resets.Attempt]]
     purge: Callable[[datetime], Awaitable[PurgeReport]]
+    purge_audit: Callable[[datetime], Awaitable[int]]
     remind: Callable[[datetime], Awaitable[int]]
     close: Callable[[], Coroutine[Any, Any, None]]
 
@@ -352,6 +354,9 @@ class Runtime:
         # The nightly LLM debug-text purge (ADR 0009). Off unless purge_enabled: no store is made.
         trace_store = build_trace_store(settings) if purge_enabled(settings) else None
 
+        async def purge_audit(now: datetime) -> int:
+            return await audit.purge_expired(maint_db, now=now)
+
         async def purge_traces(now: datetime) -> PurgeReport:
             if trace_store is None:
                 return PurgeReport(mode="purge", listed=0, requested=0)
@@ -402,6 +407,7 @@ class Runtime:
             run_export,
             run_reset,
             purge_traces,
+            purge_audit,
             remind,
             close,
         )
