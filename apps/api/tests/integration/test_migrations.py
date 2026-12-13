@@ -134,6 +134,9 @@ def test_identity_migration_downgrades_and_upgrades_on_a_fresh_database(stack: S
             "rescores",
             "misconception_flags",
             "reminder_sends",
+            "map_extensions",
+            "map_extension_nodes",
+            "map_extension_edges",
         }  # exports arrive in 0023, memory resets in 0024, learner keys in 0025, mastery in 0026,
         # the misconception flags in 0027, and reminder sends in 0033
         command.downgrade(config, "0010")
@@ -162,6 +165,9 @@ def test_identity_migration_downgrades_and_upgrades_on_a_fresh_database(stack: S
             "rescores",
             "misconception_flags",
             "reminder_sends",
+            "map_extensions",
+            "map_extension_nodes",
+            "map_extension_edges",
         }  # exports arrive in 0023, memory resets in 0024, learner keys in 0025, mastery in 0026,
         # the misconception flags in 0027, and reminder sends in 0033
         command.downgrade(config, "base")

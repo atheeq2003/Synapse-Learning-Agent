@@ -145,6 +145,59 @@ def _mapped_topic_of_a(api: Api, a: User) -> dict[str, Any]:
     return {"topic_id": response.json()["topic_id"]}
 
 
+# A concept with a fixed id that is on A's stored map: the body of "More depth" names it, so
+# A's own request is served (the harness checks that A is served before it trusts B's 404).
+EXTENDABLE_CONCEPT: Final = UUID("00000000-0000-4000-8000-000000000001")
+
+
+def _extendable_topic_of_a(api: Api, a: User) -> dict[str, Any]:
+    topic = _mapped_topic_of_a(api, a)
+    root = api.owner("SELECT concept_id FROM user_topics WHERE id = :t", t=UUID(topic["topic_id"]))[
+        0
+    ].concept_id
+    base_map = uuid4()
+    api.owner(
+        "INSERT INTO base_maps (id, root_concept_id, prompt_id, model, policy_version, created_at)"
+        " VALUES (:id, :c, 'map_prerequisites@v1', 'fixture', 'policy-1', now())",
+        id=base_map,
+        c=root,
+    )
+    api.owner(
+        "INSERT INTO concepts (id, name, description, embedding, created_at)"
+        " VALUES (:id, :n, 'Extendable', CAST(:v AS vector), now()) ON CONFLICT DO NOTHING",
+        id=EXTENDABLE_CONCEPT,
+        n=f"Extendable {EXTENDABLE_CONCEPT.hex[:8]}",
+        v="[" + ",".join(["1"] + ["0"] * (EMBEDDING_DIM - 1)) + "]",
+    )
+    for concept, depth in ((root, 0), (EXTENDABLE_CONCEPT, 1)):
+        api.owner(
+            "INSERT INTO base_map_nodes (base_map_id, concept_id, depth, position)"
+            " VALUES (:m, :c, :d, :d) ON CONFLICT DO NOTHING",
+            m=base_map,
+            c=concept,
+            d=depth,
+        )
+    return {"topic_id": topic["topic_id"], "base_map": base_map}
+
+
+def _extension_of_a(api: Api, a: User) -> dict[str, Any]:
+    """A's extension under a stored base map of A's topic, written by the owner role: A's row
+    exists, so B asking for it must get 404, not a stream."""
+    topic = _extendable_topic_of_a(api, a)
+    base_map, concept = topic["base_map"], EXTENDABLE_CONCEPT
+    extension = uuid4()
+    api.owner(
+        "INSERT INTO map_extensions (id, user_id, base_map_id, parent_concept_id, depth, status,"
+        " lease_until, error_code, created_at, ended_at)"
+        " VALUES (:id, :u, :b, :c, 1, 'failed', now(), 'generation_failed', now(), now())",
+        id=extension,
+        u=a.id,
+        b=base_map,
+        c=concept,
+    )
+    return {"topic_id": topic["topic_id"], "extension_id": str(extension)}
+
+
 def _post(api: Api, b: User, path: str, body: dict[str, Any]) -> Any:
     return api.client.post(f"/v1/auth/{path}", json=body, headers=b.headers())
 
@@ -219,6 +272,15 @@ def purge_concepts(api: Api, ids: list[UUID]) -> None:
     api.owner("DELETE FROM user_topics WHERE concept_id = ANY(:ids)", ids=ids)
     api.owner("DELETE FROM edges WHERE src_id = ANY(:ids) OR dst_id = ANY(:ids)", ids=ids)
     api.owner("DELETE FROM base_map_nodes WHERE concept_id = ANY(:ids)", ids=ids)
+    # Extensions a test made on these maps (their nodes and edges go with them).
+    extended = (
+        "SELECT id FROM map_extensions WHERE parent_concept_id = ANY(:ids)"
+        " OR base_map_id IN (SELECT id FROM base_maps WHERE root_concept_id = ANY(:ids))"
+    )
+    api.owner(f"DELETE FROM map_extension_edges WHERE extension_id IN ({extended})", ids=ids)  # noqa: S608
+    api.owner(f"DELETE FROM map_extension_nodes WHERE extension_id IN ({extended})", ids=ids)  # noqa: S608
+    api.owner(f"DELETE FROM map_extensions WHERE id IN ({extended})", ids=ids)  # noqa: S608
+    api.owner("DELETE FROM map_extension_nodes WHERE concept_id = ANY(:ids)", ids=ids)
     api.owner("DELETE FROM base_maps WHERE root_concept_id = ANY(:ids)", ids=ids)
     api.owner("DELETE FROM concept_aliases WHERE old_id = ANY(:ids) OR new_id = ANY(:ids)", ids=ids)
     api.owner(
@@ -666,6 +728,10 @@ REGISTRY: Final[dict[Key, Kind]] = {
     ("PUT", "/v1/topics/{topic_id}/calibration"): Owned(
         _mapped_topic_of_a, {"answers": {"goal": "work", "background": "new"}}
     ),
+    ("POST", "/v1/topics/{topic_id}/extensions"): Owned(
+        _extendable_topic_of_a, {"concept_id": str(EXTENDABLE_CONCEPT), "depth": 1}
+    ),
+    ("GET", "/v1/topics/{topic_id}/extensions/{extension_id}/stream"): Owned(_extension_of_a),
     ("GET", "/v1/topics/{topic_id}/probe"): Owned(_probe_ready_topic_of_a),
     ("POST", "/v1/topics/{topic_id}/probe"): Owned(
         _probe_ready_topic_of_a, {"idempotency_key": "isolation-probe-key"}
