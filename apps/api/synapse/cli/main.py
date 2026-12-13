@@ -20,6 +20,7 @@ from synapse.audit.core.events import Actor, EventType, Result
 from synapse.budget import service as budget_service
 from synapse.budget.config import load_budget_config
 from synapse.budget.errors import BudgetConfigError
+from synapse.cli import accounts
 from synapse.cli.smoke import main as smoke_main
 from synapse.errors import NotFoundError
 from synapse.identity.core.emails import normalize
@@ -49,6 +50,27 @@ def _parser() -> argparse.ArgumentParser:
         "delete-user", help="delete one user and everything cascading from it, by email"
     )
     delete.add_argument("--email", required=True, help="the user's email address")
+    reapply = maint_actions.add_parser(
+        "reapply-deletions",
+        help="after a restore, delete again the accounts on the tombstone list "
+        "(and the ones the restored database records); needs USER_REF_SECRET, "
+        "MIGRATE_DATABASE_URL and MAINT_DATABASE_URL",
+    )
+    reapply.add_argument(
+        "--tombstones",
+        required=True,
+        metavar="FILE",
+        help="the tombstone list, one user reference per line ('-' reads standard input)",
+    )
+    users = groups.add_parser("users", help="operator actions on accounts")
+    user_actions = users.add_subparsers(dest="action", required=True, metavar="ACTION")
+    reset = user_actions.add_parser(
+        "reset-password",
+        help="set a new password for an account whose owner cannot sign in (for example "
+        "email is off); signs every session out and is audited (connects as "
+        "MIGRATE_DATABASE_URL). The password is read from a terminal, or from standard input",
+    )
+    reset.add_argument("--email", required=True, help="the account's email address")
     config = groups.add_parser("config", help="check the settings")
     config_actions = config.add_subparsers(dest="action", required=True, metavar="ACTION")
     config_actions.add_parser(
@@ -130,7 +152,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.group == "budget":
         return _sweep_budget()
     if args.group == "maint":
+        if args.action == "reapply-deletions":
+            return _reapply_deletions(args.tombstones)
         return _delete_user(args.email)
+    if args.group == "users":
+        return accounts.reset_password(args.email, password=accounts.read_new_password(sys.stdin))
     if args.group == "rescore":
         return _rescore(args.concept)
     if args.group == "questions":
@@ -257,6 +283,15 @@ def _delete_user(email: str) -> int:
         return 1
     print(f"Deleted {deleted} user{'' if deleted == 1 else 's'}.")
     return 0
+
+
+def _reapply_deletions(path: str) -> int:
+    try:
+        listed = sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        print(f"Cannot read the tombstone list: {type(error).__name__}.", file=sys.stderr)
+        return 1
+    return accounts.reapply_deletions(listed)
 
 
 def _sweep_budget() -> int:
