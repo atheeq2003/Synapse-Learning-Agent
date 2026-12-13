@@ -8,4 +8,5 @@
 - [Hosted deployment](deployment.md): how `main` deploys to Railway and Vercel, and the one-time
   setup.
 
-Self-hosting guides arrive with the releases that ship them.
+- [Self-hosting](self-hosting.md): install the compose stack, upgrade it, back it up and restore it,
+  and reset a password from the command line.
