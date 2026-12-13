@@ -59,7 +59,8 @@ runs `--live` on a pull request that changes `config/relate.yaml`, a prompt file
 config, and every night; its recording is not committed. A recorded set that misses the target, a
 recording that does not judge exactly these cases, a drop from the stored rate, or a version that
 was not changed as a new version fails the job. A set with no ratings is reported as pending and
-does not fail it.
+does not fail it. With no `ANTHROPIC_API_KEY` secret, the workflow skips the live run and shows a
+warning.
 
 ## What the eval does not measure
 

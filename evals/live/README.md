@@ -9,6 +9,8 @@ a topic's mean score drops below the stored baseline by more than the tolerance.
 - On a pull request that changes a prompt file (`apps/api/synapse/prompts/**`) or `config/llm.yaml`.
 - Every night, and by hand (`workflow_dispatch`) from `.github/workflows/live-evals.yml`.
 - Pull requests from forks are skipped: the key is a CI secret and forks do not get it.
+- With no `ANTHROPIC_API_KEY` secret in the repository, the job passes without calling a model and
+  shows a warning. A green check then says nothing about model quality.
 - It measures the newest `map_prerequisites` version on disk, so a pull request that adds a version
   is judged before it ships. The report names that version.
 

@@ -6,6 +6,7 @@ name: Live evals
 # run. Both run on a pull request that changes a prompt file, the model config or the relate
 # config, every night, and by hand. A run fails only on a regression; a topic with no baseline is
 # pending. The reports (prompt version, model, date, every sample's scores) are kept as an artifact.
+# With no ANTHROPIC_API_KEY secret the job passes without calling a model and says so in a warning.
 
 on:
   pull_request:
@@ -37,6 +38,8 @@ jobs:
       run:
         working-directory: apps/api
     env:
+      # A step condition cannot read secrets, so the job keeps only whether the key exists.
+      HAS_MODEL_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
       # The eval loads the app settings at startup, so the required ones need values. They are
       # placeholders: the eval calls only the model, and no database or Redis is reached.
       INSTANCE_MODE: self_host
@@ -45,22 +48,34 @@ jobs:
       USER_REF_SECRET: live-eval-placeholder-user-ref-secret-0123456789abcdef
       EXPORT_LINK_SECRET: live-eval-placeholder-export-secret-0123456789abcdef
     steps:
+      - name: Say that the live evals are skipped
+        if: env.HAS_MODEL_KEY != 'true'
+        working-directory: ${{ github.workspace }}
+        run: |
+          message="Live evals skipped: no ANTHROPIC_API_KEY secret. No model was tested."
+          echo "::warning::$message"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v7
+        if: env.HAS_MODEL_KEY == 'true'
       - uses: astral-sh/setup-uv@v10.4.2
+        if: env.HAS_MODEL_KEY == 'true'
       - run: uv sync --locked
+        if: env.HAS_MODEL_KEY == 'true'
       - name: Run the live map eval and judge it against the baseline
+        if: env.HAS_MODEL_KEY == 'true'
         env:
           # The only place the key is read. Leave LLM_PROVIDER unset so the provider adapter runs.
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: uv run python -m tests.evals.live_eval --out-dir "$RUNNER_TEMP/live-eval"
       - name: Run the live relate eval and compare it with the stored version
+        if: env.HAS_MODEL_KEY == 'true'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           mkdir -p "$RUNNER_TEMP/live-eval"
           uv run python -m tests.evals.relate_eval --live --out "$RUNNER_TEMP/live-eval/relate-eval-report.md"
       - name: Show the report
-        if: always()
+        if: always() && env.HAS_MODEL_KEY == 'true'
         run: |
           cat "$RUNNER_TEMP/live-eval/live-eval-report.md" >> "$GITHUB_STEP_SUMMARY" || true
           cat "$RUNNER_TEMP/live-eval/relate-eval-report.md" >> "$GITHUB_STEP_SUMMARY" || true
