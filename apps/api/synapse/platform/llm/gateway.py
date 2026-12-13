@@ -38,7 +38,9 @@ from synapse.platform.llm.config import (
     FIXTURE_REPLIES_DIR,
     LlmConfig,
     Provider,
+    ReducedProfile,
     Role,
+    RoleSpec,
     load_llm_config,
     with_fixture_roles,
 )
@@ -54,6 +56,7 @@ from synapse.platform.llm.errors import (
 from synapse.platform.llm.keys import KeyPort, LearnerKey
 from synapse.platform.llm.langfuse import CallInfo, CallResult, Recorder, build_recorder
 from synapse.platform.llm.prompts import Prompt, PromptStore
+from synapse.platform.llm.reduced import shorten_history
 from synapse.platform.settings import Settings
 
 log = structlog.get_logger("synapse.platform.llm")
@@ -105,10 +108,12 @@ class _Call:
         user_ref: str | None,
         reservation: Reservation | None = None,
         learner: bool = False,
+        reduced: bool = False,
     ) -> None:
         self.gateway = gateway
         self.reservation = reservation
         self.learner = learner
+        self.reduced = reduced
         self.final_cost: int | None = None
         self.prompt = prompt
         self.role = role
@@ -216,6 +221,7 @@ class _Call:
         self.span.set_attribute("llm.role", self.role)
         self.span.set_attribute("llm.model", self.model)
         self.span.set_attribute("llm.outcome", outcome)
+        self.span.set_attribute("llm.reduced", self.reduced)
         if outcome == "error":
             self.span.set_status(StatusCode.ERROR, code)
         if usage is not None:
@@ -231,6 +237,7 @@ class _Call:
             provider=self.provider,
             model=self.model,
             learner_key=self.learner,
+            reduced=self.reduced,
             outcome=outcome,
             error_code=code,
             input_tokens=usage.input_tokens if usage else None,
@@ -396,12 +403,17 @@ class LlmGateway:
             raise ValueError("pass user_id for a user's call, or shared=True for shared content")
         prompt = self.prompts.get(prompt_id)
         chosen = role or prompt.meta.role
-        spec = self.config.spec(chosen)
+        spec: RoleSpec = self.config.spec(chosen)
         # A learner's own key, when they have one for this provider, replaces the instance key for
         # this call only. It is not a fallback: a failing learner key fails the call.
         learner: LearnerKey | None = None
         if self.keys is not None and user_id is not None and spec.provider in LEARNER_PROVIDERS:
             learner = await self.keys.resolve(user_id, spec.provider)
+        # Past the soft cap the `large` role runs on the reduced profile. Never for a learner's own
+        # key, which is not budgeted.
+        profile = await self._reduced_profile(chosen, user_id, learner is not None)
+        if profile is not None:
+            spec = profile
         if learner is not None:
             adapter: Adapter = self.learner_adapter(learner.api_key)
         else:
@@ -409,12 +421,19 @@ class LlmGateway:
             if found is None:
                 raise LlmConfigError(f"provider {spec.provider} is not set up")
             adapter = found
+        max_tokens = prompt.meta.max_tokens
+        expected_output = prompt.meta.expected_output_tokens or prompt.meta.max_tokens
+        history: tuple[Message, ...] = tuple(messages or ())
+        if profile is not None:
+            max_tokens = min(max_tokens, profile.max_output_tokens)
+            expected_output = min(expected_output, profile.max_output_tokens)
+            history = shorten_history(history, profile.max_history_messages)
         text = prompt.render(dict(variables or {}))
         request = LlmRequest(
             model=spec.model,
-            system=text if messages else None,
-            messages=tuple(messages) if messages else (Message("user", text),),
-            max_tokens=prompt.meta.max_tokens,
+            system=text if history else None,
+            messages=history or (Message("user", text),),
+            max_tokens=max_tokens,
             prompt_id=prompt.id,
         )
         reservation = None
@@ -426,9 +445,7 @@ class LlmGateway:
                 CallEstimate(
                     input_chars=len(request.system or "")
                     + sum(len(m.content) for m in request.messages),
-                    expected_output_tokens=(
-                        prompt.meta.expected_output_tokens or prompt.meta.max_tokens
-                    ),
+                    expected_output_tokens=expected_output,
                     input_per_mtok=price.input_per_mtok,
                     output_per_mtok=price.output_per_mtok,
                 ),
@@ -443,8 +460,20 @@ class LlmGateway:
             user_ref,
             reservation,
             learner=learner is not None,
+            reduced=profile is not None,
         )
         return call, adapter
+
+    async def _reduced_profile(
+        self, chosen: Role, user_id: UUID | None, learner: bool
+    ) -> ReducedProfile | None:
+        """The reduced profile when this call is a `large` call by a budgeted user past their soft
+        cap; None otherwise."""
+        profile = self.config.reduced
+        budget = self.budget
+        if profile is None or budget is None or user_id is None or learner or chosen != "large":
+            return None
+        return profile if await budget.reduced(user_id) else None
 
 
 # Provider reasons that mean the learner's key is the problem, and the key error each one becomes.

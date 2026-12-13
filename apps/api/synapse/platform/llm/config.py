@@ -26,6 +26,15 @@ class RoleSpec(BaseModel):
     model: str = Field(min_length=1)
 
 
+class ReducedProfile(RoleSpec):
+    """Reduced mode (past a plan's soft cap): the `large` role runs on this model instead, answers
+    are capped at `max_output_tokens`, and the messages a caller passes are cut to the last
+    `max_history_messages`."""
+
+    max_output_tokens: int = Field(ge=1)
+    max_history_messages: int = Field(ge=1)
+
+
 class Price(BaseModel):
     """Whole micro-USD per million tokens."""
 
@@ -42,6 +51,8 @@ class LlmConfig(BaseModel):
 
     roles: dict[Role, RoleSpec]
     prices: dict[str, Price]
+    # Unset: this instance has no reduced mode, and a `large` call is never remapped.
+    reduced: ReducedProfile | None = None
 
     def spec(self, role: Role) -> RoleSpec:
         return self.roles[role]
@@ -57,6 +68,7 @@ class _RolesFile(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     roles: dict[Role, RoleSpec]
+    reduced: ReducedProfile | None = None
 
 
 class _PricesFile(BaseModel):
@@ -69,22 +81,34 @@ def with_fixture_roles(config: LlmConfig) -> LlmConfig:
     """Every role on the `fixture` provider, at no cost, answered from the recordings."""
     spec = RoleSpec(provider="fixture", model=FIXTURE_MODEL)
     prices = {**config.prices, FIXTURE_MODEL: Price(input_per_mtok=0, output_per_mtok=0)}
-    return LlmConfig(roles={role: spec for role in ROLES}, prices=prices)
+    reduced = None
+    if config.reduced is not None:
+        reduced = ReducedProfile(
+            provider="fixture",
+            model=FIXTURE_MODEL,
+            max_output_tokens=config.reduced.max_output_tokens,
+            max_history_messages=config.reduced.max_history_messages,
+        )
+    return LlmConfig(roles={role: spec for role in ROLES}, prices=prices, reduced=reduced)
 
 
 def load_llm_config(
     roles_file: Path = DEFAULT_ROLES_FILE, prices_file: Path = DEFAULT_PRICES_FILE
 ) -> LlmConfig:
     """Read both files. Every role needs a model, and every model a price."""
-    roles = _read(roles_file, _RolesFile).roles
+    parsed = _read(roles_file, _RolesFile)
+    roles = parsed.roles
     prices = _read(prices_file, _PricesFile).models
     missing = [role for role in ROLES if role not in roles]
     if missing:
         raise LlmConfigError(f"{roles_file.name}: no entry for role {', '.join(missing)}")
-    unpriced = sorted({spec.model for spec in roles.values()} - prices.keys())
+    used = {spec.model for spec in roles.values()}
+    if parsed.reduced is not None:
+        used.add(parsed.reduced.model)
+    unpriced = sorted(used - prices.keys())
     if unpriced:
         raise LlmConfigError(f"{prices_file.name}: no price for model {', '.join(unpriced)}")
-    return LlmConfig(roles=roles, prices=prices)
+    return LlmConfig(roles=roles, prices=prices, reduced=parsed.reduced)
 
 
 def _read[T: BaseModel](path: Path, model: type[T]) -> T:
