@@ -1,6 +1,12 @@
 # Rate limits, one rule per route and subject. Read at startup; a mistake stops the API.
-# `ip` counts attempts per client address, `account` per account email (both only as hashes).
-# `limit` attempts are allowed in any `window_seconds`; the next one gets 429 with Retry-After.
+# Every route has an `ip` rule. `ip` counts attempts per client address, `account` per account
+# email and `user` per signed-in user (all but `ip` only as hashes). A route a signed-in caller
+# reaches also needs a `user` rule. `limit` attempts are allowed in any `window_seconds`; the next
+# one gets 429 with Retry-After.
+
+# Health probes: an orchestrator polls these every few seconds from one address.
+health:
+  ip: { limit: 120, window_seconds: 60 }
 sign_in:
   ip: { limit: 5, window_seconds: 60 }
   account: { limit: 10, window_seconds: 900 }
@@ -26,15 +32,55 @@ oauth_callback:
 # The web shell reads the system status on each page load; this only stops one address hammering it.
 status:
   ip: { limit: 120, window_seconds: 60 }
-# Each topic costs up to three small-model calls, so this is tighter than the status read.
+# The link in a reminder email turns reminders off without a sign-in: per address only.
+unsubscribe:
+  ip: { limit: 30, window_seconds: 3600 }
+# The web app reads the instance flags on each page load, like the status.
+instance:
+  ip: { limit: 120, window_seconds: 60 }
+# Every other signed-in read (`GET`, `HEAD`) and write (anything else) that has no tighter rule
+# below. Both count per address and per signed-in user.
+read:
+  ip: { limit: 300, window_seconds: 60 }
+  user: { limit: 120, window_seconds: 60 }
+write:
+  ip: { limit: 120, window_seconds: 60 }
+  user: { limit: 60, window_seconds: 60 }
+# Map generation: each new topic or sense pick starts a base-map build (LLM calls and a graph
+# write). The product allows 10 new maps an hour per user.
 topics:
   ip: { limit: 30, window_seconds: 3600 }
-# A free-text answer costs one small-model call; an MCQ costs none.
+  user: { limit: 10, window_seconds: 3600 }
+# Extending a map starts a build of its own, so it shares the map-generation tightness.
+extensions:
+  ip: { limit: 30, window_seconds: 3600 }
+  user: { limit: 10, window_seconds: 3600 }
+# A free-text answer or explanation costs one small-model call; an MCQ costs none.
 answers:
   ip: { limit: 600, window_seconds: 3600 }
+  user: { limit: 300, window_seconds: 3600 }
 # A tutor message costs one large-model call; the monthly budget is the real limit.
 tutor:
   ip: { limit: 600, window_seconds: 3600 }
+  user: { limit: 120, window_seconds: 3600 }
 # A rating is one small insert; the limit only stops a script.
 ratings:
   ip: { limit: 600, window_seconds: 3600 }
+  user: { limit: 300, window_seconds: 3600 }
+# The map stream holds a connection open and reads Redis while it lasts. A reconnect is a new
+# request, so this bounds how fast a client can open streams.
+map_stream:
+  ip: { limit: 120, window_seconds: 60 }
+  user: { limit: 30, window_seconds: 60 }
+# An export gathers the whole memory into a file: a few an hour is plenty.
+export:
+  ip: { limit: 20, window_seconds: 3600 }
+  user: { limit: 5, window_seconds: 3600 }
+# Resetting memory cancels and rewrites many rows.
+memory_reset:
+  ip: { limit: 10, window_seconds: 3600 }
+  user: { limit: 3, window_seconds: 3600 }
+# Account deletion removes every row of the account in a background job.
+account_deletion:
+  ip: { limit: 10, window_seconds: 3600 }
+  user: { limit: 3, window_seconds: 3600 }
