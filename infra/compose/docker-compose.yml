@@ -26,6 +26,9 @@ x-runtime-env: &runtime-env
   POSTGRES_PASSWORD: ""
   # Caddy is the one proxy in front of the API (rate limits read the client address from it).
   TRUSTED_PROXY_HOPS: "1"
+  # One origin: Caddy serves the API under /api. Export links and OAuth callbacks are built from
+  # this, and account deletion needs it to open the archive store.
+  API_BASE_URL: "${WEB_BASE_URL:?set WEB_BASE_URL in .env (the public address, no trailing slash)}/api"
   # The embedding model is baked into the image; nothing may download it at run time.
   EMBEDDING_CACHE_DIR: /opt/models
   EXPORT_LOCAL_DIR: /var/lib/synapse/exports
