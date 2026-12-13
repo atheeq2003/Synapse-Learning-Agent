@@ -20,6 +20,11 @@ export function resetText(resetsOn: string): string {
   }).format(date);
 }
 
+/** The reduced-mode sentence, naming the day the learner's budget resets: "... until 1 Jan." */
+export function reducedNote(resetsOn: string): string {
+  return `Shorter answers on a smaller model until ${resetText(resetsOn)}.`;
+}
+
 /** "$0.31 of $0.50 used · resets 1 Jan" */
 export function usageLine(usage: {
   used_micro_usd: number;
