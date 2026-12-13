@@ -21,7 +21,7 @@ from synapse.budget.service import Budgeter
 from synapse.cli.main import main
 from synapse.http.session import SESSION_COOKIE
 from synapse.platform.db import Database
-from synapse.platform.llm.adapters.base import Chunk, Completion, LlmRequest
+from synapse.platform.llm.adapters.base import Chunk, Completion, LlmRequest, Usage
 from synapse.platform.llm.adapters.fixture import FixtureAdapter
 from synapse.platform.llm.budget import INSTANCE_ACCOUNT, CallEstimate
 from synapse.platform.llm.errors import LlmProviderError
@@ -287,6 +287,91 @@ async def test_the_gateway_refuses_before_calling_when_the_budget_is_spent(
         await gw.generate("plain@v1", user_id=user)
     assert calls == [] and recorder.generations == []
     assert await balances(database, user) == (3_000, 0)
+
+
+# --- Reduced mode past the soft cap ---------------------------------------------------------
+
+# A test tier: the free plan with a soft cap. The shipped config has none, and no paid plan exists.
+SOFT = BudgetConfig(limits={"free": LIMIT, "instance": 5_000}, knobs=KNOBS, soft_caps={"free": 300})
+
+
+async def test_reduced_mode_starts_once_the_month_reaches_the_soft_cap(database: Database) -> None:
+    user = uuid4()
+    port = budgeter(database, config=SOFT)
+    assert await port.reduced(user) is False  # no account yet
+    await port.settle(await port.reserve(user, HUNDRED), 299)
+    assert await port.reduced(user) is False
+    await port.settle(await port.reserve(user, HUNDRED), 1)
+    assert await port.reduced(user) is True
+
+
+async def test_a_hold_in_flight_counts_toward_the_soft_cap(database: Database) -> None:
+    user = uuid4()
+    port = budgeter(database, config=SOFT)
+    await port.settle(await port.reserve(user, HUNDRED), 250)
+    await port.reserve(user, CallEstimate(0, 50, 0, 1_000_000))  # holds 50: 300 used
+    assert await port.reduced(user) is True
+
+
+async def test_a_plan_without_a_soft_cap_is_never_reduced(database: Database) -> None:
+    user = uuid4()
+    port = budgeter(database, config=CONFIG)
+    await port.settle(await port.reserve(user, HUNDRED), 900)
+    assert await port.reduced(user) is False
+
+
+async def test_usage_reports_reduced_mode_and_the_reset_date(database: Database) -> None:
+    user = uuid4()
+    port = budgeter(database, config=SOFT)
+    await port.settle(await port.reserve(user, HUNDRED), 300)
+    async with database.user_tx(user) as uow:
+        found = await service.usage(uow, now=T0, config=SOFT)
+    assert found.reduced is True
+    assert found.limit_micro_usd == LIMIT
+    assert found.resets_on == date(2027, 1, 1)
+
+
+async def test_a_learner_past_the_soft_cap_gets_the_reduced_model_and_is_charged_there(
+    database: Database, prompts: Path
+) -> None:
+    from synapse.platform.llm.config import ReducedProfile
+
+    user = uuid4()
+    port = budgeter(database, config=SOFT)
+    await port.settle(await port.reserve(user, HUNDRED), 300)
+    requests: list[LlmRequest] = []
+
+    class Recording:
+        async def complete(self, request: LlmRequest) -> Completion:
+            requests.append(request)
+            return Completion("ok", Usage(input_tokens=10, output_tokens=5))
+
+        def stream(self, request: LlmRequest) -> AsyncIterator[Chunk]:
+            raise NotImplementedError
+
+    base = llm_config()
+    gw = LlmGateway(
+        config=base.model_copy(
+            update={
+                "reduced": ReducedProfile(
+                    provider="fixture",
+                    model="fixture-small",
+                    max_output_tokens=40,
+                    max_history_messages=2,
+                )
+            }
+        ),
+        prompts=PromptStore(prompts),
+        adapters={"fixture": Recording()},  # type: ignore[dict-item]
+        recorder=FakeRecorder(),
+        trace_text=False,
+        budget=port,
+    )
+    result = await gw.generate("plain@v1", user_id=user)
+    assert requests[0].model == "fixture-small"
+    assert requests[0].max_tokens == 40
+    assert result.model == "fixture-small"
+    assert await balances(database, user) == (300 + result.cost_micro_usd, 0)
 
 
 # --- HTTP and self-host --------------------------------------------------------------------
