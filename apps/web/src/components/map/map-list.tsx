@@ -21,6 +21,7 @@ export function MapList({
   state,
   path,
   chips,
+  extending,
   selected = null,
   onAction,
   onOpenRoot,
@@ -28,6 +29,8 @@ export function MapList({
   state: MapState;
   path: readonly string[] | null;
   chips?: Readonly<Record<string, string>>;
+  /** Concepts whose "More depth" is running. */
+  extending?: ReadonlySet<string>;
   selected?: string | null;
   onAction: (ref: string, kind: NodeActionKind) => void;
   /** Opens the topic summary. Absent while the map is still building. */
@@ -65,6 +68,7 @@ export function MapList({
               enabled={enabled}
               chip={chips?.[row.node.ref]}
               current={selected === row.node.ref}
+              extending={extending?.has(row.node.ref) ?? false}
               onAction={onAction}
             />
           ))}
@@ -80,12 +84,14 @@ function ListItem({
   enabled,
   chip,
   current,
+  extending,
   onAction,
 }: {
   row: ListRow;
   failed: boolean;
   enabled: boolean;
   chip: string | undefined;
+  extending: boolean;
   current: boolean;
   onAction: (ref: string, kind: NodeActionKind) => void;
 }) {
@@ -143,6 +149,7 @@ function ListItem({
         />
       )}
       {chip && <span className="text-xs text-muted-foreground">{chip}</span>}
+      {extending && <span className="text-xs text-muted-foreground">Adding depth…</span>}
       <div className="ml-auto flex items-center gap-1">
         <Button
           size="sm"
@@ -161,6 +168,15 @@ function ListItem({
           onClick={() => onAction(node.ref, "dontKnow")}
         >
           I don&apos;t know this
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!enabled || extending}
+          aria-label={`More depth: ${node.name}`}
+          onClick={() => onAction(node.ref, "deeper")}
+        >
+          More depth
         </Button>
       </div>
     </li>

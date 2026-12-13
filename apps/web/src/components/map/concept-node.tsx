@@ -3,6 +3,7 @@ import { RotateCw } from "lucide-react";
 import { memo } from "react";
 
 import { useFirstShow } from "@/components/map/first-show";
+import { ProgressRing } from "@/components/map/progress-ring";
 import { StateGlyph } from "@/components/states/state-chip";
 import { UNFOLD_STAGGER_MS } from "@/lib/probe/probe";
 import {
@@ -35,6 +36,8 @@ export type ConceptData = {
   chip?: string;
   /** Known and shown again by "Reveal": drawn at 40% opacity. */
   pruned: boolean;
+  /** "More depth" is running below this concept: its children are on their way. */
+  extending?: boolean;
   /** Milliseconds before this node's path highlight lights up (80 ms per step). */
   pathDelay: number;
   /** Milliseconds to wait before the entrance animation (the staggered wave of a cached map). */
@@ -56,7 +59,10 @@ export type ConceptFlowNode = Node<ConceptData, "concept">;
 
 /** The screen-reader label from the Concept State Language table. */
 export function conceptLabel(
-  data: Pick<ConceptData, "name" | "knowledge" | "incomplete" | "onPath" | "next" | "misconception" | "score"> & { chip?: string },
+  data: Pick<ConceptData, "name" | "knowledge" | "incomplete" | "onPath" | "next" | "misconception" | "score"> & {
+    chip?: string;
+    extending?: boolean;
+  },
 ): string {
   const parts = [data.name, STATE_LABEL[data.knowledge]];
   if (data.score != null && showsScore(data.knowledge)) parts.push(`mastery ${scoreText(data.score)}`);
@@ -65,6 +71,7 @@ export function conceptLabel(
   if (data.onPath) parts.push("on the learning path");
   if (data.next) parts.push("next");
   if (data.chip) parts.push(data.chip.toLowerCase());
+  if (data.extending) parts.push("adding depth");
   return parts.join(", ");
 }
 
@@ -126,6 +133,7 @@ function ConceptNodeView({ id, data }: NodeProps<ConceptFlowNode>) {
           className="map-path-ring pointer-events-none absolute -inset-1 rounded-xl ring-4 ring-path-glow"
         />
       )}
+      {data.extending && <ProgressRing />}
       <Handle type="target" position={Position.Left} className="map-handle" isConnectable={false} />
       <StateGlyph state={data.knowledge} className="size-5" />
       <span className="map-node-label truncate" title={data.description}>

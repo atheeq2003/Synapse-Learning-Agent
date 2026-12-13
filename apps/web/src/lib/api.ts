@@ -33,6 +33,7 @@ export type ExplainBackOut = components["schemas"]["ExplainBackOut"];
 export type AnswerResult = components["schemas"]["AnswerResult"];
 export type ProbeOffer = components["schemas"]["ProbeOffer"];
 export type ProbeOut = components["schemas"]["ProbeOut"];
+export type ExtensionStarted = components["schemas"]["ExtensionStarted"];
 export type ThreadOut = components["schemas"]["ThreadOut"];
 export type MessageOut = components["schemas"]["MessageOut"];
 export type RatingOut = components["schemas"]["RatingOut"];
@@ -360,6 +361,18 @@ export function createWebApi(options: WebApiOptions = {}) {
       toResult<ProbeOffer>(
         client.GET("/v1/topics/{topic_id}/probe", {
           params: { path: { topic_id: topicId } },
+        }),
+      ),
+    /** "More depth" below a concept on this map. `running` streams its children; `done` means
+     * the concept was already extended and the map has them. */
+    startDepth: (topicId: string, conceptId: string, depth: number) =>
+      toResult<ExtensionStarted>(
+        client.POST("/v1/topics/{topic_id}/extensions", {
+          body: { concept_id: conceptId, depth },
+          params: {
+            path: { topic_id: topicId },
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
         }),
       ),
     /** Start the check: the API picks the concepts and their questions. */

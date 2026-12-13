@@ -1,7 +1,7 @@
 // Folds map stream events into what the canvas draws. Pure: no clock, no DOM, no randomness.
 // It holds only what the stream sent. State, the path and pruning are decided by the API and
 // arrive as `map.states` and `map.path`; nothing here computes them.
-import type { FailureReason, MapEvent } from "@/lib/map/events";
+import type { FailureReason, MapEdgeEvent, MapEvent, MapNodeEvent } from "@/lib/map/events";
 import type { ConceptState } from "@/lib/states";
 
 export type MapNodeView = {
@@ -63,6 +63,8 @@ export type Delivery = {
 
 export type Action =
   | { kind: "event"; event: MapEvent; delivery?: Delivery }
+  /** Children of a finished map that the learner asked for (More depth) as they stream in. */
+  | { kind: "added"; event: MapNodeEvent | MapEdgeEvent }
   | { kind: "restart" }
   | { kind: "connection_lost" };
 
@@ -83,7 +85,27 @@ export function reduce(state: MapState, action: Action): MapState {
       return state.status === "done" ? state : { ...state, status: "failed", failure: "connection_lost" };
     case "event":
       return apply(state, action.event, action.delivery);
+    case "added":
+      return added(state, action.event);
   }
+}
+
+/** Adds one child of an extension to a map that is already done. The map keeps its status: the
+ * learner's view is read again once the extension ends. */
+function added(state: MapState, event: MapNodeEvent | MapEdgeEvent): MapState {
+  if (event.type === "map.node") {
+    if (state.nodes.some((node) => node.ref === event.ref)) return state;
+    const node: MapNodeView = {
+      ref: event.ref,
+      name: event.name,
+      description: event.description,
+      depth: event.depth,
+    };
+    return { ...state, nodes: [...state.nodes, node] };
+  }
+  const id = edgeId(event.src, event.dst);
+  if (event.src === event.dst || state.edges.some((edge) => edge.id === id)) return state;
+  return { ...state, edges: [...state.edges, { id, src: event.src, dst: event.dst }] };
 }
 
 function apply(state: MapState, event: MapEvent, delivery?: Delivery): MapState {
