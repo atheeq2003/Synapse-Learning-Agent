@@ -241,12 +241,12 @@ def test_set_limit_refuses_a_limit_of_zero_or_less(
     assert "above 0" in capsys.readouterr().err
 
 
-def test_set_limit_without_the_migrate_url_names_the_setting(
+def test_set_limit_without_the_maint_url_names_the_setting(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.delenv("MIGRATE_DATABASE_URL", raising=False)
+    monkeypatch.delenv("MAINT_DATABASE_URL", raising=False)
     assert main(["breaker", "set-limit", "--usd", "5"]) == 1
-    assert "MIGRATE_DATABASE_URL" in capsys.readouterr().err
+    assert "MAINT_DATABASE_URL" in capsys.readouterr().err
 
 
 async def test_the_app_role_can_read_but_not_write_the_operator_limit(database: Database) -> None:

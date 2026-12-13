@@ -102,9 +102,16 @@ def test_bootstrap_success_prints_one_line(
     async def fake_bootstrap(settings: Settings) -> None:
         seen.append(settings)
 
+    audited: list[str] = []
+
+    async def fake_record(url: str) -> None:
+        audited.append(url)
+
     full_env.setattr("synapse.cli.main.bootstrap_roles", fake_bootstrap)
+    full_env.setattr("synapse.cli.main._record_bootstrap", fake_record)
     assert main(["roles", "bootstrap"]) == 0
     assert len(seen) == 1
+    assert len(audited) == 1
     assert capsys.readouterr().out.splitlines() == [
         "Roles synapse_app, synapse_migrate and synapse_content are ready."
     ]

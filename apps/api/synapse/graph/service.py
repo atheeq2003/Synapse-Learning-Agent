@@ -15,6 +15,7 @@ from uuid import UUID
 
 import structlog
 from opentelemetry import trace
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from synapse.budget import service as budget
@@ -26,6 +27,7 @@ from synapse.graph.core.aliases import resolve
 from synapse.graph.core.cycles import would_close_cycle
 from synapse.graph.core.dedup import MatchVerdict, Neighbour, candidates, clean_name, name_key
 from synapse.graph.core.edges import RELATE_EDGE_TYPES, EdgeType
+from synapse.graph.core.merge import plan_merge, rebuild_candidates
 from synapse.graph.core.personal_map import (
     BaseMap,
     BaseNode,
@@ -53,8 +55,13 @@ from synapse.graph.errors import (
     TopicUnavailableError,
 )
 from synapse.identity import service as identity
-from synapse.platform.db import ContentDatabase, ContentUnitOfWork, UnitOfWork
-from synapse.platform.embedder import Embedder, concept_text
+from synapse.platform.db import (
+    ContentDatabase,
+    ContentUnitOfWork,
+    SystemUnitOfWork,
+    UnitOfWork,
+)
+from synapse.platform.embedder import EMBEDDING_DIM, Embedder, concept_text
 from synapse.platform.ids import new_id
 from synapse.platform.llm.errors import LlmError
 from synapse.platform.llm.gateway import LlmGateway, Structured
@@ -699,3 +706,130 @@ async def prerequisite_edges(session: AsyncSession) -> list[tuple[UUID, UUID]]:
     """Every prerequisite edge in the shared graph, as `(prerequisite, concept that needs it)`.
     The learning module stores these per `graph_version` to replay evidence exactly."""
     return await repository.all_prerequisite_edges(session)
+
+
+# Operator actions. Each runs in the caller's maintenance transaction (`synapse` commands); the
+# caller writes the audit entry. The graph-write lock serialises them with every other graph write.
+
+
+@dataclass(frozen=True, slots=True)
+class MergeResult:
+    survivor: UUID
+    edges_moved: int
+    edges_dropped: int
+
+
+async def merge_concepts(
+    uow: SystemUnitOfWork, *, old_id: UUID, target_id: UUID, now: datetime
+) -> MergeResult:
+    """Merge concept `old_id` into `target_id`. Writes an alias from the old name to the surviving
+    concept, moves the old concept's edges to it (a prerequisite edge that would close a loop is
+    dropped), and keeps the old row so every stored id still resolves through the alias. Evidence
+    is never rewritten; the caller rescores the learners affected."""
+    session = uow.session
+    await ContentUnitOfWork(session=session).lock_graph()
+    if old_id == target_id:
+        raise ValueError("a concept cannot be merged into itself")
+    old_text = await repository.concept_text(session, old_id)
+    if old_text is None or not await repository.concept_exists(session, target_id):
+        raise NotFoundError
+    survivor = await resolve_concept(session, target_id)
+    if survivor == old_id:
+        raise ValueError("this merge would make a concept an alias of itself")
+    if await resolve_concept(session, old_id) != old_id:
+        raise ValueError("the old concept is already merged into another")
+    key = name_key(old_text[0])
+    if await repository.alias_name_taken(session, key):
+        raise ValueError("another alias already uses this name")
+    await repository.insert_alias(session, old_id=old_id, new_id=survivor, alias_name=key, now=now)
+    plan = plan_merge(await repository.all_edges(session), old_id, survivor)
+    for source, target, edge_type in plan.remove:
+        await repository.delete_edge(session, src=source, dst=target, edge_type=edge_type)
+    for source, target, edge_type in plan.add:
+        await repository.insert_edge(
+            session, edge_id=new_id(), src=source, dst=target, edge_type=edge_type, now=now
+        )
+    log.info(
+        "concepts_merged",
+        concept_id=str(survivor),
+        edges_moved=len(plan.add),
+        edges_dropped=len(plan.dropped),
+    )
+    return MergeResult(
+        survivor=survivor, edges_moved=len(plan.add), edges_dropped=len(plan.dropped)
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class RebuildResult:
+    maps_removed: int
+    concepts_removed: int
+    concepts_kept: int
+
+
+async def rebuild_base_map(uow: SystemUnitOfWork, *, topic_id: UUID) -> RebuildResult:
+    """Drop the cached base map of a topic so the next request builds it again.
+
+    A map that a learner has extended is refused: the learner's extensions belong to that
+    learner, and the maintenance role cannot see them (row-level security), so this command
+    cannot remove them. Nothing is changed in that case. A concept on the map is removed (with
+    its edges) only when no other base map uses it and nothing else refers to it: evidence, a
+    learner's thread, an alias or a question keeps it, because the database refuses the delete
+    and the savepoint puts its edges back. The topic itself is always kept. Nothing is generated
+    here: the build runs when a learner next asks for the topic, under that learner's budget."""
+    session = uow.session
+    await ContentUnitOfWork(session=session).lock_graph()
+    if not await repository.concept_exists(session, topic_id):
+        raise NotFoundError
+    map_ids = await repository.base_maps_of_topic(session, topic_id)
+    if not map_ids:
+        return RebuildResult(maps_removed=0, concepts_removed=0, concepts_kept=0)
+    on_map = await repository.concepts_on_maps(session, map_ids)
+    shared = await repository.concepts_on_other_maps(
+        session, map_ids=map_ids, concept_ids=list(on_map)
+    )
+    candidates_to_remove = rebuild_candidates(on_map, shared, topic_id)
+    await repository.clear_build_links(session, map_ids)
+    try:
+        async with session.begin_nested():
+            await repository.delete_base_maps(session, map_ids)
+    except IntegrityError as error:
+        raise ValueError(
+            "This topic's cached map has learner extensions, which this command cannot remove. "
+            "Nothing was changed."
+        ) from error
+    removed = kept = 0
+    for concept_id in sorted(candidates_to_remove, key=str):
+        try:
+            async with session.begin_nested():
+                await repository.delete_edges_of(session, concept_id)
+                await repository.delete_concept(session, concept_id)
+        except IntegrityError:
+            kept += 1
+            continue
+        removed += 1
+    log.info("basemap_rebuilt", maps=len(map_ids), concepts_removed=removed, concepts_kept=kept)
+    return RebuildResult(maps_removed=len(map_ids), concepts_removed=removed, concepts_kept=kept)
+
+
+async def reembed_concepts(uow: SystemUnitOfWork, *, embedder: Embedder, now: datetime) -> int:
+    """Embed every concept again with `embedder` and record the model. Returns the count.
+
+    The vectors are a fixed size (the column is `vector(384)`), so an embedder of another size is
+    refused before anything is written."""
+    if embedder.dim != EMBEDDING_DIM:
+        raise ValueError("the embedder's dimension does not match the concept column")
+    session = uow.session
+    await ContentUnitOfWork(session=session).lock_graph()
+    rows = await repository.all_concept_texts(session)
+    for start in range(0, len(rows), _REEMBED_BATCH):
+        batch = rows[start : start + _REEMBED_BATCH]
+        vectors = await embedder.embed([concept_text(name, text) for _, name, text in batch])
+        for (concept_id, _, _), vector in zip(batch, vectors, strict=True):
+            await repository.set_embedding(session, concept_id, vector)
+    await repository.set_embedding_config(session, model=embedder.model, dim=embedder.dim, now=now)
+    log.info("embeddings_reembedded", concepts=len(rows), model=embedder.model)
+    return len(rows)
+
+
+_REEMBED_BATCH: Final = 128

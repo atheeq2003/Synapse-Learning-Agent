@@ -2,10 +2,10 @@
 
 from collections.abc import Sequence
 from datetime import datetime
-from typing import Final
+from typing import Any, Final, cast
 from uuid import UUID
 
-from sqlalchemy import text
+from sqlalchemy import CursorResult, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 _INSERT: Final = text(
@@ -71,3 +71,13 @@ async def list_events(
     }
     rows = (await session.execute(_LIST, params)).all()
     return [(row.id, row.occurred_at, row.event_type, row.result) for row in rows]
+
+
+# Only the maintenance role runs this (the retention job). The row policy allows it to see and
+# delete an entry only when it is older than the retention period, as a second guard.
+_PURGE_EXPIRED: Final = text("DELETE FROM audit_events WHERE occurred_at < :cutoff")
+
+
+async def purge_expired(session: AsyncSession, *, cutoff: datetime) -> int:
+    result = await session.execute(_PURGE_EXPIRED, {"cutoff": cutoff})
+    return int(cast(CursorResult[Any], result).rowcount)

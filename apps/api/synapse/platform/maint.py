@@ -11,7 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from synapse.platform.roles import MIGRATE_ROLE, role_login
+from synapse.platform.roles import MAINT_ROLE, MIGRATE_ROLE, role_login
 from synapse.platform.settings import SettingsError
 
 _DELETE_USER = text("DELETE FROM users WHERE email = :email")
@@ -26,6 +26,16 @@ def migrate_url_from_env() -> str:
     if not url:
         raise SettingsError("Missing setting MIGRATE_DATABASE_URL. See .env.example.")
     role_login(url, "MIGRATE_DATABASE_URL", MIGRATE_ROLE)
+    return url
+
+
+def maint_url_from_env() -> str:
+    """The maintenance URL, for the operator commands that run in the maintenance role's
+    transaction. Read from the environment, outside `Settings`, like the migrate URL (ADR 0011)."""
+    url = os.environ.get("MAINT_DATABASE_URL", "").strip()
+    if not url:
+        raise SettingsError("Missing setting MAINT_DATABASE_URL. See .env.example.")
+    role_login(url, "MAINT_DATABASE_URL", MAINT_ROLE)
     return url
 
 

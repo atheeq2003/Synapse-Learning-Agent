@@ -13,6 +13,7 @@ from synapse.memory.errors import DeletionWaitError, TracesRemainError
 from synapse.memory.export import Attempt as ExportAttempt
 from synapse.memory.reset import Attempt as ResetAttempt
 from synapse.platform.jobs import (
+    AUDIT_PURGE_TASK,
     DELETION_TASK,
     EXPORT_TASK,
     EXTRACTION_TASK,
@@ -187,6 +188,17 @@ def register(app: Celery) -> None:
             return await resources.purge(datetime.now(UTC))
 
         return runtime.run(work()).requested
+
+    # Nightly, from Beat. Expired audit entries only; a failure waits for the next night.
+    @app.task(shared=False, name=AUDIT_PURGE_TASK)
+    def purge_audit_log() -> int:
+        runtime = get_runtime()
+
+        async def work() -> int:
+            resources = await runtime.resources()
+            return await resources.purge_audit(datetime.now(UTC))
+
+        return runtime.run(work())
 
     # Hourly, from Beat. No retry here: the reminder rows say what was sent, and the next hour runs
     # the sweep again for whoever is still due.

@@ -26,7 +26,7 @@ from synapse.budget.core.rules import Balance
 from synapse.budget.errors import BreakerOpenError as BreakerOpenError  # re-exported
 from synapse.budget.errors import BudgetExceededError as BudgetExceededError  # re-exported
 from synapse.budget.errors import MapAllowanceExceededError
-from synapse.platform.db import Database, UnitOfWork
+from synapse.platform.db import Database, SystemUnitOfWork, UnitOfWork
 from synapse.platform.ids import new_id
 from synapse.platform.llm.budget import INSTANCE_ACCOUNT, CallEstimate, Reservation
 from synapse.platform.telemetry import metrics
@@ -339,9 +339,9 @@ async def claim_new_map(uow: UnitOfWork, *, now: datetime, config: BudgetConfig)
     log.info("map_allowance_claimed")
 
 
-async def set_limit(uow: UnitOfWork, *, micro_usd: int, now: datetime) -> None:
-    """Set the instance's daily spend limit and record it as an operator action. Runs as the
-    migrate role (the app role cannot write `instance_settings`)."""
+async def set_limit(uow: UnitOfWork | SystemUnitOfWork, *, micro_usd: int, now: datetime) -> None:
+    """Set the instance's daily spend limit and record it as an operator action. Runs in the
+    maintenance role's transaction (the app role cannot write `instance_settings`)."""
     if micro_usd <= 0:
         raise ValueError("the daily limit must be above zero")
     with tracer.start_as_current_span("budget.set_limit"):

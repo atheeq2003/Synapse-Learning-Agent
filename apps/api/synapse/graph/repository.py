@@ -267,3 +267,111 @@ async def relate_neighbours(
         _RELATE_NEIGHBOURS, {"id": concept_id, "types": list(edge_types), "limit": limit}
     )
     return [Neighbour(row.id, row.name, row.description, float(row.similarity)) for row in result]
+
+
+# Operator actions (`synapse concepts merge`, `basemap rebuild`, `embeddings reembed`). They run
+# in the maintenance role's transaction, with the graph-write lock held by the caller.
+_ALL_EDGES: Final = text("SELECT src_id, dst_id, type FROM edges")
+_ALIAS_NAME_TAKEN: Final = text("SELECT 1 FROM concept_aliases WHERE alias_name = :key")
+_DELETE_EDGE: Final = text(
+    "DELETE FROM edges WHERE src_id = :src AND dst_id = :dst AND type = :type"
+)
+_DELETE_EDGES_OF: Final = text("DELETE FROM edges WHERE src_id = :id OR dst_id = :id")
+_BASE_MAPS_OF_TOPIC: Final = text("SELECT id FROM base_maps WHERE root_concept_id = :id")
+_CONCEPTS_ON_MAPS: Final = text(
+    "SELECT DISTINCT concept_id FROM base_map_nodes WHERE base_map_id = ANY(:ids)"
+).bindparams(bindparam("ids", type_=ARRAY(PG_UUID(as_uuid=True))))
+_CONCEPTS_ON_OTHER_MAPS: Final = text(
+    """
+    SELECT DISTINCT concept_id FROM base_map_nodes
+    WHERE base_map_id <> ALL(:map_ids) AND concept_id = ANY(:concept_ids)
+    """
+).bindparams(
+    bindparam("map_ids", type_=ARRAY(PG_UUID(as_uuid=True))),
+    bindparam("concept_ids", type_=ARRAY(PG_UUID(as_uuid=True))),
+)
+_CLEAR_BUILD_LINKS: Final = text(
+    "UPDATE map_builds SET base_map_id = NULL WHERE base_map_id = ANY(:ids)"
+).bindparams(bindparam("ids", type_=ARRAY(PG_UUID(as_uuid=True))))
+_DELETE_BASE_MAPS: Final = text("DELETE FROM base_maps WHERE id = ANY(:ids)").bindparams(
+    bindparam("ids", type_=ARRAY(PG_UUID(as_uuid=True)))
+)
+_DELETE_CONCEPT: Final = text("DELETE FROM concepts WHERE id = :id")
+_ALL_CONCEPT_TEXT: Final = text("SELECT id, name, description FROM concepts ORDER BY id")
+_SET_EMBEDDING: Final = text(
+    "UPDATE concepts SET embedding = CAST(:vector AS vector) WHERE id = :id"
+)
+_SET_EMBEDDING_CONFIG: Final = text(
+    """
+    UPDATE instance_settings SET embedding_model = :model, embedding_dim = :dim, updated_at = :now
+    WHERE id = 1
+    """
+)
+
+
+async def all_edges(session: AsyncSession) -> list[tuple[UUID, UUID, str]]:
+    """Every edge as `(source, target, type)`."""
+    result = await session.execute(_ALL_EDGES)
+    return [(row.src_id, row.dst_id, row.type) for row in result]
+
+
+async def alias_name_taken(session: AsyncSession, key: str) -> bool:
+    return await session.scalar(_ALIAS_NAME_TAKEN, {"key": key}) is not None
+
+
+async def delete_edge(session: AsyncSession, *, src: UUID, dst: UUID, edge_type: str) -> None:
+    await session.execute(_DELETE_EDGE, {"src": src, "dst": dst, "type": edge_type})
+
+
+async def delete_edges_of(session: AsyncSession, concept_id: UUID) -> None:
+    await session.execute(_DELETE_EDGES_OF, {"id": concept_id})
+
+
+async def base_maps_of_topic(session: AsyncSession, topic_id: UUID) -> list[UUID]:
+    return [row.id for row in await session.execute(_BASE_MAPS_OF_TOPIC, {"id": topic_id})]
+
+
+async def concepts_on_maps(session: AsyncSession, map_ids: Sequence[UUID]) -> set[UUID]:
+    result = await session.execute(_CONCEPTS_ON_MAPS, {"ids": list(map_ids)})
+    return {row.concept_id for row in result}
+
+
+async def concepts_on_other_maps(
+    session: AsyncSession, *, map_ids: Sequence[UUID], concept_ids: Sequence[UUID]
+) -> set[UUID]:
+    """The ones among `concept_ids` that appear on a base map other than `map_ids`."""
+    if not concept_ids:
+        return set()
+    result = await session.execute(
+        _CONCEPTS_ON_OTHER_MAPS, {"map_ids": list(map_ids), "concept_ids": list(concept_ids)}
+    )
+    return {row.concept_id for row in result}
+
+
+async def clear_build_links(session: AsyncSession, map_ids: Sequence[UUID]) -> None:
+    await session.execute(_CLEAR_BUILD_LINKS, {"ids": list(map_ids)})
+
+
+async def delete_base_maps(session: AsyncSession, map_ids: Sequence[UUID]) -> None:
+    await session.execute(_DELETE_BASE_MAPS, {"ids": list(map_ids)})
+
+
+async def delete_concept(session: AsyncSession, concept_id: UUID) -> None:
+    """Raises `IntegrityError` when something still refers to the concept (evidence, a thread,
+    an alias, a question). The caller runs it inside a savepoint."""
+    await session.execute(_DELETE_CONCEPT, {"id": concept_id})
+
+
+async def all_concept_texts(session: AsyncSession) -> list[tuple[UUID, str, str]]:
+    result = await session.execute(_ALL_CONCEPT_TEXT)
+    return [(row.id, row.name, row.description) for row in result]
+
+
+async def set_embedding(session: AsyncSession, concept_id: UUID, vector: Sequence[float]) -> None:
+    await session.execute(_SET_EMBEDDING, {"id": concept_id, "vector": vector_literal(vector)})
+
+
+async def set_embedding_config(
+    session: AsyncSession, *, model: str, dim: int, now: datetime
+) -> None:
+    await session.execute(_SET_EMBEDDING_CONFIG, {"model": model, "dim": dim, "now": now})

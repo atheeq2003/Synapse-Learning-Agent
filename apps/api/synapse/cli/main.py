@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
+from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -23,14 +24,16 @@ from synapse.budget.errors import BudgetConfigError
 from synapse.cli import accounts
 from synapse.cli.smoke import main as smoke_main
 from synapse.errors import NotFoundError
+from synapse.graph import service as graph
 from synapse.identity.core.emails import normalize
 from synapse.learning import config as mastery_config
 from synapse.learning import rescore, retraction
 from synapse.learning.config import MasteryConfigError
 from synapse.learning.core.mastery import Rules
 from synapse.platform.db import ContentDatabase, Database, MaintDatabase, UnitOfWork, UserScope
+from synapse.platform.embedder import FastEmbedder
 from synapse.platform.llm.prompt_check import DEFAULT_BASE, PromptCheckError, check_prompts
-from synapse.platform.maint import delete_user, migrate_url_from_env
+from synapse.platform.maint import delete_user, maint_url_from_env, migrate_url_from_env
 from synapse.platform.roles import bootstrap_roles
 from synapse.platform.settings import SettingsError, load_settings
 
@@ -121,6 +124,38 @@ def _parser() -> argparse.ArgumentParser:
         help="only learners with evidence on this concept or on one that depends on it "
         "(repeat for more); without it, every learner",
     )
+    basemap = groups.add_parser("basemap", help="cached base maps (connects as MAINT_DATABASE_URL)")
+    basemap_actions = basemap.add_subparsers(dest="action", required=True, metavar="ACTION")
+    rebuild_cmd = basemap_actions.add_parser(
+        "rebuild",
+        help="drop a topic's cached base map so the next request builds it again; a concept "
+        "that has evidence, a thread or another reference is kept",
+    )
+    rebuild_cmd.add_argument(
+        "--topic", required=True, type=UUID, metavar="ID", help="the canonical topic's concept id"
+    )
+    concepts_cmd = groups.add_parser(
+        "concepts", help="the shared concept graph (connects as MAINT_DATABASE_URL)"
+    )
+    concept_actions = concepts_cmd.add_subparsers(dest="action", required=True, metavar="ACTION")
+    merge_cmd = concept_actions.add_parser(
+        "merge",
+        help="merge a concept into another: writes an alias, moves its edges (re-checking for "
+        "loops) and rescores the learners it touches",
+    )
+    merge_cmd.add_argument("old", type=UUID, metavar="OLD_ID", help="the concept that goes away")
+    merge_cmd.add_argument("new", type=UUID, metavar="NEW_ID", help="the concept it merges into")
+    embeddings_cmd = groups.add_parser(
+        "embeddings", help="the concept vectors (connects as MAINT_DATABASE_URL)"
+    )
+    embedding_actions = embeddings_cmd.add_subparsers(
+        dest="action", required=True, metavar="ACTION"
+    )
+    embedding_actions.add_parser(
+        "reembed",
+        help="embed every concept again with the configured embedding model "
+        "(needs EMBEDDING_CACHE_DIR when the model is baked into the image)",
+    )
     questions = groups.add_parser("questions", help="the shared question bank")
     question_actions = questions.add_subparsers(dest="action", required=True, metavar="ACTION")
     retract_cmd = question_actions.add_parser(
@@ -159,6 +194,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return accounts.reset_password(args.email, password=accounts.read_new_password(sys.stdin))
     if args.group == "rescore":
         return _rescore(args.concept)
+    if args.group == "basemap":
+        return _rebuild_basemap(args.topic)
+    if args.group == "concepts":
+        return _merge_concepts(args.old, args.new)
+    if args.group == "embeddings":
+        return _reembed()
     if args.group == "questions":
         return _retract_question(args.question_id)
     return _bootstrap_roles()
@@ -218,13 +259,11 @@ def _retract_question(question_id: UUID) -> int:
 async def _run_retraction(content_url: str, maint_url: str, question_id: UUID) -> int:
     content = ContentDatabase(content_url)
     maint = MaintDatabase(maint_url)
-    engine = create_async_engine(migrate_url_from_env(), poolclass=NullPool)
     try:
         now = datetime.now(UTC)
         replayed = await retraction.retract(content, maint, question_id, now=now)
-        async with AsyncSession(engine) as session, session.begin():
+        async with maint.system_tx() as uow:
             # No user acts here: the operator does, and the audit row says so.
-            uow = UnitOfWork(session=session, scope=UserScope(user_id=UUID(int=0)))
             await audit.record(
                 uow, EventType.QUESTION_RETRACTED, Actor.operator(), Result.SUCCESS, None, now=now
             )
@@ -232,7 +271,6 @@ async def _run_retraction(content_url: str, maint_url: str, question_id: UUID) -
     finally:
         await content.dispose()
         await maint.dispose()
-        await engine.dispose()
 
 
 def _rescore(concepts: list[UUID] | None) -> int:
@@ -260,12 +298,170 @@ def _rescore(concepts: list[UUID] | None) -> int:
 async def _run_rescore(url: str, rules: Rules, concepts: list[UUID] | None) -> rescore.Outcome:
     maint = MaintDatabase(url)
     try:
-        return await rescore.request_and_run(
+        now = datetime.now(UTC)
+        outcome = await rescore.request_and_run(
             maint,
             rules=rules,
             concept_ids=None if not concepts else frozenset(concepts),
+            now=now,
+        )
+        await _audit_operator(maint, EventType.RESCORE_RUN, failed=outcome.status == "failed")
+        return outcome
+    finally:
+        await maint.dispose()
+
+
+async def _audit_operator(maint: MaintDatabase, event: EventType, *, failed: bool = False) -> None:
+    """The operator's own entry, in its own maintenance transaction."""
+    async with maint.system_tx() as uow:
+        await audit.record(
+            uow,
+            event,
+            Actor.operator(),
+            Result.FAILURE if failed else Result.SUCCESS,
+            None,
             now=datetime.now(UTC),
         )
+
+
+def _rebuild_basemap(topic_id: UUID) -> int:
+    try:
+        url = load_settings().require("maint_database_url")
+    except SettingsError as error:
+        print(error, file=sys.stderr)
+        return 1
+    try:
+        result = asyncio.run(_run_basemap_rebuild(url, topic_id))
+    except NotFoundError:
+        print("No concept has that id.", file=sys.stderr)
+        return 1
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 1
+    except (DBAPIError, OSError) as error:
+        cause = error.orig if isinstance(error, DBAPIError) and error.orig else error
+        print(f"Base map rebuild failed: {type(cause).__name__}.", file=sys.stderr)
+        return 1
+    if result.maps_removed == 0:
+        print(f"No cached base map for {topic_id}; nothing to drop.")
+        return 0
+    print(
+        f"Dropped the cached base map of {topic_id}: {result.concepts_removed} concept(s) "
+        f"removed, {result.concepts_kept} kept because something still refers to them. "
+        "The next request for this topic builds it again."
+    )
+    return 0
+
+
+async def _run_basemap_rebuild(url: str, topic_id: UUID) -> graph.RebuildResult:
+    maint = MaintDatabase(url)
+    try:
+        async with maint.system_tx() as uow:
+            result = await graph.rebuild_base_map(uow, topic_id=topic_id)
+            await audit.record(
+                uow,
+                EventType.BASEMAP_REBUILT,
+                Actor.operator(),
+                Result.SUCCESS,
+                None,
+                now=datetime.now(UTC),
+            )
+        return result
+    finally:
+        await maint.dispose()
+
+
+def _merge_concepts(old: UUID, new: UUID) -> int:
+    if old == new:
+        print("A concept cannot be merged into itself.", file=sys.stderr)
+        return 1
+    try:
+        url = load_settings().require("maint_database_url")
+        rules = mastery_config.current()
+    except (SettingsError, MasteryConfigError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    try:
+        result, outcome = asyncio.run(_run_merge(url, rules, old, new))
+    except NotFoundError:
+        print("No concept has one of those ids.", file=sys.stderr)
+        return 1
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 1
+    except (DBAPIError, OSError) as error:
+        cause = error.orig if isinstance(error, DBAPIError) and error.orig else error
+        print(f"Merge failed: {type(cause).__name__}.", file=sys.stderr)
+        return 1
+    print(
+        f"Merged {old} into {result.survivor}: {result.edges_moved} edge(s) moved, "
+        f"{result.edges_dropped} dropped to keep the graph acyclic."
+    )
+    if outcome.status == "failed":
+        print(
+            f"The rescore failed: {outcome.error_code}. Run `synapse rescore` again.",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
+
+
+async def _run_merge(
+    url: str, rules: Rules, old: UUID, new: UUID
+) -> tuple[graph.MergeResult, rescore.Outcome]:
+    maint = MaintDatabase(url)
+    try:
+        now = datetime.now(UTC)
+        async with maint.system_tx() as uow:
+            result = await graph.merge_concepts(uow, old_id=old, target_id=new, now=now)
+            await audit.record(
+                uow, EventType.CONCEPTS_MERGED, Actor.operator(), Result.SUCCESS, None, now=now
+            )
+        outcome = await rescore.request_and_run(
+            maint, rules=rules, concept_ids=frozenset({old, new}), now=datetime.now(UTC)
+        )
+        await _audit_operator(maint, EventType.RESCORE_RUN, failed=outcome.status == "failed")
+        return result, outcome
+    finally:
+        await maint.dispose()
+
+
+def _reembed() -> int:
+    try:
+        settings = load_settings()
+        url = settings.require("maint_database_url")
+    except SettingsError as error:
+        print(error, file=sys.stderr)
+        return 1
+    embedder = FastEmbedder(settings.embedding_cache_dir)
+    try:
+        count = asyncio.run(_run_reembed(url, embedder))
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 1
+    except (DBAPIError, OSError) as error:
+        cause = error.orig if isinstance(error, DBAPIError) and error.orig else error
+        print(f"Re-embedding failed: {type(cause).__name__}.", file=sys.stderr)
+        return 1
+    print(f"Re-embedded {count} concept{'' if count == 1 else 's'} with {embedder.model}.")
+    return 0
+
+
+async def _run_reembed(url: str, embedder: FastEmbedder) -> int:
+    maint = MaintDatabase(url)
+    try:
+        now = datetime.now(UTC)
+        async with maint.system_tx() as uow:
+            count = await graph.reembed_concepts(uow, embedder=embedder, now=now)
+            await audit.record(
+                uow,
+                EventType.EMBEDDINGS_REEMBEDDED,
+                Actor.operator(),
+                Result.SUCCESS,
+                None,
+                now=now,
+            )
+        return count
     finally:
         await maint.dispose()
 
@@ -327,16 +523,16 @@ def _set_breaker_limit(usd: float) -> int:
         return 1
 
     async def run() -> None:
-        engine = create_async_engine(migrate_url_from_env(), poolclass=NullPool)
+        # No user acts here: the operator does, and the audit row says so (set_limit writes it).
+        maint = MaintDatabase(maint_url)
         try:
-            async with AsyncSession(engine) as session, session.begin():
-                # No user acts here: the operator does, and the audit row says so.
-                uow = UnitOfWork(session=session, scope=UserScope(user_id=UUID(int=0)))
+            async with maint.system_tx() as uow:
                 await budget_service.set_limit(uow, micro_usd=micro_usd, now=datetime.now(UTC))
         finally:
-            await engine.dispose()
+            await maint.dispose()
 
     try:
+        maint_url = maint_url_from_env()
         asyncio.run(run())
     except SettingsError as error:
         print(error, file=sys.stderr)
@@ -361,7 +557,8 @@ def _check_settings() -> int:
 
 def _bootstrap_roles() -> int:
     try:
-        asyncio.run(bootstrap_roles(load_settings()))
+        settings = load_settings()
+        asyncio.run(bootstrap_roles(settings))
     except SettingsError as error:
         print(error, file=sys.stderr)
         return 1
@@ -370,8 +567,38 @@ def _bootstrap_roles() -> int:
         cause = error.orig if isinstance(error, DBAPIError) and error.orig else error
         print(f"Roles bootstrap failed: {type(cause).__name__}.", file=sys.stderr)
         return 1
+    try:
+        asyncio.run(_record_bootstrap(settings.require("admin_database_url")))
+    except (DBAPIError, OSError) as error:
+        cause = error.orig if isinstance(error, DBAPIError) and error.orig else error
+        print(
+            f"Roles are ready, but the audit entry failed: {type(cause).__name__}.", file=sys.stderr
+        )
+        return 1
     print("Roles synapse_app, synapse_migrate and synapse_content are ready.")
     return 0
+
+
+async def _record_bootstrap(url: str) -> None:
+    """The audit entry for the roles. The maintenance role does not exist until the roles are
+    made, so the entry is written with the admin URL that made them. Before the first migration
+    there is no audit table yet, and nothing is written."""
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with AsyncSession(engine) as session, session.begin():
+            if await session.scalar(text("SELECT to_regclass('audit_events')")) is None:
+                return
+            uow = UnitOfWork(session=session, scope=UserScope(user_id=UUID(int=0)))
+            await audit.record(
+                uow,
+                EventType.ROLES_BOOTSTRAPPED,
+                Actor.operator(),
+                Result.SUCCESS,
+                None,
+                now=datetime.now(UTC),
+            )
+    finally:
+        await engine.dispose()
 
 
 if __name__ == "__main__":

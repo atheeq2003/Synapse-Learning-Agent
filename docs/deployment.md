@@ -88,6 +88,25 @@ release is live, run `synapse rescore` with `MAINT_DATABASE_URL` set, once more.
 Learned concept's review card and folds every review into the cards. The command is safe to run
 again, as above.
 
+## Operator commands and the audit log
+
+Every operator action is a `synapse` command, and each one writes one entry to the audit log with
+the operator as the actor (no user). There is no admin page or admin API. The commands that
+change shared or instance state run in the maintenance role's transaction (`MAINT_DATABASE_URL`):
+
+- `synapse basemap rebuild --topic ID` drops a topic's cached base map. The next request for the
+  topic builds it again, under that learner's budget. A concept that still has evidence, a thread
+  or another reference is kept. A map that a learner has extended is refused, and nothing changes.
+- `synapse concepts merge OLD_ID NEW_ID` makes the old concept an alias of the new one, moves its
+  edges (dropping any that would close a loop) and rescores the learners it touches. Learners keep
+  their evidence and threads; the old id resolves to the new one.
+- `synapse embeddings reembed` embeds every concept again with the configured model and records
+  the model. Run it after changing the embedding model.
+- `synapse rescore`, `synapse breaker set-limit`, `synapse questions retract` and
+  `synapse roles bootstrap` also write their entries. The first bootstrap runs before the first migration, when there is no audit table yet, so it writes none.
+
+Audit entries older than one year are deleted by a nightly job, the only deletion path for them.
+
 ## When a deploy fails
 
 - **Migration fails.** Nothing else has run. Fix forward with a new migration.

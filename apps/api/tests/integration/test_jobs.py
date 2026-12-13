@@ -65,7 +65,10 @@ def test_the_app_is_configured_for_late_acks_and_two_queues(celery_app: Celery) 
     assert conf.worker_prefetch_multiplier == 1
     assert conf.task_routes == {MAP_BUILD_TASK: {"queue": MAP_QUEUE}}
     assert conf.task_default_queue == DEFAULT_QUEUE
-    assert [entry["task"] for entry in conf.beat_schedule.values()] == ["synapse.sweep"]
+    assert sorted(entry["task"] for entry in conf.beat_schedule.values()) == [
+        "synapse.audit.purge",
+        "synapse.sweep",
+    ]
 
 
 def test_a_message_carries_only_the_row_id_and_the_trace_headers(
