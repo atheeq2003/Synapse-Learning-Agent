@@ -5,7 +5,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from synapse.tutor.core.relate_agreement import TARGET, Agreement, judge_agreement
+from synapse.tutor.core.relate_agreement import TARGET, Agreement, compare, judge_agreement
 
 
 def test_matching_verdicts_agree() -> None:
@@ -86,3 +86,32 @@ def test_flipping_every_verdict_turns_agreements_into_mismatches(
     plain = judge_agreement(pairs)
     assert flipped.agree == plain.total - plain.agree
     assert flipped.false_passes + flipped.false_fails == plain.agree
+
+
+def test_a_change_with_no_rate_on_either_side_is_pending() -> None:
+    assert compare(None, 0.9).status == "pending"
+    assert compare(0.9, None).status == "pending"
+    assert compare(None, None).status == "pending"
+    assert compare(None, None).passed is True
+
+
+def test_a_tie_holds_and_an_improvement_holds() -> None:
+    assert compare(0.75, 0.75).status == "held"
+    assert compare(0.75, 0.83).status == "held"
+    assert compare(0.75, 0.83).passed is True
+
+
+def test_a_lower_rate_is_a_drop_and_fails() -> None:
+    change = compare(0.83, 0.75)
+    assert change.status == "dropped"
+    assert change.passed is False
+    assert (change.before, change.after) == (0.83, 0.75)
+
+
+@given(st.floats(min_value=0, max_value=1), st.floats(min_value=0, max_value=1))
+def test_a_change_passes_exactly_when_the_new_rate_is_not_lower(
+    before: float, after: float
+) -> None:
+    change = compare(before, after)
+    assert change.passed == (after + 1e-9 >= before)
+    assert compare(after, after).status == "held"

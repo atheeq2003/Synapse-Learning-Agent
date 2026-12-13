@@ -8,7 +8,7 @@ the rating match.
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, Literal
 
 TARGET: Final = 0.80
 
@@ -38,3 +38,31 @@ def judge_agreement(pairs: Sequence[tuple[bool, bool]]) -> Agreement:
     false_passes = sum(1 for judged, human in pairs if judged and not human)
     false_fails = sum(1 for judged, human in pairs if not judged and human)
     return Agreement(agree, len(pairs), false_passes, false_fails)
+
+
+# Float slack so two equal rates never read as a drop because of binary rounding.
+_EPSILON: Final = 1e-9
+
+
+@dataclass(frozen=True, slots=True)
+class Change:
+    """How a new relate version compares with the stored one. `pending` when either side has no
+    rate yet; `dropped` only when the new rate is below the old one; otherwise `held`."""
+
+    status: Literal["pending", "held", "dropped"]
+    before: float | None
+    after: float | None
+
+    @property
+    def passed(self) -> bool:
+        return self.status != "dropped"
+
+
+def compare(before: float | None, after: float | None) -> Change:
+    """The change from the stored agreement rate to the new one. A tie holds: a tuned version
+    must not score lower, and a higher score is always allowed."""
+    if before is None or after is None:
+        return Change("pending", before, after)
+    if after + _EPSILON < before:
+        return Change("dropped", before, after)
+    return Change("held", before, after)

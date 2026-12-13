@@ -48,6 +48,17 @@ def test_the_key_comes_from_the_ci_secret_and_nowhere_else() -> None:
     assert "LLM_PROVIDER:" not in text  # the live job never sets the fixture provider
 
 
+def test_every_step_that_needs_the_key_is_skipped_without_it() -> None:
+    job = _workflow()["jobs"]["live-evals"]
+    assert job["env"]["HAS_MODEL_KEY"] == "${{ secrets.ANTHROPIC_API_KEY != '' }}"
+    notice, *rest = job["steps"]
+    assert notice["if"] == "env.HAS_MODEL_KEY != 'true'"
+    assert "::warning::" in notice["run"]
+    for step in rest:
+        if step.get("with", {}).get("name") != "live-eval-report":
+            assert "env.HAS_MODEL_KEY == 'true'" in step["if"], step
+
+
 def test_no_key_shaped_literal_is_committed_anywhere_in_the_eval_files() -> None:
     pattern = re.compile(r"sk-ant-[A-Za-z0-9_-]{8,}")
     paths = [WORKFLOW, *(ROOT / "apps" / "api" / "tests" / "evals").glob("*.py")]
