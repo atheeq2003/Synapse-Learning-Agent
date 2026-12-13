@@ -117,7 +117,11 @@ def test_an_account_already_gone_is_skipped(keyed: Stack) -> None:
     async def scenario() -> None:
         await add_user(keyed, gone)
         due = await plan(keyed, frozenset({user_ref(gone)}))
-        await execute(keyed.migrate_url, "DELETE FROM users WHERE id = :id", {"id": gone})
+        # Remove the account as the superuser: row-level security applies to the other roles, so
+        # a delete through them can silently match no row.
+        await execute(keyed.admin_url, "DELETE FROM users WHERE id = :id", {"id": gone})
+        users = "SELECT count(*) FROM users WHERE id = :id"
+        assert await count(keyed.admin_url, users, {"id": gone}) == 0
         assert await reapply(keyed, due) == 0
 
     asyncio.run(scenario())
