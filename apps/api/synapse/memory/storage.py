@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Final, Protocol
 from urllib.parse import urlsplit
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 
@@ -28,6 +28,7 @@ from synapse.platform.settings import Settings, SettingsError
 # Presigned upload and delete requests live this long; a download link lives LINK_SECONDS.
 REQUEST_SECONDS: Final = 300
 _KEY: Final = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json")
+_KEY_SUFFIX: Final = ".json"
 
 
 def is_storage_key(key: str) -> bool:
@@ -109,14 +110,11 @@ class LocalStore:
         self._secret = secret
 
     def _path(self, key: str) -> Path:
-        # Only a key of the exact export shape, and only a file directly in the store folder.
+        # Only a key of the exact export shape. The file name is rebuilt from the parsed UUID, so
+        # no part of the request text reaches the path: it is always one file in the store folder.
         if not is_storage_key(key):
             raise ValueError("not an export key")
-        root = self._root.resolve()
-        path = (root / key).resolve()
-        if path.parent != root:
-            raise ValueError("not an export key")
-        return path
+        return self._root / f"{UUID(key.removesuffix(_KEY_SUFFIX))}{_KEY_SUFFIX}"
 
     async def put(self, key: str, body: bytes, *, now: datetime) -> None:
         await asyncio.to_thread(self._write, self._path(key), body)
