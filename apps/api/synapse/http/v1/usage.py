@@ -22,6 +22,8 @@ class Usage(BaseModel):
     used_micro_usd: int
     limit_micro_usd: int | None
     resets_on: date
+    # True past the plan's soft cap: `large` calls run in reduced mode until `resets_on`.
+    reduced: bool = False
 
 
 @router.get("/usage", openapi_extra=effects("read"))
@@ -31,10 +33,16 @@ async def get_usage(request: Request, principal: CurrentSession) -> Usage:
     config: BudgetConfig = request.app.state.budget_config
     now = datetime.now(UTC)
     if not settings.flags().budgets:
-        return Usage(used_micro_usd=0, limit_micro_usd=None, resets_on=next_reset(month_start(now)))
+        return Usage(
+            used_micro_usd=0,
+            limit_micro_usd=None,
+            resets_on=next_reset(month_start(now)),
+            reduced=False,
+        )
     found = await service.usage(principal.uow, now=now, config=config)
     return Usage(
         used_micro_usd=found.used_micro_usd,
         limit_micro_usd=found.limit_micro_usd,
         resets_on=found.resets_on,
+        reduced=found.reduced,
     )

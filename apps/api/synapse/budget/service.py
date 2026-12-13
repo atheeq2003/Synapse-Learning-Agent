@@ -42,6 +42,7 @@ class Usage:
     used_micro_usd: int
     limit_micro_usd: int
     resets_on: date
+    reduced: bool  # past the plan's soft cap: `large` calls run in reduced mode
 
 
 @dataclass(frozen=True)
@@ -257,10 +258,12 @@ async def usage(uow: UnitOfWork, *, now: datetime, config: BudgetConfig) -> Usag
     else:
         balance = rules.roll(Balance(account.period, account.settled, account.reserved), period)
         plan = account.plan
+    soft_cap = config.soft_cap(plan)
     return Usage(
         used_micro_usd=balance.used,
         limit_micro_usd=config.limit(plan),
         resets_on=rules.next_reset(balance.period),
+        reduced=rules.past_soft_cap(used=balance.used, soft_cap=soft_cap),
     )
 
 
@@ -362,6 +365,10 @@ class Budgeter:
     async def reserve(self, account_user_id: UUID, estimate: CallEstimate) -> Reservation:
         async with self._database.user_tx(account_user_id) as uow:
             return await reserve(uow, estimate=estimate, now=self._clock(), config=self._config)
+
+    async def reduced(self, account_user_id: UUID) -> bool:
+        async with self._database.user_tx(account_user_id) as uow:
+            return (await usage(uow, now=self._clock(), config=self._config)).reduced
 
     async def settle(self, reservation: Reservation, cost_micro_usd: int) -> None:
         async with self._database.user_tx(reservation.account_user_id) as uow:
