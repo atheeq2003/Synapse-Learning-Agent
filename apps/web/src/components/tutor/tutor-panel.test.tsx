@@ -8,6 +8,8 @@ const fake = vi.hoisted(() => ({
   sendMessage: vi.fn(),
   // No refresh is offered unless a test says so.
   refreshOffer: vi.fn(() => Promise.resolve({ ok: true, data: { offer: null } })),
+  // No instance answer: the panel's reduced-mode note stays hidden.
+  instance: vi.fn(() => Promise.resolve({ ok: false, code: "unavailable", retryAfter: null, status: 503 })),
 }));
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
