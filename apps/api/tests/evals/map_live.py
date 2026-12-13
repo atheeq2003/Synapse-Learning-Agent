@@ -20,13 +20,15 @@ MAX_DEPTH = 3
 MAX_NODES = 25
 
 
-async def synapse_map(gateway: LlmGateway, topic: str) -> GeneratedMap:
+async def synapse_map(
+    gateway: LlmGateway, topic: str, prompt_id: str = SYNAPSE_PROMPT
+) -> GeneratedMap:
     state = BuildState(topic, MAX_DEPTH, MAX_NODES)
     while (node := state.next_to_expand()) is not None:
         known = ", ".join(n.name for n in state.nodes.values())
         answer = await gateway.structured(
             Prerequisites,
-            SYNAPSE_PROMPT,
+            prompt_id,
             {"topic": topic, "concept": node.name, "known": known},
         )
         for item in answer.value.prerequisites:

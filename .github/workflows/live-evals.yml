@@ -1,0 +1,53 @@
+name: Live evals
+
+# The live map eval against the real model: three samples per topic, judged against the stored
+# baseline (evals/live). It runs on a pull request that changes a prompt file or the model config,
+# every night, and by hand. A run fails only on a regression; a topic with no baseline is pending.
+# The report (prompt version, model, date, every sample's scores) is kept as an artifact.
+
+on:
+  pull_request:
+    paths:
+      - "apps/api/synapse/prompts/**"
+      - "config/llm.yaml"
+  schedule:
+    # Nightly, 03:17 UTC.
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  live-evals:
+    name: live-evals
+    # Forks do not get repository secrets, so their pull requests are skipped here.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: apps/api
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv sync --locked
+      - name: Run the live map eval and judge it against the baseline
+        env:
+          # The only place the key is read. Leave LLM_PROVIDER unset so the provider adapter runs.
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: uv run python -m tests.evals.live_eval --out-dir "$RUNNER_TEMP/live-eval"
+      - name: Show the report
+        if: always()
+        run: cat "$RUNNER_TEMP/live-eval/live-eval-report.md" >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Keep the report as an artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: live-eval-report
+          path: ${{ runner.temp }}/live-eval
+          retention-days: 90
