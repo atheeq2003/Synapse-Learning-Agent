@@ -6,7 +6,7 @@ under `maint_tx` for one user. `request_deletion` runs under the user's own `use
 deletion job (`run_deletion`) opens its own transactions and never one across a Langfuse call.
 """
 
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Literal
@@ -24,7 +24,7 @@ from synapse.identity import service as identity
 from synapse.learning import service as learning
 from synapse.memory import extraction_rows, repository
 from synapse.memory.core import deletion as rules
-from synapse.memory.core import extraction, listing
+from synapse.memory.core import extraction, listing, tombstones
 from synapse.memory.core.registry import delete_sequence
 from synapse.memory.errors import (
     DeletionNotConfirmedError,
@@ -160,6 +160,45 @@ async def _delete_everything(
     anonymised = await repository.anonymise_audit(session, user_id)
     await repository.insert_tombstone(session, user_ref=ref, requested_at=requested_at, now=now)
     return DeletionCounts(rows=rows, audit_entries=anonymised)
+
+
+async def plan_reapply_deletions(
+    session: AsyncSession, *, listed: Collection[str]
+) -> dict[UUID, str]:
+    """The restored accounts (id to `user_ref`) to delete again: those whose reference is in
+    `listed` (the list an operator gives) or in the tombstones the restored database holds.
+
+    `session` runs as the migrate role, which sees every account. Only the restore command calls
+    this, and it sets the user-reference key first.
+    """
+    with tracer.start_as_current_span("memory.plan_reapply_deletions"):
+        user_ids = await identity.all_account_ids(session)
+        references = {user_id: user_ref(user_id) for user_id in user_ids}
+        recorded = await repository.recorded_tombstones(session)
+        return tombstones.due(references, set(listed) | recorded)
+
+
+async def reapply_deletions(maint: MaintDatabase, *, due: Mapping[UUID, str], now: datetime) -> int:
+    """Delete again each account in `due` (id to `user_ref`), as the deletion job does: its rows
+    in registry order, its audit entries anonymised and its tombstone. Each account is one
+    `maint_tx`, and an account already gone is skipped. Returns how many were deleted.
+
+    The audit row names the operator, not a user. Nothing is erased from Langfuse here: a restore
+    brings back no traces, and none are written for an account that cannot sign in.
+    """
+    deleted = 0
+    for user_id, ref in due.items():
+        async with maint.maint_tx(user_id) as uow:
+            if await repository.user_state(uow.session, user_id) is None:
+                continue
+            with tracer.start_as_current_span("memory.reapply_deletion"):
+                await _delete_everything(uow.session, user_id, ref, None, now)
+                await audit.record(
+                    uow, EventType.ACCOUNT_DELETED, Actor.operator(), Result.SUCCESS, None, now=now
+                )
+        deleted += 1
+        log.info("account_deletion_reapplied", user_ref=ref)
+    return deleted
 
 
 RESEND_AFTER = timedelta(minutes=15)

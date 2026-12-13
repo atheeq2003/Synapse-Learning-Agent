@@ -17,6 +17,9 @@ _USER_ID_BY_EMAIL: Final = text("SELECT auth_user_id_by_email(:email)")
 _USER_ID_BY_TOKEN: Final = text("SELECT auth_user_id_by_token(:digest)")
 _USER_ID_BY_SESSION: Final = text("SELECT auth_session_user_id(:digest)")
 _USER_ID_BY_OAUTH: Final = text("SELECT auth_user_id_by_oauth(:provider, :subject)")
+# Only the operator commands use these, under the migrate role (row-level security does not apply).
+_OPERATOR_USER_ID_BY_EMAIL: Final = text("SELECT id FROM users WHERE email = :email")
+_ALL_USER_IDS: Final = text("SELECT id FROM users")
 
 # A conflict on the unique email means the address is taken, possibly by a sign-up that
 # committed a moment ago; nothing is returned then.
@@ -167,6 +170,17 @@ class SessionRow:
 async def user_id_by_email(database: Database, email: str) -> UUID | None:
     user_id: UUID | None = await database.lookup(_USER_ID_BY_EMAIL, {"email": email})
     return user_id
+
+
+async def operator_user_id_by_email(session: AsyncSession, email: str) -> UUID | None:
+    """The account with this normalized email, for the operator command (migrate role only)."""
+    user_id: UUID | None = await session.scalar(_OPERATOR_USER_ID_BY_EMAIL, {"email": email})
+    return user_id
+
+
+async def all_user_ids(session: AsyncSession) -> list[UUID]:
+    """Every account id, for the restore step (migrate role only)."""
+    return [row[0] for row in await session.execute(_ALL_USER_IDS)]
 
 
 async def user_id_by_token(database: Database, digest: bytes) -> UUID | None:
