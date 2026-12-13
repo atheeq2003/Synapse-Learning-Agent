@@ -30,8 +30,10 @@ x-runtime-env: &runtime-env
   EMBEDDING_CACHE_DIR: /opt/models
   EXPORT_LOCAL_DIR: /var/lib/synapse/exports
 
+# SYNAPSE_API_IMAGE (for an upgrade test) runs another API image with this same stack; unset, it is
+# the image built from this checkout.
 x-api-image: &api-image
-  image: synapse-api:local
+  image: ${SYNAPSE_API_IMAGE:-synapse-api:local}
   build:
     context: ../..
     dockerfile: apps/api/Dockerfile
