@@ -9,9 +9,10 @@ the learner's browser zone, sent with each save; the hour is the local hour a re
 from datetime import UTC, datetime
 from typing import Annotated, Self
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
+from synapse.http.client import Limit, rate_limited
 from synapse.http.effects import effects
 from synapse.http.session import CurrentSession, csrf_header
 from synapse.learning import reminders
@@ -52,7 +53,10 @@ def _out(prefs: reminders.Prefs) -> RemindersOut:
 
 
 @router.get("/reminders", openapi_extra=effects("read"))
-async def get_reminders(principal: CurrentSession) -> RemindersOut:
+async def get_reminders(
+    _limit: Annotated[Limit, Depends(rate_limited("read", per_user=True))],
+    principal: CurrentSession,
+) -> RemindersOut:
     """The learner's reminder settings. Nothing is written."""
     return _out(await reminders.prefs(principal.uow))
 
@@ -61,7 +65,11 @@ async def get_reminders(principal: CurrentSession) -> RemindersOut:
     "/reminders",
     openapi_extra={**effects("write"), **csrf_header()},
 )
-async def patch_reminders(body: RemindersPatch, principal: CurrentSession) -> RemindersOut:
+async def patch_reminders(
+    body: RemindersPatch,
+    _limit: Annotated[Limit, Depends(rate_limited("write", per_user=True))],
+    principal: CurrentSession,
+) -> RemindersOut:
     """Save the fields sent. 422 `reminder_settings_invalid` for a zone the runtime does not know.
     Needs the `X-Synapse-CSRF` header."""
     saved = await reminders.save_prefs(
@@ -80,7 +88,11 @@ async def patch_reminders(body: RemindersPatch, principal: CurrentSession) -> Re
     response_class=Response,
     openapi_extra=effects("write"),
 )
-async def unsubscribe(body: UnsubscribeRequest, request: Request) -> Response:
+async def unsubscribe(
+    body: UnsubscribeRequest,
+    request: Request,
+    _limit: Annotated[Limit, Depends(rate_limited("unsubscribe"))],
+) -> Response:
     """Turn reminders off for the learner the signed token names. No sign-in and no CSRF header:
     the token is the proof. 400 `reminder_link_invalid` for a token this instance did not make."""
     settings: Settings = request.app.state.settings

@@ -40,8 +40,13 @@ PROBLEM_RESPONSES: Final[dict[int | str, dict[str, Any]]] = {
     "default": {"model": Problem, "description": "Problem (RFC 9457 problem+json)"},
 }
 
+# Every route is limited (config/limits.yaml). A router of signed-in routes is limited as `read`
+# (GET and HEAD) or `write` (the rest), per address and per user, by its module; routes with a
+# tighter rule (map generation, LLM calls, exports) add their own on top.
 router = APIRouter(prefix="/v1", responses=PROBLEM_RESPONSES)
 router.include_router(instance.router)
+# Sign-in and the other anonymous auth routes limit themselves (per address, and per account where
+# the body names one); sign-out is signed in and limits itself too.
 router.include_router(auth.router)
 router.include_router(oauth.router)
 router.include_router(me.router)

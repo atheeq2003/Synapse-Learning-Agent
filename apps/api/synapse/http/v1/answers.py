@@ -9,7 +9,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
-from synapse.http.client import Limit, rate_limited
+from synapse.http.client import SIGNED_IN_LIMIT, Limit, rate_limited
 from synapse.http.effects import effects
 from synapse.http.session import CurrentSession, csrf_header
 from synapse.identity import service as identity
@@ -19,7 +19,7 @@ from synapse.learning.errors import InvalidAnswerError
 from synapse.platform.jobs import trace_headers
 from synapse.platform.settings import Settings
 
-router = APIRouter()
+router = APIRouter(dependencies=[SIGNED_IN_LIMIT])
 
 
 class AnswerRequest(BaseModel):
@@ -68,7 +68,7 @@ async def post_answer(
     body: AnswerRequest,
     request: Request,
     principal: CurrentSession,
-    _limit: Annotated[Limit, Depends(rate_limited("answers"))],
+    _limit: Annotated[Limit, Depends(rate_limited("answers", per_user=True))],
 ) -> AnswerResult:
     """Answer a checked question. 403 `email_not_confirmed`, 404 for a question that is not
     served to you (or a `probe_id` that is not yours), 422 `invalid_answer` when the answer does

@@ -13,14 +13,14 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, StringConstraints
 
-from synapse.http.client import Limit, rate_limited
+from synapse.http.client import SIGNED_IN_LIMIT, Limit, rate_limited
 from synapse.http.effects import effects
 from synapse.http.session import CurrentSession, csrf_header
 from synapse.identity import service as identity
 from synapse.learning import probes
 from synapse.platform.settings import Settings
 
-router = APIRouter()
+router = APIRouter(dependencies=[SIGNED_IN_LIMIT])
 
 
 class ProbeStartRequest(BaseModel):
@@ -121,7 +121,7 @@ async def post_probe(
     body: ProbeStartRequest,
     request: Request,
     principal: CurrentSession,
-    _limit: Annotated[Limit, Depends(rate_limited("answers"))],
+    _limit: Annotated[Limit, Depends(rate_limited("answers", per_user=True))],
 ) -> ProbeOut:
     """Start the check. 403 `email_not_confirmed`, 404 for a topic that is not yours, 409
     `probe_not_ready` while fewer than 3 concepts have checked questions."""

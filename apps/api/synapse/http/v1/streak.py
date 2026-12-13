@@ -7,11 +7,12 @@ from typing import Annotated
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
+from synapse.http.client import SIGNED_IN_LIMIT
 from synapse.http.effects import effects
 from synapse.http.session import CurrentSession
 from synapse.learning import service as learning
 
-router = APIRouter()
+router = APIRouter(dependencies=[SIGNED_IN_LIMIT])
 
 
 class StreakOut(BaseModel):

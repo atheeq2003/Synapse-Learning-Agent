@@ -19,7 +19,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 from starlette.types import Receive, Scope, Send
 
-from synapse.http.client import Limit, rate_limited
+from synapse.http.client import SIGNED_IN_LIMIT, Limit, rate_limited
 from synapse.http.effects import effects
 from synapse.http.problems import problem_handler
 from synapse.http.session import CurrentSession, csrf_header
@@ -34,7 +34,7 @@ from synapse.tutor.core.analogy import ID_PATTERN
 from synapse.tutor.core.history import MAX_LEARNER_CHARS
 from synapse.tutor.stream import REFUSALS, ReplyStream
 
-router = APIRouter()
+router = APIRouter(dependencies=[SIGNED_IN_LIMIT])
 log = structlog.get_logger("synapse.http")
 
 # The schema every `data:` line of a reply stream follows; `build_app` adds it and the models.
@@ -251,7 +251,7 @@ async def post_message(
     request: Request,
     started: Annotated[float, Depends(received)],
     principal: CurrentSession,
-    _limit: Annotated[Limit, Depends(rate_limited("tutor"))],
+    _limit: Annotated[Limit, Depends(rate_limited("tutor", per_user=True))],
 ) -> StreamingResponse:
     """Send a message and stream the tutor's reply.
 
@@ -280,7 +280,7 @@ async def rate_message(
     message_id: UUID,
     body: RatingRequest,
     principal: CurrentSession,
-    _limit: Annotated[Limit, Depends(rate_limited("ratings"))],
+    _limit: Annotated[Limit, Depends(rate_limited("ratings", per_user=True))],
 ) -> RatingOut:
     """Say whether a tutor reply, or one analogy in it, helped. An analogy rated not helpful is
     left out of the tutor's later prompts for you. 404 for a message that is not your tutor
@@ -309,7 +309,7 @@ async def rate_relate(
     message_id: UUID,
     body: RelateFeedbackRequest,
     principal: CurrentSession,
-    _limit: Annotated[Limit, Depends(rate_limited("ratings"))],
+    _limit: Annotated[Limit, Depends(rate_limited("ratings", per_user=True))],
 ) -> Response:
     """Call a reply's relate callout not helpful: that familiar concept is not used again for this
     concept. 404 for a message that is not your tutor reply or has no callout; 409

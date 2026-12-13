@@ -12,12 +12,13 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from synapse.graph import service as graph
+from synapse.http.client import SIGNED_IN_LIMIT
 from synapse.http.effects import effects
 from synapse.http.session import CurrentSession
 from synapse.learning import service as learning
 from synapse.memory import service as memory
 
-router = APIRouter()
+router = APIRouter(dependencies=[SIGNED_IN_LIMIT])
 
 
 class MessageSource(BaseModel):

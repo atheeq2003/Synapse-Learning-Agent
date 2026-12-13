@@ -10,10 +10,11 @@ from pydantic import BaseModel, StringConstraints
 
 from synapse.byo_keys import service as keys
 from synapse.errors import NotFoundError
+from synapse.http.client import SIGNED_IN_LIMIT
 from synapse.http.effects import effects
 from synapse.http.session import CurrentSession, csrf_header
 
-router = APIRouter()
+router = APIRouter(dependencies=[SIGNED_IN_LIMIT])
 
 Provider = Annotated[Literal["anthropic"], Path()]
 

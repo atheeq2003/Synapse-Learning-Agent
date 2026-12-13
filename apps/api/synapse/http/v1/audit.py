@@ -9,10 +9,11 @@ from pydantic import AfterValidator, BaseModel
 
 from synapse.audit import service
 from synapse.audit.core import access_log
+from synapse.http.client import SIGNED_IN_LIMIT
 from synapse.http.effects import effects
 from synapse.http.session import CurrentSession
 
-router = APIRouter(prefix="/audit")
+router = APIRouter(prefix="/audit", dependencies=[SIGNED_IN_LIMIT])
 
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 50

@@ -14,7 +14,7 @@ from synapse.graph.core.policy import MAX_TOPIC_CHARS
 from synapse.graph.core.senses import MAX_SENSES
 from synapse.graph.errors import TopicUnavailableError
 from synapse.graph.service import ConceptWriter
-from synapse.http.client import Limit, rate_limited
+from synapse.http.client import SIGNED_IN_LIMIT, Limit, rate_limited
 from synapse.http.effects import effects
 from synapse.http.session import CurrentSession, Principal, csrf_header
 from synapse.identity import service as identity
@@ -23,7 +23,7 @@ from synapse.platform.llm.gateway import LlmGateway
 from synapse.platform.settings import Settings
 from synapse.platform.telemetry.errors import report_exception
 
-router = APIRouter()
+router = APIRouter(dependencies=[SIGNED_IN_LIMIT])
 log = structlog.get_logger("synapse.http")
 
 
@@ -198,7 +198,7 @@ async def post_topic(
     request: Request,
     background: BackgroundTasks,
     principal: CurrentSession,
-    _limit: Annotated[Limit, Depends(rate_limited("topics"))],
+    _limit: Annotated[Limit, Depends(rate_limited("topics", per_user=True))],
 ) -> TopicResolved:
     """Resolve a typed topic to a canonical concept, or list 2 to 4 meanings to choose from.
 
@@ -223,7 +223,7 @@ async def post_topic_sense(
     request: Request,
     background: BackgroundTasks,
     principal: CurrentSession,
-    _limit: Annotated[Limit, Depends(rate_limited("topics"))],
+    _limit: Annotated[Limit, Depends(rate_limited("topics", per_user=True))],
 ) -> TopicResolved:
     """Pick one of the meanings a topic offered. 403 `email_not_confirmed`, 404 for a topic that
     is not yours, 409 `topic_already_resolved` when it already has a meaning, 422 `invalid_sense`
@@ -243,7 +243,7 @@ async def post_topic_map_retry(
     request: Request,
     background: BackgroundTasks,
     principal: CurrentSession,
-    _limit: Annotated[Limit, Depends(rate_limited("topics"))],
+    _limit: Annotated[Limit, Depends(rate_limited("topics", per_user=True))],
 ) -> TopicResolved:
     """Ask again for the map of a resolved topic after `map.failed`. `map_status` says what
     happened: `started` (a new build is queued), `attached` (one is already running) or `cached`.

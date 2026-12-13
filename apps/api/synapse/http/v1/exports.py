@@ -10,12 +10,12 @@ from uuid import UUID
 
 import structlog
 from celery import Celery
-from fastapi import APIRouter, BackgroundTasks, Path, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Path, Request, Response
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from synapse.errors import NotFoundError
-from synapse.http.client import ClientIpHash
+from synapse.http.client import ClientIpHash, Limit, rate_limited
 from synapse.http.effects import effects
 from synapse.http.session import CurrentSession, csrf_header
 from synapse.memory import export as exports
@@ -82,6 +82,7 @@ async def _dispatch(app: Celery, export_id: UUID, headers: dict[str, str]) -> No
 async def request_export(
     request: Request,
     background: BackgroundTasks,
+    _limit: Annotated[Limit, Depends(rate_limited("export", per_user=True))],
     principal: CurrentSession,
     ip: ClientIpHash,
 ) -> ExportStatus:
@@ -103,7 +104,11 @@ async def request_export(
 
 
 @router.get("/exports/{export_id}", openapi_extra=effects("read"))
-async def get_export(export_id: ExportId, principal: CurrentSession) -> ExportStatus:
+async def get_export(
+    export_id: ExportId,
+    _limit: Annotated[Limit, Depends(rate_limited("read", per_user=True))],
+    principal: CurrentSession,
+) -> ExportStatus:
     """The status of one of the learner's archives. 404 when it is not theirs."""
     return _body(await exports.status(principal.uow, export_id))
 
@@ -118,6 +123,7 @@ async def get_export(export_id: ExportId, principal: CurrentSession) -> ExportSt
 async def download_export(
     export_id: ExportId,
     request: Request,
+    _limit: Annotated[Limit, Depends(rate_limited("read", per_user=True))],
     principal: CurrentSession,
     ip: ClientIpHash,
 ) -> Response:
@@ -133,7 +139,13 @@ async def download_export(
 
 
 @router.get("/exports/files/{key}", include_in_schema=False, openapi_extra=effects("read"))
-async def get_export_file(key: str, request: Request, expires: int, sig: str) -> FileResponse:
+async def get_export_file(
+    key: str,
+    request: Request,
+    expires: int,
+    sig: str,
+    _limit: Annotated[Limit, Depends(rate_limited("read"))],
+) -> FileResponse:
     """The archive behind a signed link (local store only). Without a valid signature and time,
     the answer is 404, the same as a missing file."""
     store = _store(request)

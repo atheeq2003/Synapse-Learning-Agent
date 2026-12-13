@@ -7,9 +7,10 @@ from uuid import UUID
 
 import structlog
 from celery import Celery
-from fastapi import APIRouter, BackgroundTasks, Path, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Path, Request
 from pydantic import BaseModel, Field, StringConstraints
 
+from synapse.http.client import SIGNED_IN_LIMIT, Limit, rate_limited
 from synapse.http.effects import effects
 from synapse.http.session import CurrentSession, csrf_header
 from synapse.memory import reset as resets
@@ -17,7 +18,7 @@ from synapse.platform.jobs import DEFAULT_QUEUE, RESET_TASK, send_async, trace_h
 from synapse.platform.telemetry.errors import report_exception
 
 log = structlog.get_logger("synapse.http")
-router = APIRouter()
+router = APIRouter(dependencies=[SIGNED_IN_LIMIT])
 
 ResetId = Annotated[UUID, Path()]
 
@@ -70,6 +71,7 @@ async def request_reset(
     body: ResetRequest,
     request: Request,
     background: BackgroundTasks,
+    _limit: Annotated[Limit, Depends(rate_limited("memory_reset", per_user=True))],
     principal: CurrentSession,
 ) -> ResetStatus:
     """Delete the learner's learning memory and keep the account: every concept state, the

@@ -11,13 +11,13 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Response
 from pydantic import BaseModel
 
-from synapse.http.client import ClientIpHash
+from synapse.http.client import SIGNED_IN_LIMIT, ClientIpHash
 from synapse.http.effects import effects
 from synapse.http.session import CurrentSession, csrf_header
 from synapse.memory import service as memory
 from synapse.memory.core.listing import DEFAULT_LIMIT, MAX_LIMIT, MAX_QUERY_CHARS
 
-router = APIRouter()
+router = APIRouter(dependencies=[SIGNED_IN_LIMIT])
 
 
 class MemoryTopic(BaseModel):

@@ -13,7 +13,7 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from pydantic import BaseModel, Field, StringConstraints
 
-from synapse.http.client import Limit, rate_limited
+from synapse.http.client import SIGNED_IN_LIMIT, Limit, rate_limited
 from synapse.http.effects import effects
 from synapse.http.session import CurrentSession, csrf_header
 from synapse.http.v1.verifications import _dispatch
@@ -22,7 +22,7 @@ from synapse.learning import quick_checks
 from synapse.platform.jobs import trace_headers
 from synapse.platform.settings import Settings
 
-router = APIRouter()
+router = APIRouter(dependencies=[SIGNED_IN_LIMIT])
 
 
 class QuickCheckStart(BaseModel):
@@ -111,7 +111,7 @@ async def post_quick_check(
     request: Request,
     background: BackgroundTasks,
     principal: CurrentSession,
-    _limit: Annotated[Limit, Depends(rate_limited("answers"))],
+    _limit: Annotated[Limit, Depends(rate_limited("answers", per_user=True))],
 ) -> QuickCheckOut:
     """Start a quick check on a concept. 403 `email_not_confirmed`, 404 for a concept that does
     not exist."""
@@ -163,7 +163,7 @@ async def post_quick_check_answer(
     body: QuickCheckAnswer,
     request: Request,
     principal: CurrentSession,
-    _limit: Annotated[Limit, Depends(rate_limited("answers"))],
+    _limit: Annotated[Limit, Depends(rate_limited("answers", per_user=True))],
 ) -> QuickCheckAnswerOut:
     """Answer one question of the check. A repeated answer returns the first result. 403
     `email_not_confirmed`, 404 for a check or question that is not yours, 409 `quick_check_closed`
