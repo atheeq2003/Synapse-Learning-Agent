@@ -66,6 +66,7 @@ const set = (state: Partial<MapState>, connection: Connection = "open", restart 
 
 beforeEach(() => {
   vi.resetAllMocks();
+  fake.instance.mockResolvedValue({ ok: false, code: "unavailable", retryAfter: null, status: 503 });
   window.localStorage.clear();
   fake.me.mockResolvedValue({ ok: true, data: { id: "1", email: "a@b.test", email_confirmed: true, created_at: "x" } });
   fake.probeOffer.mockResolvedValue({ ok: true, data: { status: "preparing", ready_concepts: 0, probe: null } });

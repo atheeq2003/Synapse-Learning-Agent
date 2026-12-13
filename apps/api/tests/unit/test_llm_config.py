@@ -105,3 +105,48 @@ def test_bad_files_stop_with_one_line(
 def test_missing_file_is_a_config_error(tmp_path: Path) -> None:
     with pytest.raises(LlmConfigError, match="cannot read it"):
         load_llm_config(tmp_path / "nope.yaml", tmp_path / "also-nope.yaml")
+
+
+REDUCED = (
+    "reduced: { provider: fixture, model: fixture-small, max_output_tokens: 40, "
+    "max_history_messages: 3 }\n"
+)
+
+
+def test_the_shipped_config_names_a_reduced_profile_on_a_cheaper_model() -> None:
+    config = load_llm_config(DEFAULT_ROLES_FILE, DEFAULT_PRICES_FILE)
+    assert config.reduced is not None
+    assert config.reduced.model == "claude-haiku-5-5"
+    assert (
+        config.price(config.reduced.model).output_per_mtok
+        < config.price(config.spec("large").model).output_per_mtok
+    )
+    assert config.reduced.max_output_tokens < 1024
+
+
+def test_a_config_without_a_reduced_profile_has_none(tmp_path: Path) -> None:
+    assert load_llm_config(*files(tmp_path)).reduced is None
+
+
+PRICED_SMALL = PRICES.replace(
+    "}\n", "}\n  fixture-small: { input_per_mtok: 0, output_per_mtok: 0 }\n"
+)
+
+
+def test_a_reduced_profile_is_read(tmp_path: Path) -> None:
+    config = load_llm_config(*files(tmp_path, ROLES + REDUCED, PRICED_SMALL))
+    assert config.reduced is not None
+    assert (config.reduced.provider, config.reduced.model) == ("fixture", "fixture-small")
+    assert config.reduced.max_output_tokens == 40
+    assert config.reduced.max_history_messages == 3
+
+
+def test_a_reduced_model_needs_a_price(tmp_path: Path) -> None:
+    with pytest.raises(LlmConfigError, match="no price for model fixture-small"):
+        load_llm_config(*files(tmp_path, ROLES + REDUCED))
+
+
+def test_a_reduced_profile_with_a_zero_ceiling_is_refused(tmp_path: Path) -> None:
+    bad = ROLES + REDUCED.replace("max_output_tokens: 40", "max_output_tokens: 0")
+    with pytest.raises(LlmConfigError, match=r"llm\.yaml"):
+        load_llm_config(*files(tmp_path, bad, PRICED_SMALL))

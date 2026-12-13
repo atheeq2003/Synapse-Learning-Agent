@@ -4,3 +4,12 @@
 roles:
   large: { provider: anthropic, model: claude-sonnet-5-5 }
   small: { provider: anthropic, model: claude-haiku-5-5 }
+
+# Reduced mode: a learner past their plan's soft cap (config/budgets.yaml) gets the `large` role on
+# this cheaper model. Answers are capped at `max_output_tokens`, and a caller's `messages` are cut
+# to the last `max_history_messages`. Remove this block and reduced mode is off for the instance.
+reduced:
+  provider: anthropic
+  model: claude-haiku-5-5
+  max_output_tokens: 400
+  max_history_messages: 4

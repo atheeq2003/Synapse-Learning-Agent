@@ -35,6 +35,10 @@ class BudgetPort(Protocol):
         """Hold the estimated cost, or raise a domain error (`budget_exceeded`) before any call."""
         ...
 
+    async def reduced(self, account_user_id: UUID) -> bool:
+        """Whether this account is past its plan's soft cap, so `large` calls use reduced mode."""
+        ...
+
     async def settle(self, reservation: Reservation, cost_micro_usd: int) -> None:
         """Record what the call cost and free the hold. Safe to repeat."""
         ...

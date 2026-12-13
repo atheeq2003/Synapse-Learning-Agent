@@ -67,3 +67,31 @@ def test_the_refusal_names_the_reset_date() -> None:
     assert "2027-01-01" in error.detail
     assert str(error) == error.detail
     assert BudgetExceededError.detail == "This month's budget is used up."
+
+
+def test_a_plan_has_no_soft_cap_unless_one_is_set(tmp_path: Path) -> None:
+    config = load_budget_config(write(tmp_path, GOOD))
+    assert config.soft_cap("free") is None
+
+
+def test_a_soft_cap_is_read_per_plan(tmp_path: Path) -> None:
+    text = GOOD.replace(
+        "free: { monthly_micro_usd: 500000 }",
+        "free: { monthly_micro_usd: 500000, soft_cap_micro_usd: 300000 }",
+    )
+    config = load_budget_config(write(tmp_path, text))
+    assert config.soft_cap("free") == 300_000
+    assert config.soft_cap("instance") is None
+
+
+def test_a_soft_cap_at_or_above_the_limit_is_refused(tmp_path: Path) -> None:
+    text = GOOD.replace(
+        "free: { monthly_micro_usd: 500000 }",
+        "free: { monthly_micro_usd: 500000, soft_cap_micro_usd: 500000 }",
+    )
+    with pytest.raises(BudgetConfigError, match="soft_cap_micro_usd must be below"):
+        load_budget_config(write(tmp_path, text))
+
+
+def test_the_shipped_file_has_no_soft_cap_on_free() -> None:
+    assert load_budget_config().soft_cap("free") is None

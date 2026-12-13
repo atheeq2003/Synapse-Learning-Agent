@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { dollars, resetText, usageLine } from "@/lib/usage";
+import { dollars, reducedNote, resetText, usageLine } from "@/lib/usage";
 
 describe("usage wording", () => {
   test("money in cents; spend rounds up, the limit to the nearest cent", () => {
@@ -20,5 +20,9 @@ describe("usage wording", () => {
     expect(
       usageLine({ used_micro_usd: 310_000, limit_micro_usd: 500_000, resets_on: "2027-01-01" }),
     ).toBe("$0.31 of $0.50 used · resets 1 Jan");
+  });
+
+  test("reduced mode names the day it lasts until", () => {
+    expect(reducedNote("2027-01-01")).toBe("Shorter answers on a smaller model until 1 Jan.");
   });
 });

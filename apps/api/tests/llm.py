@@ -148,6 +148,12 @@ class FakeBudget:
     events: list[tuple[str, int | None]] = field(default_factory=list)
     refuse: Exception | None = None
     accounts: list[object] = field(default_factory=list)
+    is_reduced: bool = False  # what `reduced` answers for every account
+    reduced_asked: list[object] = field(default_factory=list)
+
+    async def reduced(self, account_user_id: object) -> bool:
+        self.reduced_asked.append(account_user_id)
+        return self.is_reduced
 
     async def reserve(self, account_user_id: object, estimate: object) -> Reservation:
         if self.refuse is not None:

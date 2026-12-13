@@ -114,6 +114,12 @@ def next_day(day: date) -> datetime:
     return datetime(day.year, day.month, day.day, tzinfo=UTC) + timedelta(days=1)
 
 
+def past_soft_cap(*, used: int, soft_cap: int | None) -> bool:
+    """Reduced mode is on once the month's spend (settled plus held) reaches the plan's soft cap.
+    A plan with no soft cap never enters it."""
+    return soft_cap is not None and used >= soft_cap
+
+
 def breaker_open(*, settled: int, reserved: int, limit: int) -> bool:
     """The breaker is open once the day's reserved plus settled total reaches the limit. The call
     that crosses it was allowed, and a call settles at its actual cost, so spend can pass the limit

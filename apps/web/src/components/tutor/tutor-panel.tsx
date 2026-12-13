@@ -1,13 +1,14 @@
 "use client";
 
 import { ArrowLeft, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { RefreshOffer } from "@/components/refresh/refresh-offer";
 import { ScoreExplainer } from "@/components/score/score-explainer";
 import { StateChip } from "@/components/states/state-chip";
 import { Composer } from "@/components/tutor/composer";
 import { Message } from "@/components/tutor/message";
+import { ReducedModeNote } from "@/components/tutor/reduced-mode-note";
 import { Button } from "@/components/ui/button";
 import { useOnline } from "@/hooks/use-online";
 import type { ConceptState } from "@/lib/states";
@@ -64,6 +65,9 @@ export function TutorPanel({
   const [anchor, setAnchor] = useState<AnchorView | null>(null);
   const shown = anchor !== null && anchor.fromConceptId === conceptId ? anchor : null;
   const headerName = shown?.name ?? name;
+  // Each finished reply makes the header read the usage again (a reply can pass the soft cap).
+  const [replies, setReplies] = useState(0);
+  const replyDone = useCallback(() => setReplies((count) => count + 1), []);
 
   // Focus moves in when the panel opens. Picking another node swaps the thread, not the focus.
   // The explainer, when the panel opens with it, has already taken focus: leave it there.
@@ -102,6 +106,7 @@ export function TutorPanel({
               in {shown.topicName}
             </p>
           )}
+          <ReducedModeNote refreshKey={replies} />
         </div>
         {state !== undefined && shown === null && (
           <StateChip
@@ -168,6 +173,7 @@ export function TutorPanel({
           onOpenRelate={(relate) =>
             setAnchor({ ...relate, fromConceptId: conceptId, name: relate.conceptName })
           }
+          onReplyDone={replyDone}
         />
       </div>
     </aside>
@@ -181,6 +187,7 @@ function TutorThread({
   highlight,
   draft,
   onOpenRelate,
+  onReplyDone,
 }: {
   conceptId: string;
   name: string;
@@ -189,11 +196,18 @@ function TutorThread({
   highlight: boolean;
   draft: TutorDraft | null;
   onOpenRelate: (relate: TutorRelate) => void;
+  /** Called when a reply stops streaming (or fails). */
+  onReplyDone: () => void;
 }) {
   const thread = useThread(conceptId, name);
   const online = useOnline();
   const scroller = useRef<HTMLDivElement>(null);
   const last = thread.messages.at(-1);
+  const wasBusy = useRef(thread.busy);
+  useEffect(() => {
+    if (wasBusy.current && !thread.busy) onReplyDone();
+    wasBusy.current = thread.busy;
+  }, [thread.busy, onReplyDone]);
 
   // Follow the reply while it streams.
   useEffect(() => {

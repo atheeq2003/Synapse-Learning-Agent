@@ -1,6 +1,9 @@
 # Monthly LLM spend per account, in whole micro-USD (1_000_000 = $1). Read at startup; a mistake
 # stops the API with one line naming it. Budgets apply only when the instance runs them
 # (hosted by default; FEATURE_BUDGETS overrides).
+# `soft_cap_micro_usd` (optional, below the limit) is the spend past which a plan's `large` calls run
+# in reduced mode (a smaller model, shorter answers) instead of stopping. Free has none: its limit is
+# the only stop. A paid plan with a soft cap would be added here.
 plans:
   free: { monthly_micro_usd: 500000 }
   # Charged for shared content (maps, question banks) that belongs to no user.

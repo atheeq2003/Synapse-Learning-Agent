@@ -139,3 +139,19 @@ def test_the_utc_day_boundary() -> None:
     assert rules.day_start(datetime(2026, 12, 4, 3, 0, tzinfo=plus_five)) == date(2026, 12, 3)
     assert rules.next_day(date(2026, 12, 31)) == datetime(2027, 1, 1, tzinfo=UTC)
     assert rules.next_day(date(2028, 2, 28)) == datetime(2028, 2, 29, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("used", "soft_cap", "expected"),
+    [
+        (0, None, False),  # no soft cap: never reduced
+        (10**12, None, False),
+        (299_999, 300_000, False),
+        (300_000, 300_000, True),  # reaching the cap enters reduced mode
+        (400_000, 300_000, True),
+    ],
+)
+def test_reduced_mode_starts_at_the_soft_cap(
+    used: int, soft_cap: int | None, expected: bool
+) -> None:
+    assert rules.past_soft_cap(used=used, soft_cap=soft_cap) is expected
