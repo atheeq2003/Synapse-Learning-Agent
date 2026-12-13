@@ -3579,6 +3579,11 @@
             ],
             "title": "Limit Micro Usd"
           },
+          "reduced": {
+            "default": false,
+            "title": "Reduced",
+            "type": "boolean"
+          },
           "resets_on": {
             "format": "date",
             "title": "Resets On",

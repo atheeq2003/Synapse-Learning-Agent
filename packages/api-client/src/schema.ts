@@ -3060,6 +3060,11 @@ export interface components {
             /** Limit Micro Usd */
             limit_micro_usd: number | null;
             /**
+             * Reduced
+             * @default false
+             */
+            reduced: boolean;
+            /**
              * Resets On
              * Format: date
              */
