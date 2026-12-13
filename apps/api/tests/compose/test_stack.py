@@ -216,7 +216,8 @@ class Browser:
         self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
 
     def _csrf(self) -> str:
-        return next(cookie.value or "" for cookie in self.jar if cookie.name == CSRF_COOKIE)
+        # No cookie means signed out (deleting an account clears it): send an empty token.
+        return next((c.value or "" for c in self.jar if c.name == CSRF_COOKIE), "")
 
     def json(self, method: str, path: str, payload: dict[str, Any] | None = None) -> Any:
         headers: dict[str, str] = {}

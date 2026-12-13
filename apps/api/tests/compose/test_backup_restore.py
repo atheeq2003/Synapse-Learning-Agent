@@ -34,7 +34,8 @@ TOMBSTONE_WAIT_SECONDS = 300
 ALICE = "backup-alice@example.com"
 BOB = "backup-bob@example.com"
 PASSWORD = "backup-restore-password-1"
-USERS_BY_EMAIL = "SELECT count(*) FROM users WHERE email = :'email'"
+# Only the constants above go in: psql does not substitute variables in a `-c` query.
+USERS_BY_EMAIL = "SELECT count(*) FROM users WHERE email = '{}'"
 
 pytestmark = pytest.mark.skipif(
     not LIVE, reason="set SYNAPSE_COMPOSE_TEST=1 with a running Docker engine"
@@ -65,9 +66,8 @@ def backup(project: str, env_file: Path, folder: Path) -> tuple[Path, Path]:
     return Path(words[2]), Path(words[4])
 
 
-def sql(project: str, env_file: Path, query: str, **variables: str) -> str:
-    """One query against the stack's database; `:'name'` in the query takes a variable's value."""
-    extra = [item for name, value in variables.items() for item in ("-v", f"{name}={value}")]
+def sql(project: str, env_file: Path, query: str) -> str:
+    """One query against the stack's database."""
     result = compose(
         project,
         env_file,
@@ -80,7 +80,6 @@ def sql(project: str, env_file: Path, query: str, **variables: str) -> str:
         "-d",
         "synapse",
         "-At",
-        *extra,
         "-c",
         query,
     )
@@ -132,7 +131,7 @@ def test_restore_brings_data_back_and_deletes_again_accounts_deleted_since(
         while sql(project, env_file, "SELECT count(*) FROM deletion_tombstones") == "0":
             assert time.monotonic() < deadline, "the deletion job did not finish"
             time.sleep(5)
-        assert sql(project, env_file, USERS_BY_EMAIL, email=BOB) == "0"
+        assert sql(project, env_file, USERS_BY_EMAIL.format(BOB)) == "0"
 
         # The newest tombstone list is taken after the deletion, from the running stack.
         _, tombstones = backup(project, env_file, folder)
@@ -143,7 +142,7 @@ def test_restore_brings_data_back_and_deletes_again_accounts_deleted_since(
         )
 
         # Bob's account came back with the dump and was deleted again by the tombstone list.
-        assert sql(project, env_file, USERS_BY_EMAIL, email=BOB) == "0"
+        assert sql(project, env_file, USERS_BY_EMAIL.format(BOB)) == "0"
         assert (
             status_of(bob, "POST", "/v1/auth/sign-in", {"email": BOB, "password": PASSWORD}) == 401
         )
@@ -159,7 +158,7 @@ def test_restore_brings_data_back_and_deletes_again_accounts_deleted_since(
         )
 
         # Alice's account is intact and signs in again.
-        assert sql(project, env_file, USERS_BY_EMAIL, email=ALICE) == "1"
+        assert sql(project, env_file, USERS_BY_EMAIL.format(ALICE)) == "1"
         alice.json("POST", "/v1/auth/sign-in", {"email": ALICE, "password": PASSWORD})
         assert alice.json("GET", "/v1/me")["email"] == ALICE
 
