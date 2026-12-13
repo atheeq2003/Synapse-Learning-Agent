@@ -1,6 +1,7 @@
 import shutil
 import subprocess
 import sysconfig
+from pathlib import Path
 
 import pytest
 from sqlalchemy.exc import DBAPIError
@@ -277,3 +278,130 @@ def test_config_check_names_a_missing_setting(
     captured = capsys.readouterr()
     assert "USER_REF_SECRET" in captured.err
     assert "canary" not in captured.err + captured.out
+
+
+def test_reset_password_and_reapply_are_in_the_parser() -> None:
+    from synapse.cli.main import _parser
+
+    parser = _parser()
+    reset = parser.parse_args(["users", "reset-password", "--email", "a@example.com"])
+    assert (reset.group, reset.action, reset.email) == ("users", "reset-password", "a@example.com")
+    reapply = parser.parse_args(["maint", "reapply-deletions", "--tombstones", "-"])
+    assert (reapply.group, reapply.action, reapply.tombstones) == (
+        "maint",
+        "reapply-deletions",
+        "-",
+    )
+
+
+@pytest.mark.parametrize("argv", [["users", "reset-password"], ["maint", "reapply-deletions"]])
+def test_new_commands_name_their_required_argument(
+    argv: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit):
+        main(argv)
+    assert "required" in capsys.readouterr().err
+
+
+class FakeInput:
+    """Stands in for standard input: a terminal or a pipe, with a line of text."""
+
+    def __init__(self, text: str, *, tty: bool) -> None:
+        self._text = text
+        self._tty = tty
+
+    def isatty(self) -> bool:
+        return self._tty
+
+    def readline(self) -> str:
+        return self._text
+
+
+def test_password_is_read_without_echo_from_a_terminal() -> None:
+    from synapse.cli.accounts import read_new_password
+
+    asked: list[str] = []
+
+    def prompt(text: str) -> str:
+        asked.append(text)
+        return "typed-at-the-terminal"
+
+    password = read_new_password(FakeInput("ignored", tty=True), prompt=prompt)
+    assert password == "typed-at-the-terminal"
+    assert len(asked) == 1 and "New password" in asked[0]
+
+
+def test_password_is_the_first_line_of_a_pipe() -> None:
+    from synapse.cli.accounts import read_new_password
+
+    def no_prompt(text: str) -> str:  # pragma: no cover - a pipe never prompts
+        raise AssertionError("a pipe must not prompt")
+
+    password = read_new_password(FakeInput("piped-password-1\r\n", tty=False), prompt=no_prompt)
+    assert password == "piped-password-1"
+
+
+def test_reset_refuses_a_short_password_before_touching_the_database(
+    env: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from synapse.cli.accounts import reset_password
+
+    env.setenv("MIGRATE_DATABASE_URL", MIGRATE)
+    assert reset_password("a@example.com", password="too-short") == 1  # noqa: S106
+    captured = capsys.readouterr()
+    assert "12 to 128 characters" in captured.err
+    assert "too-short" not in captured.err + captured.out
+
+
+def test_reapply_refuses_a_bad_list_and_names_the_line(
+    env: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from synapse.cli.accounts import reapply_deletions
+
+    assert reapply_deletions("nope\n") == 1
+    captured = capsys.readouterr()
+    assert captured.err.strip() == "line 1 is not a user reference"
+    assert "nope" not in captured.err
+
+
+def test_reapply_reads_the_tombstone_file_it_is_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from synapse.cli import accounts
+
+    listing = tmp_path / "tombstones.txt"
+    listing.write_text(f"{'a' * 64}\n", encoding="utf-8")
+    passed: list[str] = []
+
+    def fake(text: str) -> int:
+        passed.append(text)
+        return 0
+
+    monkeypatch.setattr(accounts, "reapply_deletions", fake)
+    assert main(["maint", "reapply-deletions", "--tombstones", str(listing)]) == 0
+    assert passed == [f"{'a' * 64}\n"]
+
+
+def test_an_unreadable_tombstone_file_is_named_and_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    missing = tmp_path / "missing.txt"
+    assert main(["maint", "reapply-deletions", "--tombstones", str(missing)]) == 1
+    assert "Cannot read the tombstone list" in capsys.readouterr().err
+
+
+def test_users_reset_password_reads_the_password_and_passes_the_email(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from synapse.cli import accounts
+
+    calls: list[tuple[str, str]] = []
+
+    def fake_reset(email: str, *, password: str) -> int:
+        calls.append((email, password))
+        return 0
+
+    monkeypatch.setattr(accounts, "read_new_password", lambda stdin: "piped-password-1")
+    monkeypatch.setattr(accounts, "reset_password", fake_reset)
+    assert main(["users", "reset-password", "--email", "a@example.com"]) == 0
+    assert calls == [("a@example.com", "piped-password-1")]

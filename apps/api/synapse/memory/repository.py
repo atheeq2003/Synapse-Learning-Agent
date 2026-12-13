@@ -35,6 +35,9 @@ _INSERT_TOMBSTONE: Final = text(
     """
 )
 _HAS_TOMBSTONE: Final = text("SELECT 1 FROM deletion_tombstones WHERE user_ref = :user_ref")
+# Read by the restore step under the migrate role (no row-level security): the tombstones the
+# restored database holds.
+_RECORDED_TOMBSTONES: Final = text("SELECT user_ref FROM deletion_tombstones")
 _PENDING: Final = text(
     """
     SELECT user_id FROM pending_deletions WHERE deletion_requested_at < :cutoff
@@ -149,6 +152,11 @@ async def insert_tombstone(
 
 async def has_tombstone(session: AsyncSession, user_ref: str) -> bool:
     return await session.scalar(_HAS_TOMBSTONE, {"user_ref": user_ref}) is not None
+
+
+async def recorded_tombstones(session: AsyncSession) -> set[str]:
+    """Every tombstone the database holds. Only for the restore step, as above."""
+    return {row[0] for row in await session.execute(_RECORDED_TOMBSTONES)}
 
 
 async def pending_ids(session: AsyncSession, cutoff: datetime, limit: int) -> list[UUID]:

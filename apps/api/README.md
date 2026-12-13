@@ -239,5 +239,6 @@ message again for an account still `deleting` 15 minutes after the request.
 A new table with `user_id` or `owner_user_id` needs an entry in `synapse/memory/core/registry.py`
 (delete order before the tables it points at) and `GRANT SELECT, DELETE` to `synapse_maint` in its
 migration; `tests/integration/test_account_deletion.py` fails otherwise. To delete accounts again
-after restoring a backup, compare `user_ref(user_id)` of the restored users with
-`deletion_tombstones` (a restore command is not built yet).
+after restoring a backup, `synapse maint reapply-deletions --tombstones FILE` deletes again every
+restored account whose `user_ref` is on the list or in the restored `deletion_tombstones`. The
+restore script (`infra/compose/restore.sh`) runs it; see [self-hosting](../../docs/self-hosting.md).

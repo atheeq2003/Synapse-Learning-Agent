@@ -3,8 +3,14 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      previous_image:
+        description: "API image of the previous release to upgrade from (empty: the 0.4.0 release)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -124,6 +130,65 @@ jobs:
       - name: Remove the guard
         if: always()
         run: sudo bash infra/compose/ci/egress-guard.sh remove
+
+  backup-restore:
+    # Back up the compose stack, restore the backup and check the data comes back, and that the
+    # tombstone list deletes again the accounts a restore brings back (scripts in infra/compose).
+    # Runs on every change and on each release.
+    name: backup-restore
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv sync --locked
+        working-directory: apps/api
+      - name: Back up the stack, restore it, and delete again the accounts deleted since
+        working-directory: apps/api
+        env:
+          SYNAPSE_COMPOSE_TEST: "1"
+          SYNAPSE_COMPOSE_LOG_DIR: ${{ runner.temp }}/compose-logs
+        run: uv run pytest tests/compose/test_backup_restore.py
+      - name: Show the stack's logs when the job fails
+        if: failure()
+        run: cat "$RUNNER_TEMP/compose-logs/stack.log" || echo "no stack logs were kept"
+
+  upgrade:
+    # Upgrade a live compose stack from the previous release's API image to this checkout, with
+    # no manual step, and check the account made on the old release still signs in. Runs on a
+    # release tag or by hand. The first real run is from 0.5.0 to 1.0.0; until then the default
+    # previous image is the 0.4.0 release.
+    name: upgrade
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv sync --locked
+        working-directory: apps/api
+      - name: Pull the previous release's API image
+        env:
+          PREVIOUS_IMAGE_INPUT: ${{ inputs.previous_image }}
+        run: |
+          image="$PREVIOUS_IMAGE_INPUT"
+          if [ -z "$image" ]; then
+            # Image references must be lower case, whatever case the owner's name is in.
+            owner=$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
+            image="ghcr.io/$owner/synapse-api:0.4.0"
+          fi
+          docker pull "$image"
+          echo "PREVIOUS_IMAGE=$image" >> "$GITHUB_ENV"
+      - name: Upgrade the stack in place and check the data survives
+        working-directory: apps/api
+        env:
+          SYNAPSE_COMPOSE_TEST: "1"
+          SYNAPSE_UPGRADE_PREVIOUS_IMAGE: ${{ env.PREVIOUS_IMAGE }}
+          SYNAPSE_COMPOSE_LOG_DIR: ${{ runner.temp }}/compose-logs
+        run: uv run pytest tests/compose/test_upgrade.py
+      - name: Show the stack's logs when the upgrade fails
+        if: failure()
+        run: cat "$RUNNER_TEMP/compose-logs/stack.log" || echo "no stack logs were kept"
 
   api-test:
     name: api-test

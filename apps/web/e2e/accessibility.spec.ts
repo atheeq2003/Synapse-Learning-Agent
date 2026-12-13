@@ -298,17 +298,17 @@ test("at 900 px the tutor panel overlays the right 60% of the map, which stays v
     JSON.stringify({ panel, map }),
   ).toBeLessThanOrEqual(2);
   await expect(page.getByTestId("map-canvas")).toBeVisible();
-  const dimmed = await page
-    .getByTestId("map-canvas")
-    .evaluate((el: Element) => {
+  const mapOpacity = () =>
+    page.getByTestId("map-canvas").evaluate((el: Element) => {
       let opacity = 1;
       for (let node: Element | null = el; node; node = node.parentElement) {
         opacity *= Number(getComputedStyle(node).opacity);
       }
       return opacity;
     });
-  expect(dimmed).toBeLessThan(0.6);
-  expect(dimmed).toBeGreaterThan(0.2);
+  // The dimming fades in, so wait for it to settle before judging how dim the map is.
+  await expect.poll(mapOpacity).toBeLessThan(0.6);
+  expect(await mapOpacity()).toBeGreaterThan(0.2);
 });
 
 test("below 768 px the map opens as a list and the tutor is full screen", async ({

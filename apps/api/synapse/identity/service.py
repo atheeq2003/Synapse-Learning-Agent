@@ -14,6 +14,7 @@ from uuid import UUID
 
 import structlog
 from opentelemetry import trace
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from synapse.audit import service as audit
 from synapse.audit.service import Actor, EventType, Result
@@ -201,6 +202,37 @@ async def reset_password(
         await _audit(uow, EventType.PASSWORD_CHANGED, now, ip_hash)
         if revoked:
             await _audit(uow, EventType.SESSION_REVOKED, now, ip_hash)
+
+
+async def reset_password_by_operator(uow: UnitOfWork, *, new_password: str, now: datetime) -> None:
+    """Set a new password for the account `uow` is scoped to, from the operator's command line
+    (for an instance with no email, where the owner cannot get a reset link).
+
+    Every session of the account is signed out, and the action is audited as an operator action,
+    which names no user and no email. The caller commits.
+    """
+    if not passwords_policy.is_allowed(new_password):
+        raise ValueError("reset_password_by_operator needs a password within the length bounds")
+    with tracer.start_as_current_span("identity.reset_password_by_operator"):
+        password_hash = await hash_password(new_password)
+        await repository.set_password(uow.session, uow.scope.user_id, password_hash, now)
+        revoked = await repository.revoke_user_sessions(uow.session, uow.scope.user_id, now)
+        log.info("password_reset_by_operator")
+        log.info("session_revoked", reason="password_reset_by_operator", count=revoked)
+        await audit.record(
+            uow,
+            EventType.PASSWORD_RESET_BY_OPERATOR,
+            Actor.operator(),
+            Result.SUCCESS,
+            None,
+            now=now,
+        )
+
+
+async def all_account_ids(session: AsyncSession) -> list[UUID]:
+    """Every account id, for the restore step's re-deletion (the migrate role's session, which
+    sees every account). Nothing else reads the whole table."""
+    return await repository.all_user_ids(session)
 
 
 async def require_confirmed_email(uow: UnitOfWork, *, flags: InstanceFlags) -> None:
