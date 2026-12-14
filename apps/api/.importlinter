@@ -117,6 +117,7 @@ source_modules =
     synapse.tutor
     synapse.memory
     synapse.budget
+    synapse.agents
 forbidden_modules =
     synapse.http
     synapse.cli
@@ -263,8 +264,65 @@ source_modules =
     synapse.tutor
     synapse.memory
     synapse.budget
+    synapse.agents
     synapse.http
     synapse.worker
 forbidden_modules =
     synapse.platform.llm.adapters
 allow_indirect_imports = True
+
+[importlinter:contract:agents-only-through-service]
+name = agents use other modules only through their service
+type = forbidden
+source_modules =
+    synapse.agents
+forbidden_modules =
+    synapse.identity
+    synapse.audit
+    synapse.graph
+    synapse.learning
+    synapse.tutor
+    synapse.memory
+    synapse.budget
+ignore_imports =
+    synapse.agents.** -> synapse.identity.service
+    synapse.agents.** -> synapse.identity
+    synapse.agents.** -> synapse.audit.service
+    synapse.agents.** -> synapse.audit
+    synapse.agents.** -> synapse.graph.service
+    synapse.agents.** -> synapse.graph
+    synapse.agents.** -> synapse.learning.service
+    synapse.agents.** -> synapse.learning
+    synapse.agents.** -> synapse.tutor.service
+    synapse.agents.** -> synapse.tutor
+    synapse.agents.** -> synapse.memory.service
+    synapse.agents.** -> synapse.memory
+    synapse.agents.** -> synapse.budget.service
+    synapse.agents.** -> synapse.budget
+unmatched_ignore_imports_alerting = none
+
+[importlinter:contract:agents-only-from-the-edge]
+name = no module imports agents except http and the worker
+type = forbidden
+source_modules =
+    synapse.**
+forbidden_modules =
+    synapse.agents
+ignore_imports =
+    synapse.http.** -> synapse.agents.**
+    synapse.worker.** -> synapse.agents.**
+    synapse.agents.** -> synapse.agents.**
+unmatched_ignore_imports_alerting = none
+
+[importlinter:contract:tool-steps-only-in-agents]
+name = only agents may use the tool-step vocabulary
+type = forbidden
+source_modules =
+    synapse.**
+forbidden_modules =
+    synapse.platform.llm.steps
+ignore_imports =
+    synapse.agents.** -> synapse.platform.llm.steps
+    synapse.platform.llm.gateway -> synapse.platform.llm.steps
+    synapse.platform.llm.adapters.* -> synapse.platform.llm.steps
+unmatched_ignore_imports_alerting = none
