@@ -31,7 +31,8 @@ from opentelemetry.trace import StatusCode
 from pydantic import BaseModel, SecretStr, ValidationError
 
 from synapse.platform.llm.adapters.anthropic import AnthropicAdapter
-from synapse.platform.llm.adapters.base import Adapter, Chunk, LlmRequest, Message, Usage
+from synapse.platform.llm.adapters.base import Adapter, Chunk, LlmRequest, Usage
+from synapse.platform.llm.adapters.base import Message as Message  # re-exported for agents
 from synapse.platform.llm.adapters.fixture import FixtureAdapter
 from synapse.platform.llm.budget import INSTANCE_ACCOUNT, BudgetPort, CallEstimate, Reservation
 from synapse.platform.llm.config import (
