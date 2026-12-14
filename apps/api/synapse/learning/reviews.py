@@ -105,6 +105,17 @@ async def summary(uow: UnitOfWork, *, now: datetime) -> Summary:
         return Summary(due, _next_due(cards, now))
 
 
+async def due_concepts(uow: UnitOfWork, *, now: datetime, limit: int) -> list[UUID]:
+    """The concepts whose review is due now, most overdue first, at most `limit` (read only)."""
+    with tracer.start_as_current_span("learning.due_concepts"):
+        await identity.require_active(uow)
+        cards = await _current_cards(uow)
+        due = sorted(
+            (card.due_at, concept_id) for concept_id, card in cards.items() if card.due_at <= now
+        )
+        return [concept_id for _, concept_id in due[:limit]]
+
+
 async def session(uow: UnitOfWork, *, now: datetime, capacity: Capacity) -> Session:
     """The session now: the most overdue due reviews that have a question to serve, at most the
     cap. Each item holds one checked question, chosen so it is not the question of the last
