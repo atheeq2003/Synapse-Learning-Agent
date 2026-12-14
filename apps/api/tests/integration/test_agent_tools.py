@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import math
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any
@@ -43,7 +44,16 @@ def vector() -> str:
     return "[" + ",".join("1.0" if i == 1 else "0.0" for i in range(EMBEDDING_DIM)) + "]"
 
 
-def concept(api: Api, name: str) -> UUID:
+def direction() -> str:
+    """A fresh unit vector. Concepts sharing it are each other's nearest neighbours, and no other
+    concept of the shared database is close to it, so the nearest-neighbour limit keeps them."""
+    seed = uuid4().int % 1_000_003 + 1
+    values = [math.sin(seed * (i + 1)) for i in range(EMBEDDING_DIM)]
+    norm = math.sqrt(sum(v * v for v in values))
+    return "[" + ",".join(repr(v / norm) for v in values) + "]"
+
+
+def concept(api: Api, name: str, embedding: str | None = None) -> UUID:
     concept_id = uuid4()
     api.owner(
         "INSERT INTO concepts (id, name, description, embedding, created_at)"
@@ -51,7 +61,7 @@ def concept(api: Api, name: str) -> UUID:
         id=concept_id,
         n=unique(name),
         d=f"About {name}",
-        v=vector(),
+        v=embedding or vector(),
     )
     return concept_id
 
@@ -235,9 +245,10 @@ def test_relate_candidates_are_built_from_the_callers_own_learned_concepts(
     stack: Stack, api: Api
 ) -> None:
     a, b = Harness(api).user(confirm=True), Harness(api).user(confirm=True)
-    target = concept(api, "Relate target for two")
+    near = direction()
+    target = concept(api, "Relate target for two", near)
     for seq in range(1, 4):  # three Learned concepts, each with a tutor reply: the offer's minimum
-        known = concept(api, f"Relate known {seq}")
+        known = concept(api, f"Relate known {seq}", near)
         learned(api, a, known, seq=seq)
         reply_on(api, a, known)
     mine = run_tool(stack, a, "find_relate_candidates", {"concept_id": str(target)})
