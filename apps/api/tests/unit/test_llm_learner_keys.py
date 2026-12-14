@@ -10,7 +10,13 @@ import pytest
 from pydantic import SecretStr
 
 from synapse.errors import DomainError
-from synapse.platform.llm.adapters.base import Chunk, Completion, LlmRequest, Usage
+from synapse.platform.llm.adapters.base import (
+    Chunk,
+    Completion,
+    LlmRequest,
+    StepCompletion,
+    Usage,
+)
 from synapse.platform.llm.config import LlmConfig, Price, RoleSpec
 from synapse.platform.llm.errors import LlmKeyError, LlmProviderError
 from synapse.platform.llm.gateway import LlmGateway
@@ -43,6 +49,11 @@ class ProviderStub:
         if self.error is not None:
             raise self.error
         return Completion(REPLY, Usage(3, 2))
+
+    tool_use = False
+
+    async def complete_step(self, request: LlmRequest) -> StepCompletion:  # pragma: no cover
+        raise NotImplementedError
 
     async def stream(self, request: LlmRequest) -> AsyncGenerator[Chunk]:  # pragma: no cover
         yield Chunk(text=REPLY)

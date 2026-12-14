@@ -24,6 +24,8 @@ class RoleSpec(BaseModel):
 
     provider: Provider
     model: str = Field(min_length=1)
+    # Whether this model can make tool calls (a tool step). A model set to false is refused one.
+    tool_use: bool = True
 
 
 class ReducedProfile(RoleSpec):

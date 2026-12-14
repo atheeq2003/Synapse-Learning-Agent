@@ -16,6 +16,7 @@ from synapse.platform.llm.adapters.base import (
     Completion,
     LlmRequest,
     Message,
+    StepCompletion,
     Usage,
 )
 from synapse.platform.llm.config import LlmConfig, Price, ReducedProfile, RoleSpec
@@ -48,6 +49,11 @@ class Recording:
     async def complete(self, request: LlmRequest) -> Completion:
         self.requests.append(request)
         return Completion("ok", Usage(input_tokens=3, output_tokens=2))
+
+    tool_use = False
+
+    async def complete_step(self, request: LlmRequest) -> StepCompletion:  # pragma: no cover
+        raise NotImplementedError
 
     def stream(self, request: LlmRequest) -> AsyncGenerator[Chunk]:  # pragma: no cover
         raise NotImplementedError

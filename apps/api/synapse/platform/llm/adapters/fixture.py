@@ -10,17 +10,47 @@ A reply is looked up by prompt id, in this order:
 """
 
 import json
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from synapse.platform.llm.adapters.base import Chunk, Completion, LlmRequest, Usage
+from synapse.platform.llm.adapters.base import Chunk, Completion, LlmRequest, StepCompletion, Usage
 from synapse.platform.llm.errors import LlmProviderError
+from synapse.platform.llm.steps import FinalAnswer, StepOutcome, ToolCall, outcome_text
 
 CHUNK_SIZE = 16
 CHARS_PER_TOKEN = 4
+
+
+class RecordedStep(BaseModel):
+    """One step of a recorded tool sequence: a tool call (`tool` and `arguments`) or an answer."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    tool: str | None = None
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    answer: str | None = None
+
+    @model_validator(mode="after")
+    def _one_kind(self) -> "RecordedStep":
+        if (self.tool is None) == (self.answer is None):
+            raise ValueError("a recorded step is a tool call or an answer, not both")
+        return self
+
+    def outcome(self) -> StepOutcome:
+        if self.tool is not None:
+            return ToolCall(self.tool, dict(self.arguments))
+        return FinalAnswer(self.answer or "")
+
+
+class RecordedSteps(BaseModel):
+    """A `<prompt id>.steps.json` recording: the steps a tool sequence replays, in order."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    steps: list[RecordedStep] = Field(min_length=1)
 
 
 class KeyedReplies(BaseModel):
@@ -44,13 +74,28 @@ class KeyedReplies(BaseModel):
 
 
 class FixtureAdapter:
-    """Answers each prompt id with a stored text, from a mapping and/or files in a directory."""
+    """Answers each prompt id with a stored text, from a mapping and/or files in a directory.
+
+    A tool step replays a recorded sequence: each step call on a prompt id takes the next step of
+    that prompt's sequence (`steps` mapping, else `<prompt id>.steps.json`). The position is kept
+    by this adapter instance, so a new instance replays from the first step. A sequence that runs
+    out is a `fixture_missing` failure.
+    """
+
+    tool_use = True
 
     def __init__(
-        self, responses: Mapping[str, str] | None = None, directory: Path | None = None
+        self,
+        responses: Mapping[str, str] | None = None,
+        directory: Path | None = None,
+        steps: Mapping[str, Sequence[StepOutcome]] | None = None,
     ) -> None:
         self._responses = dict(responses or {})
         self._directory = directory
+        self._steps: dict[str, tuple[StepOutcome, ...]] = {
+            prompt_id: tuple(sequence) for prompt_id, sequence in (steps or {}).items()
+        }
+        self._positions: dict[str, int] = {}
 
     def _text_for(self, prompt_id: str) -> str:
         if prompt_id in self._responses:
@@ -80,9 +125,36 @@ class FixtureAdapter:
         sent = len(request.system or "") + sum(len(m.content) for m in request.messages)
         return Usage(_tokens(sent), _tokens(len(text)))
 
+    def _recorded_steps(self, prompt_id: str) -> tuple[StepOutcome, ...] | None:
+        if self._directory is None:
+            return None
+        path = self._directory / f"{prompt_id}.steps.json"
+        if not path.is_file():
+            return None
+        recorded = RecordedSteps.model_validate_json(path.read_text(encoding="utf-8"))
+        return tuple(step.outcome() for step in recorded.steps)
+
+    def _next_step(self, prompt_id: str) -> StepOutcome:
+        queue = self._steps.get(prompt_id)
+        if queue is None:
+            queue = self._recorded_steps(prompt_id)
+            if queue is None:
+                raise LlmProviderError("fixture_missing")
+            self._steps[prompt_id] = queue
+        position = self._positions.get(prompt_id, 0)
+        if position >= len(queue):
+            raise LlmProviderError("fixture_missing")
+        self._positions[prompt_id] = position + 1
+        return queue[position]
+
     async def complete(self, request: LlmRequest) -> Completion:
         text = self._reply(request)
         return Completion(text=text, usage=self._usage(request, text))
+
+    async def complete_step(self, request: LlmRequest) -> StepCompletion:
+        outcome = self._next_step(request.prompt_id)
+        produced = outcome_text(outcome)
+        return StepCompletion(outcome=outcome, usage=self._usage(request, produced))
 
     async def stream(self, request: LlmRequest) -> AsyncGenerator[Chunk]:
         text = self._reply(request)

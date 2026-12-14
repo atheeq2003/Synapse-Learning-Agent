@@ -10,6 +10,7 @@ from pydantic import SecretStr
 from synapse.platform.llm.adapters.anthropic import AnthropicAdapter
 from synapse.platform.llm.adapters.base import LlmRequest, Message, Usage
 from synapse.platform.llm.errors import LlmProviderError
+from synapse.platform.llm.steps import FinalAnswer, ToolCall, ToolSpec
 
 pytestmark = pytest.mark.anyio
 
@@ -191,3 +192,87 @@ async def test_stream_failure_becomes_a_fixed_reason() -> None:
     assert (await anext(stream)).text == "a"
     with pytest.raises(LlmProviderError, match="rate_limited"):
         await anext(stream)
+
+
+LOOKUP = ToolSpec(
+    "lookup_concept",
+    "Find a concept by its name.",
+    {"type": "object", "properties": {"name": {"type": "string"}}},
+)
+STEP_REQUEST = LlmRequest(
+    model="m",
+    system=None,
+    messages=(Message("user", "hi"),),
+    max_tokens=50,
+    prompt_id="p@v1",
+    tools=(LOOKUP,),
+)
+
+
+def turn(content: list[Any], stop_reason: str, input_tokens: int = 12, output: int = 4) -> Any:
+    return SimpleNamespace(
+        content=content,
+        stop_reason=stop_reason,
+        usage=SimpleNamespace(input_tokens=input_tokens, output_tokens=output),
+    )
+
+
+def tool_block(name: str, arguments: Any) -> SimpleNamespace:
+    return SimpleNamespace(type="tool_use", id="toolu_1", name=name, input=arguments)
+
+
+async def test_a_step_offers_the_tools_with_parallel_calls_off() -> None:
+    messages = StubMessages(turn([tool_block("lookup_concept", {"name": "rnn"})], "tool_use"))
+    completion = await adapter(messages).complete_step(STEP_REQUEST)
+    assert completion.outcome == ToolCall("lookup_concept", {"name": "rnn"})
+    assert completion.usage == Usage(12, 4)
+    sent = messages.calls[0]
+    assert sent["tools"] == [
+        {
+            "name": "lookup_concept",
+            "description": "Find a concept by its name.",
+            "input_schema": LOOKUP.input_schema,
+        }
+    ]
+    assert sent["tool_choice"] == {"type": "auto", "disable_parallel_tool_use": True}
+
+
+async def test_a_text_only_step_is_a_final_answer() -> None:
+    answer = turn(
+        [SimpleNamespace(type="text", text="Start "), SimpleNamespace(type="text", text="here.")],
+        "end_turn",
+    )
+    completion = await adapter(StubMessages(answer)).complete_step(STEP_REQUEST)
+    assert completion.outcome == FinalAnswer("Start here.")
+
+
+async def test_two_tool_calls_in_one_turn_are_refused_and_still_billed() -> None:
+    answer = turn([tool_block("lookup_concept", {}), tool_block("lookup_concept", {})], "tool_use")
+    with pytest.raises(LlmProviderError) as raised:
+        await adapter(StubMessages(answer)).complete_step(STEP_REQUEST)
+    assert raised.value.detail == "several_tool_calls"
+    assert raised.value.usage == Usage(12, 4)
+
+
+async def test_a_tool_stop_without_a_call_is_an_error() -> None:
+    with pytest.raises(LlmProviderError, match="no_tool_call"):
+        await adapter(StubMessages(turn([], "tool_use"))).complete_step(STEP_REQUEST)
+
+
+async def test_a_step_cut_off_at_the_token_limit_is_an_error() -> None:
+    with pytest.raises(LlmProviderError, match="truncated"):
+        await adapter(StubMessages(turn([], "max_tokens"))).complete_step(STEP_REQUEST)
+
+
+async def test_tool_arguments_that_are_not_an_object_are_an_error() -> None:
+    answer = turn([tool_block("lookup_concept", "not an object")], "tool_use")
+    with pytest.raises(LlmProviderError, match="bad_tool_arguments"):
+        await adapter(StubMessages(answer)).complete_step(STEP_REQUEST)
+
+
+async def test_a_failed_step_is_translated_without_the_provider_text() -> None:
+    failure = status_error(anthropic.RateLimitError, 429)
+    with pytest.raises(LlmProviderError) as raised:
+        await adapter(StubMessages(error=failure)).complete_step(STEP_REQUEST)
+    assert raised.value.detail == "rate_limited"
+    assert LEAK not in str(raised.value)

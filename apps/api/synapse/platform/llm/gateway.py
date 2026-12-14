@@ -52,11 +52,13 @@ from synapse.platform.llm.errors import (
     LlmOutputInvalid,
     LlmPromptError,
     LlmProviderError,
+    LlmToolsUnsupportedError,
 )
 from synapse.platform.llm.keys import KeyPort, LearnerKey
 from synapse.platform.llm.langfuse import CallInfo, CallResult, Recorder, build_recorder
 from synapse.platform.llm.prompts import Prompt, PromptStore
 from synapse.platform.llm.reduced import shorten_history
+from synapse.platform.llm.steps import StepOutcome, ToolSpec, outcome_text
 from synapse.platform.settings import Settings
 
 log = structlog.get_logger("synapse.platform.llm")
@@ -92,6 +94,14 @@ class StreamPiece:
 
     text: str = ""
     done: LlmResult | None = None
+
+
+@dataclass(frozen=True)
+class StepResult:
+    """One tool step: a tool call to run (its arguments are not checked yet) or a final answer."""
+
+    outcome: StepOutcome
+    result: LlmResult
 
 
 class _Call:
@@ -224,6 +234,8 @@ class _Call:
         self.span.set_attribute("llm.reduced", self.reduced)
         if outcome == "error":
             self.span.set_status(StatusCode.ERROR, code)
+        if self.request.tools:
+            self.span.set_attribute("llm.tool_count", len(self.request.tools))
         if usage is not None:
             self.span.set_attribute("llm.input_tokens", usage.input_tokens)
             self.span.set_attribute("llm.output_tokens", usage.output_tokens)
@@ -356,6 +368,47 @@ class LlmGateway:
         await call.close_budget()
         yield StreamPiece(done=result)
 
+    async def step(
+        self,
+        prompt_id: str,
+        variables: Mapping[str, str] | None = None,
+        *,
+        tools: Sequence[ToolSpec],
+        messages: Sequence[Message] | None = None,
+        role: Role | None = None,
+        user_ref: str | None = None,
+        user_id: UUID | None = None,
+        shared: bool = False,
+    ) -> StepResult:
+        """One turn with a closed tool list: the model returns one tool call or a final answer.
+
+        The same order as every call: refusal checks, key, breaker and budget reserve, the call,
+        the price, the record, then the settle. A model or adapter that cannot make tool calls is
+        refused before the reserve, with nothing recorded. The caller parses and checks any
+        arguments; this method never runs a tool.
+        """
+        offered = tuple(tools)
+        if not offered:
+            raise ValueError("a tool step needs at least one tool")
+        names = [spec.name for spec in offered]
+        if len(set(names)) != len(names):
+            raise ValueError("tool names in one step must be unique")
+        call, adapter = await self._begin(
+            prompt_id, variables, messages, role, user_ref, user_id, shared, tools=offered
+        )
+        usage: Usage | None = None
+        try:
+            async with asyncio.timeout(self.deadline_seconds):
+                completion = await adapter.complete_step(call.request)
+            usage = completion.usage
+        except BaseException as error:
+            failure = call.fail(error, usage)
+            await call.close_budget()
+            raise failure from None
+        result = call.succeed(outcome_text(completion.outcome), usage)
+        await call.close_budget()
+        return StepResult(completion.outcome, result)
+
     async def structured[T: BaseModel](
         self,
         model: type[T],
@@ -397,6 +450,7 @@ class LlmGateway:
         user_ref: str | None,
         user_id: UUID | None,
         shared: bool,
+        tools: tuple[ToolSpec, ...] = (),
     ) -> tuple[_Call, Adapter]:
         if self.budget is not None and (user_id is None) == (not shared):
             # A forgotten user id must not quietly spend the shared instance budget.
@@ -421,6 +475,10 @@ class LlmGateway:
             if found is None:
                 raise LlmConfigError(f"provider {spec.provider} is not set up")
             adapter = found
+        if tools and not (spec.tool_use and adapter.tool_use):
+            raise LlmToolsUnsupportedError(
+                f"the {chosen} role's model {spec.model} cannot make tool calls"
+            )
         max_tokens = prompt.meta.max_tokens
         expected_output = prompt.meta.expected_output_tokens or prompt.meta.max_tokens
         history: tuple[Message, ...] = tuple(messages or ())
@@ -435,6 +493,7 @@ class LlmGateway:
             messages=history or (Message("user", text),),
             max_tokens=max_tokens,
             prompt_id=prompt.id,
+            tools=tools,
         )
         reservation = None
         # A learner's call is not budgeted and is not stopped by the instance breaker: no rows.
