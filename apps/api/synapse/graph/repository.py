@@ -73,6 +73,14 @@ _ALIAS_SOURCES: Final = text(
 _CONCEPT_NAMES: Final = text("SELECT id, name FROM concepts WHERE id = ANY(:ids)").bindparams(
     bindparam("ids", type_=ARRAY(PG_UUID(as_uuid=True)))
 )
+_CONCEPT_SEARCH: Final = text(
+    "SELECT id, name FROM concepts WHERE name ILIKE :pattern ESCAPE '\\'"
+    " ORDER BY name, id LIMIT :limit"
+)
+_DIRECT_EDGES: Final = text(
+    "SELECT src_id, dst_id FROM edges WHERE type = 'prerequisite_of'"
+    " AND (src_id = :id OR dst_id = :id) ORDER BY src_id, dst_id"
+)
 _CONCEPT_EXISTS: Final = text("SELECT 1 FROM concepts WHERE id = :id")
 _CONCEPT_TEXT: Final = text("SELECT name, description FROM concepts WHERE id = :id")
 _INSERT_EDGE: Final = text(
@@ -168,6 +176,20 @@ async def concept_names(session: AsyncSession, concept_ids: Sequence[UUID]) -> d
     """The name of each of `concept_ids` that exists (an id with no concept is left out)."""
     result = await session.execute(_CONCEPT_NAMES, {"ids": list(concept_ids)})
     return {row.id: row.name for row in result}
+
+
+async def search_concepts(
+    session: AsyncSession, pattern: str, limit: int
+) -> list[tuple[UUID, str]]:
+    """Concepts whose name matches the LIKE `pattern` (already escaped), at most `limit` of them."""
+    result = await session.execute(_CONCEPT_SEARCH, {"pattern": pattern, "limit": limit})
+    return [(row.id, row.name) for row in result]
+
+
+async def direct_edges(session: AsyncSession, concept_id: UUID) -> list[tuple[UUID, UUID]]:
+    """The prerequisite edges one step away from `concept_id`, as `(prerequisite, dependent)`."""
+    result = await session.execute(_DIRECT_EDGES, {"id": concept_id})
+    return [(row.src_id, row.dst_id) for row in result]
 
 
 async def concept_exists(session: AsyncSession, concept_id: UUID) -> bool:
