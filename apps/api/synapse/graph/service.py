@@ -324,6 +324,57 @@ async def prerequisites_of(session: AsyncSession, concept_id: UUID) -> dict[UUID
     return await repository.prerequisites_of(session, await resolve_concept(session, concept_id))
 
 
+def _like_pattern(query: str) -> str:
+    """The query as a case-insensitive LIKE pattern that matches it anywhere in a name."""
+    escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+async def search_concepts(
+    session: AsyncSession, query: str, *, limit: int
+) -> list[tuple[UUID, str]]:
+    """Shared concepts whose name contains `query` (any case), as `(surviving id, name)`, by name,
+    each concept once. Read only; nothing here is per learner."""
+    found = await repository.search_concepts(session, _like_pattern(query), limit)
+    survivors = await resolve_many(session, [concept_id for concept_id, _ in found])
+    ordered = list(dict.fromkeys(survivors[concept_id] for concept_id, _ in found))
+    names = await concept_names(session, ordered)
+    return [(concept_id, names[concept_id]) for concept_id in ordered if concept_id in names]
+
+
+@dataclass(frozen=True, slots=True)
+class DirectEdges:
+    """The concepts one prerequisite edge away from a concept, as surviving ids."""
+
+    prerequisites: list[UUID]
+    dependents: list[UUID]
+
+
+async def direct_edges_of(session: AsyncSession, concept_id: UUID) -> DirectEdges:
+    """The direct prerequisites and the direct dependents of a concept. NotFoundError when the
+    concept is not there. Read only."""
+    survivor = await resolve_existing_concept(session, concept_id)
+    rows = await repository.direct_edges(session, survivor)
+    resolved = await resolve_many(session, [end for edge in rows for end in edge])
+    prerequisites = [resolved[a] for a, b in rows if resolved[b] == survivor]
+    dependents = [resolved[b] for a, b in rows if resolved[a] == survivor]
+    return DirectEdges(
+        prerequisites=list(dict.fromkeys(prerequisites)),
+        dependents=list(dict.fromkeys(dependents)),
+    )
+
+
+async def would_close_prerequisite_cycle(session: AsyncSession, source: UUID, target: UUID) -> bool:
+    """True when making `source` a prerequisite of `target` would close a loop in the shared
+    graph. NotFoundError when either concept is not there. Read only; the rule is pure."""
+    source = await resolve_existing_concept(session, source)
+    target = await resolve_existing_concept(session, target)
+    needs: dict[UUID, list[UUID]] = {}
+    for prerequisite, dependent in await prerequisite_edges(session):
+        needs.setdefault(prerequisite, []).append(dependent)
+    return would_close_cycle(needs, (source, target))
+
+
 async def add_edge(
     uow: ContentUnitOfWork,
     *,

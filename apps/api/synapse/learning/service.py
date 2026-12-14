@@ -596,6 +596,42 @@ async def review_summary(uow: UnitOfWork, *, now: datetime) -> ReviewDue:
     return ReviewDue(found.due, found.next_due_at)
 
 
+async def due_concepts(uow: UnitOfWork, *, now: datetime, limit: int) -> list[UUID]:
+    """The concepts with a review due now, most overdue first, at most `limit` (read only)."""
+    from synapse.learning import reviews  # imported here: `reviews` imports this module
+
+    return await reviews.due_concepts(uow, now=now, limit=limit)
+
+
+@dataclass(frozen=True, slots=True)
+class CheckedQuestionRef:
+    """One checked question, by id and level only: its stem and key stay where they are."""
+
+    question_id: UUID
+    level: Level
+
+
+async def checked_question(
+    uow: UnitOfWork, *, concept_id: UUID, seed: int
+) -> CheckedQuestionRef | None:
+    """One checked multiple-choice question for a concept, chosen by `seed`, or None when the bank
+    has none. Read only: unlike `serve_questions` it asks for no fill and writes nothing. The
+    concept must exist (NotFoundError otherwise)."""
+    concept = await graph.resolve_existing_concept(uow.session, concept_id)
+    bank = await fills.bank(uow.session, concept)
+    picked = questions.pick_questions(
+        bank,
+        History(),
+        {"recall": 1, "apply": 1, "transfer": 1},
+        False,  # mcq only: a tool answer needs no model and no free-text grading
+        seed,
+        count=1,
+    )
+    if not picked:
+        return None
+    return CheckedQuestionRef(picked[0].id, picked[0].level)
+
+
 async def practice_streak(uow: UnitOfWork, *, now: datetime, zone: str | None = None) -> int:
     """Consecutive local days, in the learner's time zone, with a completed check or review (ending
     today, or yesterday while today has none yet). `zone` is the browser's zone when the caller

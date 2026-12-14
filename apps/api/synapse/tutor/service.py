@@ -37,6 +37,7 @@ from synapse.tutor.errors import (
     StreamInProgressError,
     UnknownBlockError,
 )
+from synapse.tutor.relate import finder as relate_finder
 from synapse.tutor.relate import planner as relate_planner
 
 log = structlog.get_logger("synapse.tutor")
@@ -163,6 +164,14 @@ async def open_thread(uow: UnitOfWork, concept_id: UUID, *, now: datetime) -> Th
         if found is None:  # the row was there a moment ago
             raise NotFoundError
         return await _view(uow, found[0], resolved)
+
+
+async def relate_candidates(
+    uow: UnitOfWork, concept_id: UUID, *, now: datetime
+) -> list[relate_core.Candidate]:
+    """The familiar concepts the learner can build an explanation of `concept_id` on, best first.
+    Read only: the relate finder's offer, with no choice made and nothing stored."""
+    return await relate_finder.offered(uow, concept_id, now=now)
 
 
 async def request_relate_plan(
