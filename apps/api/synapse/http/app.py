@@ -14,6 +14,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from redis.asyncio import Redis
 
+from synapse.agents.config import load_agents_config
 from synapse.budget.config import load_budget_config
 from synapse.budget.service import Budgeter
 from synapse.byo_keys.cipher import cipher_from_settings
@@ -44,6 +45,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Read first: if it fails, no client has been opened yet.
     app.state.schema_head = migrations_head()
     limits = load_limits(settings.limits_file)
+    agents_config = load_agents_config()
     database = Database(settings.database_url.get_secret_value())
     instrument_engine(database.engine.sync_engine)
     redis = Redis.from_url(
@@ -60,6 +62,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     mailer = _mailer(settings)
     budget_config = load_budget_config(settings.budgets_file)
     app.state.database = database
+    app.state.agents_config = agents_config
     app.state.budget_config = budget_config
     # Present only where budgets run; the gateway is built with it, so self-host writes no rows.
     app.state.budget = (

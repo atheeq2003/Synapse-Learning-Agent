@@ -166,6 +166,28 @@ def seed(api: Api, user: User) -> None:
         u=uid,
         c=concept,
     )
+    # An agent run that finished (no learner text), one of its steps and a study plan it proposed.
+    run = uuid4()
+    api.owner(
+        "INSERT INTO agent_runs (id, user_id, route, status, stop_reason, cost_micro_usd,"
+        " created_at, updated_at) VALUES (:id, :u, 'planner', 'finished', 'done', 0, now(), now())",
+        id=run,
+        u=uid,
+    )
+    api.owner(
+        "INSERT INTO agent_steps (id, run_id, user_id, step_no, specialist, result_chars,"
+        " created_at) VALUES (:id, :r, :u, 1, 'planner', 0, now())",
+        id=uuid4(),
+        r=run,
+        u=uid,
+    )
+    api.owner(
+        "INSERT INTO study_plans (id, user_id, run_id, goal, plan, created_at)"
+        " VALUES (:id, :u, :r, 'Learn recurrent networks', '{}'::jsonb, now())",
+        id=uuid4(),
+        u=uid,
+        r=run,
+    )
     for role in ("user", "assistant"):
         message = uuid4()
         api.owner(

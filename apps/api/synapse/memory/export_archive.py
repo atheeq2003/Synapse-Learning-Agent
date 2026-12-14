@@ -8,7 +8,7 @@ left out, as on the Memory page. No model prompt, model name, trace or error tex
 """
 
 from collections import defaultdict
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Final
 from uuid import UUID
 
@@ -69,9 +69,21 @@ _MESSAGES: Final = text(
     """
 )
 _CONCEPT_NAMES: Final = text("SELECT id, name FROM concepts WHERE id = ANY(:ids)")
+_AGENT_RUNS: Final = text(
+    """
+    SELECT r.route, r.status, r.stop_reason, r.cost_micro_usd, r.created_at, r.updated_at
+    FROM agent_runs r WHERE r.user_id = :user_id ORDER BY r.created_at, r.id
+    """
+)
+_STUDY_PLANS: Final = text(
+    """
+    SELECT p.goal, p.due_on, p.plan, p.created_at FROM study_plans p
+    WHERE p.user_id = :user_id ORDER BY p.created_at, p.id
+    """
+)
 
 
-def _iso(value: datetime | None) -> str | None:
+def _iso(value: date | None) -> str | None:
     return None if value is None else value.isoformat()
 
 
@@ -163,6 +175,35 @@ async def _threads(session: AsyncSession, user_id: UUID) -> list[dict[str, Any]]
     ]
 
 
+async def _agent_runs(session: AsyncSession, user_id: UUID) -> list[dict[str, Any]]:
+    """Each run's route, status, stop reason and cost. Steps and prompts are not exported."""
+    rows = await session.execute(_AGENT_RUNS, {"user_id": user_id})
+    return [
+        {
+            "route": r.route,
+            "status": r.status,
+            "stop_reason": r.stop_reason,
+            "cost_micro_usd": r.cost_micro_usd,
+            "created_at": _iso(r.created_at),
+            "updated_at": _iso(r.updated_at),
+        }
+        for r in rows
+    ]
+
+
+async def _study_plans(session: AsyncSession, user_id: UUID) -> list[dict[str, Any]]:
+    rows = await session.execute(_STUDY_PLANS, {"user_id": user_id})
+    return [
+        {
+            "goal": p.goal,
+            "due_on": _iso(p.due_on),
+            "plan": dict(p.plan or {}),
+            "created_at": _iso(p.created_at),
+        }
+        for p in rows
+    ]
+
+
 async def _misconceptions(uow: UnitOfWork) -> list[dict[str, Any]]:
     """The learner's open misconception flags, as `learning` reads them (key point ids only)."""
     session = uow.session
@@ -193,4 +234,6 @@ async def collect(uow: UnitOfWork, *, now: datetime) -> dict[str, list[dict[str,
         "episodic_entries": await _notes(session, user_id),
         "tutor_threads": await _threads(session, user_id),
         "misconception_flags": await _misconceptions(uow),
+        "agent_runs": await _agent_runs(session, user_id),
+        "study_plans": await _study_plans(session, user_id),
     }

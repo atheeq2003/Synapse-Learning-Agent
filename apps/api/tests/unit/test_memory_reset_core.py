@@ -21,6 +21,7 @@ CLEARED = {
     "tutor_threads",
     "messages",
     "relate_plans",
+    "study_plans",
     "exports",
 }
 # What it must keep: the account and its login, settings, topics and job bookkeeping.

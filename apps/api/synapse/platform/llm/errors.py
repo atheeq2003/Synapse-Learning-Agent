@@ -42,6 +42,13 @@ class LlmProviderError(LlmError):
         super().__init__(detail)
 
 
+class LlmToolsUnsupportedError(LlmError):
+    """A tool step was asked of a role whose model, or whose adapter, cannot make tool calls. It is
+    refused before any call starts, so nothing is reserved or recorded."""
+
+    code = "llm_tools_unsupported"
+
+
 class LlmOutputInvalid(LlmError):  # noqa: N818 - the name callers and docs use
     """The model's answer is not valid for the output schema. `detail` lists field paths only."""
 

@@ -96,7 +96,7 @@ def test_only_caddy_publishes_to_the_network(stack: dict[str, Any]) -> None:
     published = {
         name: svc["ports"] for name, svc in default_services(stack).items() if svc.get("ports")
     }
-    assert published == {"caddy": ["80:80", "443:443"]}
+    assert published == {"caddy": ["${HTTP_PORT:-80}:80", "${HTTPS_PORT:-443}:443"]}
 
 
 def test_optional_ports_stay_on_localhost(stack: dict[str, Any]) -> None:

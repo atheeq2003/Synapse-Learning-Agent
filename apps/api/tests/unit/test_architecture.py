@@ -10,7 +10,7 @@ import pytest
 
 API = Path(__file__).resolve().parents[2]
 REPO = API.parents[1]
-MODULES = ["identity", "graph", "learning", "tutor", "memory", "budget", "audit"]
+MODULES = ["identity", "graph", "learning", "tutor", "memory", "budget", "audit", "agents"]
 
 
 def run(tool: str, *args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
@@ -87,6 +87,51 @@ def test_clean_tree_keeps_every_contract(project: Path) -> None:
         ("tutor/bad.py", "import langchain_community", "no LangChain anywhere"),
         ("tutor/bad.py", "import langchain_anthropic", "no LangChain anywhere"),
         ("tutor/bad.py", "import langchain_openai", "no LangChain anywhere"),
+        (
+            "agents/bad.py",
+            "from synapse.platform.llm.adapters.fixture import FixtureAdapter",
+            "modules reach LLM adapters only through the gateway",
+        ),
+        (
+            "agents/bad.py",
+            "import synapse.graph.repository",
+            "agents use other modules only through their service",
+        ),
+        (
+            "agents/bad.py",
+            "import synapse.memory.repository",
+            "agents use other modules only through their service",
+        ),
+        (
+            "tutor/bad.py",
+            "import synapse.agents.config",
+            "no module imports agents except http and the worker",
+        ),
+        (
+            "cli/bad.py",
+            "import synapse.agents.config",
+            "no module imports agents except http and the worker",
+        ),
+        (
+            "platform/bad.py",
+            "import synapse.agents.config",
+            "no module imports agents except http and the worker",
+        ),
+        (
+            "byo_keys/bad.py",
+            "import synapse.agents.config",
+            "no module imports agents except http and the worker",
+        ),
+        (
+            "tutor/bad.py",
+            "from synapse.platform.llm.steps import ToolSpec",
+            "only agents may use the tool-step vocabulary",
+        ),
+        (
+            "graph/bad.py",
+            "from synapse.platform.llm.steps import ToolCall",
+            "only agents may use the tool-step vocabulary",
+        ),
     ],
 )
 def test_bad_import_breaks_its_contract(
@@ -104,6 +149,9 @@ def test_bad_import_breaks_its_contract(
         ("platform/llm/adapters/anthropic.py", "import anthropic"),
         ("platform/llm/langfuse.py", "import langfuse"),
         ("tutor/relate/graph.py", "import langgraph.graph"),
+        ("agents/bad.py", "import synapse.learning.service"),
+        ("agents/bad.py", "import synapse.platform.llm.gateway"),
+        ("platform/llm/adapters/base.py", "from synapse.platform.llm.steps import ToolSpec"),
     ],
 )
 def test_allowed_import_is_accepted(project: Path, path: str, statement: str) -> None:
