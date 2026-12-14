@@ -14,6 +14,7 @@ import json
 import os
 import secrets
 import shutil
+import socket
 import subprocess
 import urllib.request
 from collections.abc import Iterator
@@ -34,8 +35,25 @@ HAS_CLI = shutil.which("docker") is not None
 LIVE = os.environ.get("SYNAPSE_COMPOSE_TEST") == "1" and HAS_CLI
 # A full build with the embedding model takes a while on a cold cache.
 UP_TIMEOUT_SECONDS = 1500
-# Through the one origin Caddy serves: the web app at `/`, the API at `/api`.
-ORIGIN = "http://localhost"
+
+
+def free_ports(count: int) -> list[int]:
+    """Distinct host ports nothing is bound to now, so the stack never collides with a service
+    already on the runner (a fixed 443 was taken there once)."""
+    probes = [socket.socket(socket.AF_INET, socket.SOCK_STREAM) for _ in range(count)]
+    try:
+        for probe in probes:
+            probe.bind(("0.0.0.0", 0))  # noqa: S104 - a local probe, closed again at once
+        return [probe.getsockname()[1] for probe in probes]
+    finally:
+        for probe in probes:
+            probe.close()
+
+
+# The host ports Caddy publishes for this test process: one stack runs at a time, so they are
+# picked once. Through the one origin Caddy serves: the web app at `/`, the API at `/api`.
+HTTP_PORT, HTTPS_PORT = free_ports(2)
+ORIGIN = f"http://localhost:{HTTP_PORT}"
 API = f"{ORIGIN}/api"
 # Where the stack's last log lines are kept for CI to show after a failure (down removes the
 # containers, so their logs are gone by then). Unset: nothing is kept.
@@ -64,8 +82,10 @@ def write_env(path: Path, *, drop: str | None = None) -> None:
         "REDIS_URL": "redis://redis:6379/0",
         "USER_REF_SECRET": hex_secret(),
         "EXPORT_LINK_SECRET": hex_secret(),
-        "WEB_BASE_URL": "http://localhost",
+        "WEB_BASE_URL": ORIGIN,
         "SITE_ADDRESS": "http://localhost",
+        "HTTP_PORT": str(HTTP_PORT),
+        "HTTPS_PORT": str(HTTPS_PORT),
         # The stack is served over plain http here, and a Secure cookie is never sent back over it.
         "COOKIE_SECURE": "false",
         "ANTHROPIC_API_KEY": "",
@@ -188,12 +208,12 @@ def test_service_is_running(stack: tuple[str, Path], service: str) -> None:
 
 
 def test_one_origin_serves_the_app_and_the_api(stack: tuple[str, Path]) -> None:
-    with urllib.request.urlopen("http://localhost/api/readyz", timeout=10) as response:
+    with urllib.request.urlopen(f"{API}/readyz", timeout=10) as response:  # noqa: S310
         assert response.status == 200
         body = json.loads(response.read())
     assert body["status"] == "ok"
     assert set(body["checks"]) == {"postgres", "redis", "schema", "embedding"}
-    with urllib.request.urlopen("http://localhost/", timeout=10) as response:
+    with urllib.request.urlopen(f"{ORIGIN}/", timeout=10) as response:  # noqa: S310
         assert response.status == 200
 
 
