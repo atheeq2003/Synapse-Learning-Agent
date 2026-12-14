@@ -1,0 +1,29 @@
+# Limits for the agent layer (docs/adr/0013-agent-layer.md). Read at startup; a mistake stops the
+# API with one line naming it. Costs are micro-USD (1_000_000 = $1), as in config/budgets.yaml.
+#
+# A run reserves its worst case (`max_cost_musd`, never above the learner's remaining budget)
+# before it starts and settles each step. These are first guesses: measure the real cost per run
+# before the hosted launch and adjust them here.
+run:
+  # The most one run may spend, reserved up front.
+  max_cost_musd: 50000
+  # A run that is still going after this many seconds stops with `deadline`.
+  deadline_seconds: 120
+  # Runs one learner may start in a UTC day.
+  max_runs_per_day: 10
+
+# Per specialist: model calls (`max_steps`), tool calls (`max_tool_calls`) and the size in
+# characters of one tool result the model is shown (`max_result_chars`).
+specialists:
+  map:
+    max_steps: 8
+    max_tool_calls: 12
+    max_result_chars: 4000
+  tutor:
+    max_steps: 4
+    max_tool_calls: 4
+    max_result_chars: 3000
+  planner:
+    max_steps: 6
+    max_tool_calls: 8
+    max_result_chars: 4000
