@@ -3,7 +3,7 @@ level security limits it to that learner), except the sweeper's lookup, which re
 view `expired_agent_runs` as the scheduler role ."""
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Final
 from uuid import UUID
 
@@ -17,9 +17,9 @@ _INSERT_RUN: Final = text(
     """
     INSERT INTO agent_runs
         (id, user_id, route, status, idempotency_key, reservation_id, reserved_musd,
-         lease_until, concept_id, created_at, updated_at)
+         lease_until, concept_id, plan_due_on, plan_daily_minutes, created_at, updated_at)
     VALUES (:id, :user_id, 'pending', 'queued', :key, :reservation, :reserved, :lease, :concept,
-            :now, :now)
+            :due_on, :daily_minutes, :now, :now)
     ON CONFLICT (user_id, idempotency_key) DO NOTHING
     RETURNING id
     """
@@ -36,7 +36,8 @@ _COUNT_SINCE: Final = text(
 _GET: Final = text(
     """
     SELECT id, user_id, route, status, stop_reason, cancelled, cancel_requested, answer,
-           steps, cost_micro_usd, reserved_musd, reservation_id, ended_at, lease_until
+           steps, cost_micro_usd, reserved_musd, reservation_id, ended_at, lease_until,
+           (SELECT p.id FROM study_plans p WHERE p.run_id = agent_runs.id) AS plan_id
     FROM agent_runs WHERE id = :id
     """
 )
@@ -44,7 +45,8 @@ _CLAIM: Final = text(
     """
     UPDATE agent_runs SET status = 'running', lease_until = :lease, updated_at = :now
     WHERE id = :id AND status = 'queued'
-    RETURNING reservation_id, reserved_musd, cancel_requested, concept_id
+    RETURNING reservation_id, reserved_musd, cancel_requested, concept_id, plan_due_on,
+              plan_daily_minutes
     """
 )
 _RENEW: Final = text(
@@ -110,6 +112,15 @@ class RunRow:
     reservation_id: UUID | None
     ended_at: datetime | None
     lease_until: datetime | None
+    plan_id: UUID | None = None  # the study plan the run stored, None when it stored none
+
+
+@dataclass(frozen=True, slots=True)
+class PlanInput:
+    """A planning run's deadline and daily time, as the learner gave them at the start."""
+
+    due_on: date
+    daily_minutes: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,6 +129,7 @@ class Claim:
     reserved_musd: int
     cancel_requested: bool
     concept_id: UUID | None  # the concept the run is for, None when it is not about one
+    plan: PlanInput | None = None  # set for a planning run
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,6 +151,7 @@ async def insert(
     reserved: int,
     lease_until: datetime,
     concept_id: UUID | None = None,
+    plan: PlanInput | None = None,
     now: datetime,
 ) -> bool:
     """Insert a queued run. False when the same learner's key already made one (nothing written)."""
@@ -150,6 +163,8 @@ async def insert(
         "reserved": reserved,
         "lease": lease_until,
         "concept": concept_id,
+        "due_on": None if plan is None else plan.due_on,
+        "daily_minutes": None if plan is None else plan.daily_minutes,
         "now": now,
     }
     return (await session.execute(_INSERT_RUN, params)).first() is not None
@@ -189,6 +204,7 @@ async def get(session: AsyncSession, run_id: UUID) -> RunRow | None:
         reservation_id=row.reservation_id,
         ended_at=row.ended_at,
         lease_until=row.lease_until,
+        plan_id=row.plan_id,
     )
 
 
@@ -200,7 +216,10 @@ async def claim(
     row = (await session.execute(_CLAIM, {"id": run_id, "lease": lease_until, "now": now})).first()
     if row is None:
         return None
-    return Claim(row.reservation_id, row.reserved_musd, row.cancel_requested, row.concept_id)
+    plan = None
+    if row.plan_due_on is not None and row.plan_daily_minutes is not None:
+        plan = PlanInput(row.plan_due_on, row.plan_daily_minutes)
+    return Claim(row.reservation_id, row.reserved_musd, row.cancel_requested, row.concept_id, plan)
 
 
 async def renew(

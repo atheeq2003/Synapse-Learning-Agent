@@ -14,7 +14,7 @@ import hashlib
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Final, cast
 from uuid import UUID
@@ -35,6 +35,7 @@ from synapse.agents.core.events import (
     SpecialistName,
 )
 from synapse.agents.core.limits import AgentLimits
+from synapse.agents.core.loop import left_for_next_loop
 from synapse.agents.core.stops import StopReason
 from synapse.agents.runner import LoopOutcome, LoopStep, loop_limits, run_loop
 from synapse.agents.stream import RunStream, take_request
@@ -85,6 +86,20 @@ class SpecialistContext:
         """The concept the run is about, or None when it is not about one."""
         return self._job.concept_id
 
+    @property
+    def run_id(self) -> UUID:
+        return self._job.run_id
+
+    @property
+    def plan(self) -> repository.PlanInput | None:
+        """The deadline and daily time of a planning run, or None when it gave none."""
+        return self._job.plan
+
+    @property
+    def held_left_musd(self) -> int:
+        """What the run's hold has left to pay for: a specialist's later loop cannot spend more."""
+        return max(0, self._job.held_musd - self._job.billed_musd)
+
     def unit_of_work(self) -> AbstractAsyncContextManager[UnitOfWork]:
         """A short user-scoped unit of work for this run's learner, for reads a specialist makes
         outside a tool call. The caller commits nothing it did not mean to write."""
@@ -100,13 +115,22 @@ class SpecialistContext:
     ) -> LoopOutcome:
         """Run this specialist's loop. `shared` runs its model calls as shared content, through
         the shared gateway (the instance account pays for them, not the learner). `context` is
-        more quoted data for the prompt (name and text), after the request."""
+        more quoted data for the prompt (name and text), after the request. A later loop of the
+        same specialist in the run gets only the steps, time and cost the earlier ones left."""
         job = self._job
         gateway = job.deps.gateway
         if shared:
             if job.deps.shared_gateway is None:
                 raise RuntimeError("shared model calls need a shared gateway")
             gateway = job.deps.shared_gateway
+        left = left_for_next_loop(
+            loop_limits(job.deps.limits, self.name),
+            steps_spent=job.steps_by_specialist.get(self.name, 0),
+            cost_left_musd=self.held_left_musd,
+            seconds_elapsed=time.monotonic() - job.started,
+        )
+        if isinstance(left, StopReason):  # a cap is spent: this loop takes no turn
+            return LoopOutcome(stop=left, answer=None, steps=0, tool_calls=0, cost_musd=0)
         return await run_loop(
             gateway=gateway,
             now=job.deps.clock(),
@@ -115,7 +139,7 @@ class SpecialistContext:
             request=self.request,
             context=context,
             tools=tools,
-            limits=replace(loop_limits(job.deps.limits, self.name), max_cost_musd=job.held_musd),
+            limits=left,
             open_uow=lambda: job.deps.database.user_tx(job.user_id),
             user_id=job.user_id,
             observe=lambda step: job.observe(self.name, step),
@@ -163,7 +187,13 @@ class _Job:
     # What the run holds: its cost cap is this amount, so no step spends past what was reserved.
     held_musd: int
     concept_id: UUID | None = None
+    plan: repository.PlanInput | None = None
     steps: int = 0
+    # What the learner's hold has paid so far (shared content and zero-cost steps excluded).
+    billed_musd: int = 0
+    # Model turns each specialist has taken in this run, over all its loops.
+    steps_by_specialist: dict[str, int] = field(default_factory=dict)
+    started: float = field(default_factory=time.monotonic)
 
     async def stop_requested(self) -> bool:
         async with self.deps.database.user_tx(self.user_id) as uow:
@@ -172,6 +202,7 @@ class _Job:
     async def observe(self, specialist: str, step: LoopStep) -> None:
         """Record one model turn: its counts and digests on the run, and the stream events."""
         self.steps += 1
+        self.steps_by_specialist[specialist] = self.steps_by_specialist.get(specialist, 0) + 1
         now = self.deps.clock()
         tool = step.tool if step.kind in ("tool", "tool_failed") else None
         argument_digest = _digest(step.arguments) if step.arguments is not None else None
@@ -180,6 +211,7 @@ class _Job:
         # Shared content is paid by the instance account (the gateway charged it), so the run's
         # hold to the learner is not charged for it.
         billed = 0 if step.shared else step.cost_musd
+        self.billed_musd += billed
         async with self.deps.database.user_tx(self.user_id) as uow:
             await service.record_step(
                 uow,
@@ -238,6 +270,7 @@ async def run_agent(deps: RunDeps, run_id: UUID, user_id: UUID) -> Outcome:
         stream=RunStream(deps.redis, run_id),
         held_musd=claimed.reserved_musd,
         concept_id=claimed.concept_id,
+        plan=claimed.plan,
     )
     log.info("agent_run_started", run_id=str(run_id))
     with tracer.start_as_current_span("agents.run"):

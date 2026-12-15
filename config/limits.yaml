@@ -80,6 +80,9 @@ export:
 memory_reset:
   ip: { limit: 10, window_seconds: 3600 }
   user: { limit: 3, window_seconds: 3600 }
+plan:
+  ip: { limit: 120, window_seconds: 60 }
+  user: { limit: 60, window_seconds: 60 }
 # Account deletion removes every row of the account in a background job.
 account_deletion:
   ip: { limit: 10, window_seconds: 3600 }
