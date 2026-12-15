@@ -27,3 +27,21 @@ specialists:
     max_steps: 6
     max_tool_calls: 8
     max_result_chars: 4000
+
+# Not set here (fixed in code, listed so every limit is in one place):
+# - Supervisor: one routing call with a short output cap (agent_supervisor@v1); it counts as a step
+#   of the run and is charged to the learner's hold.
+# - Map proposals: the topic text is cleaned to at most 80 characters; a proposed map is checked
+#   against the same node and depth limits as any map (MAP_MAX_NODES, MAP_MAX_DEPTH in .env.example).
+# - Plans: at most 30 days and 20 items a day; a daily time of 15 to 480 minutes
+#   (apps/api/synapse/agents/core/plan.py).
+# - A run's answer and each partial result: at most 4000 characters (agents/core/run.py ANSWER_CHARS).
+# - Lease: 180 seconds, renewed every 30 seconds by a live worker; a run whose lease ran out ends as
+#   `error` (agents/core/run.py LEASE_SECONDS, RENEW_SECONDS).
+# - Three refused steps in a row end the run as `refused`; the same tool call twice in a row ends it
+#   as `repeat` (agents/core/loop.py, REFUSALS_IN_A_ROW in agents/core/limits.py).
+# - Request rate limits per IP and per user live in config/limits.yaml (agent_run, agent_stream,
+#   agent_cancel).
+#
+# Stop reasons a run can end with (agent_runs.stop_reason): done, max_steps, budget, deadline,
+# repeat, refused, breaker_open, unroutable, error. The operator guide is docs/agent-layer.md.
