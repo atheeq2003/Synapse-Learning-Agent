@@ -13,6 +13,7 @@ from synapse.memory.errors import DeletionWaitError, TracesRemainError
 from synapse.memory.export import Attempt as ExportAttempt
 from synapse.memory.reset import Attempt as ResetAttempt
 from synapse.platform.jobs import (
+    AGENT_RUN_TASK,
     AUDIT_PURGE_TASK,
     DELETION_TASK,
     EXPORT_TASK,
@@ -188,6 +189,21 @@ def register(app: Celery) -> None:
             return await resources.purge(datetime.now(UTC))
 
         return runtime.run(work()).requested
+
+    # One run on the `agent` queue. No retry: a run costs money, so a failed one is never sent again
+    # (the sweeper ends a run whose worker died, and the learner starts a new one).
+    @app.task(shared=False, bind=True, name=AGENT_RUN_TASK, max_retries=0)
+    def run_agent(self: Task, run_id: str, user_id: str) -> str:
+        runtime = get_runtime()
+
+        async def work() -> str:
+            resources = await runtime.resources()
+            headers = {key: getattr(self.request, key, None) for key in HEADERS}
+            return await handlers.handle_agent_run(
+                resources.run_agent, UUID(run_id), UUID(user_id), headers
+            )
+
+        return runtime.run(work())
 
     # Nightly, from Beat. Expired audit entries only; a failure waits for the next night.
     @app.task(shared=False, name=AUDIT_PURGE_TASK)

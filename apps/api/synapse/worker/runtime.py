@@ -18,6 +18,8 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 from sqlalchemy.exc import OperationalError
 
+from synapse.agents import job as agent_job
+from synapse.agents.config import load_agents_config
 from synapse.audit import service as audit
 from synapse.budget import service as budget_service
 from synapse.budget.config import load_budget_config
@@ -90,6 +92,8 @@ class Resources:
     purge: Callable[[datetime], Awaitable[PurgeReport]]
     purge_audit: Callable[[datetime], Awaitable[int]]
     remind: Callable[[datetime], Awaitable[int]]
+    run_agent: Callable[[UUID, UUID], Awaitable[str]]
+    sweep_agents: Callable[[datetime], Awaitable[int]]
     close: Callable[[], Coroutine[Any, Any, None]]
 
 
@@ -349,7 +353,19 @@ class Runtime:
             queued = await sweep_memory(now)
             exported = await sweep_exports(now)
             reset = await sweep_resets(now)
-            return released + maps + fills + grades + replies + resent + queued + exported + reset
+            runs = await sweep_agents(now)
+            return (
+                released
+                + maps
+                + fills
+                + grades
+                + replies
+                + resent
+                + queued
+                + exported
+                + reset
+                + runs
+            )
 
         # The nightly LLM debug-text purge (ADR 0009). Off unless purge_enabled: no store is made.
         trace_store = build_trace_store(settings) if purge_enabled(settings) else None
@@ -387,7 +403,43 @@ class Runtime:
                 now=now,
             )
 
+        # An agent run's steps and its tools go through their own gateway without the budget port:
+        # the run holds its worst case once, at the start (the budget service), and each step is
+        # charged to that hold, so a step does not reserve a second time.
+        run_gateway = build_gateway(
+            settings, budget=None, keys=learner_keys_for(settings, database, byo_cipher, _now)
+        )
+        agent_limits = load_agents_config()
+        run_deps = agent_job.RunDeps(
+            database=database,
+            redis=redis,
+            gateway=run_gateway,
+            limits=agent_limits,
+            budget_config=budget_config,
+            route=agent_job.no_route,
+            specialists={},
+            clock=_now,
+        )
+
+        async def run_agent(run_id: UUID, user_id: UUID) -> str:
+            return await agent_job.run_agent(run_deps, run_id, user_id)
+
+        async def sweep_agents(now: datetime) -> int:
+            # A failure here must not stop the other sweeps; the next pass tries again.
+            try:
+                return await agent_job.sweep_expired(
+                    sched_db=sched_db,
+                    database=database,
+                    redis=redis,
+                    budget_config=budget_config,
+                    now=now,
+                )
+            except Exception as error:
+                log.error("agent_sweep_failed", error_type=type(error).__name__)
+                return 0
+
         async def close() -> None:
+            await run_gateway.flush()
             await gateway.flush()
             await redis.aclose()
             publisher.close()
@@ -409,6 +461,8 @@ class Runtime:
             purge_traces,
             purge_audit,
             remind,
+            run_agent,
+            sweep_agents,
             close,
         )
 
