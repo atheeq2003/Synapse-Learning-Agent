@@ -313,8 +313,11 @@ class MapBuilder:
             await builds.mark_done(uow.session, build_id, written.base_map_id, now)
         base_map_id = written.base_map_id
         dropped = list(state.dropped_edges) + [state.edges[i] for i in written.cycle_drops]
-        generated.drops["cycle"] += len(written.cycle_drops)
-        generated.drops["self"] += written.self_drops
+        # Count only the reasons that happened, so the log lists no zero entries.
+        if written.cycle_drops:
+            generated.drops["cycle"] += len(written.cycle_drops)
+        if written.self_drops:
+            generated.drops["self"] += written.self_drops
         committed = MapCommitted(
             build_id, base_map_id, resolved[state.root.key], written.nodes, written.edges
         )
