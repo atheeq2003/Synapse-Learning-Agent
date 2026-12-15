@@ -8,7 +8,7 @@ flags. All run inside the caller's `user_tx` (or the maintenance transaction of 
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from uuid import UUID
 
 import structlog
@@ -630,6 +630,41 @@ async def checked_question(
     if not picked:
         return None
     return CheckedQuestionRef(picked[0].id, picked[0].level)
+
+
+async def checked_mcq_cards(
+    uow: UnitOfWork, question_ids: Collection[UUID], *, concept_id: UUID
+) -> dict[UUID, "ServedQuestion"]:
+    """The checked multiple-choice questions of `concept_id` among `question_ids`, each as a
+    learner sees it: the stem and the options, never the key or the rubric. A question that is
+    not checked, not multiple choice, or belongs to another concept is left out. Read only, in
+    a fixed number of reads."""
+    found = await grades.questions(uow.session, list(question_ids))
+    if not found:
+        return {}
+    wanted = await graph.resolve_concept(uow.session, concept_id)
+    survivors = await graph.resolve_many(
+        uow.session, sorted({q.concept_id for q in found.values()})
+    )
+    return {
+        q.id: ServedQuestion(
+            id=q.id,
+            level=cast(Level, q.level),
+            kind="mcq",
+            stem=q.stem,
+            options=q.options,
+            key_point_ids=q.key_point_ids,
+        )
+        for q in found.values()
+        if q.kind == "mcq" and survivors[q.concept_id] == wanted
+    }
+
+
+async def checked_mcq_card(
+    uow: UnitOfWork, question_id: UUID, *, concept_id: UUID
+) -> "ServedQuestion | None":
+    """One checked multiple-choice question as a learner sees it (see `checked_mcq_cards`)."""
+    return (await checked_mcq_cards(uow, [question_id], concept_id=concept_id)).get(question_id)
 
 
 async def practice_streak(uow: UnitOfWork, *, now: datetime, zone: str | None = None) -> int:

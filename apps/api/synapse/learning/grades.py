@@ -12,7 +12,9 @@ from datetime import datetime
 from typing import Any, Final, Literal
 from uuid import UUID
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from synapse.learning.core.questions import Kind
@@ -23,6 +25,12 @@ _QUESTION: Final = text(
     FROM questions WHERE id = :id AND status = 'checked'
     """
 )
+_QUESTIONS: Final = text(
+    """
+    SELECT id, concept_id, kind, level, stem, options, answer_index, rubric, key_point_ids
+    FROM questions WHERE id = ANY(:ids) AND status = 'checked'
+    """
+).bindparams(bindparam("ids", type_=ARRAY(PG_UUID(as_uuid=True))))
 _INSERT_ANSWER: Final = text(
     """
     INSERT INTO check_answers
@@ -145,10 +153,7 @@ class StoredAnswer:
     grade: list[dict[str, Any]] | None
 
 
-async def question(session: AsyncSession, question_id: UUID) -> QuestionForGrading | None:
-    row = (await session.execute(_QUESTION, {"id": question_id})).first()
-    if row is None:
-        return None
+def _for_grading(row: Any) -> QuestionForGrading:
     return QuestionForGrading(
         row.id,
         row.concept_id,
@@ -160,6 +165,23 @@ async def question(session: AsyncSession, question_id: UUID) -> QuestionForGradi
         tuple(row.rubric or ()),
         tuple(row.key_point_ids),
     )
+
+
+async def question(session: AsyncSession, question_id: UUID) -> QuestionForGrading | None:
+    row = (await session.execute(_QUESTION, {"id": question_id})).first()
+    return None if row is None else _for_grading(row)
+
+
+async def questions(
+    session: AsyncSession, question_ids: Sequence[UUID]
+) -> dict[UUID, QuestionForGrading]:
+    """The checked questions among `question_ids`, in one read. A missing or unchecked one
+    is left out, so the caller sees only what it may grade or show."""
+    ids = list(dict.fromkeys(question_ids))
+    if not ids:
+        return {}
+    rows = await session.execute(_QUESTIONS, {"ids": ids})
+    return {row.id: _for_grading(row) for row in rows}
 
 
 async def insert_answer(
