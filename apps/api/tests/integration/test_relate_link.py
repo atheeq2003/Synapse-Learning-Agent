@@ -6,7 +6,6 @@ The plan is made by the planner job (scripted answers), the reply by the tutor r
 reply). Another learner can neither rate the callout nor see it.
 """
 
-import random
 from collections.abc import Iterator
 from typing import Any
 from uuid import UUID, uuid4
@@ -46,10 +45,10 @@ def api(stack: Stack) -> Iterator[Api]:
 
 
 @pytest.fixture(autouse=True)
-def own_plane(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Concepts of other tests share the database; each test gets its own two embedding axes."""
-    axes = random.sample(range(1, EMBEDDING_DIM), 2)
-    monkeypatch.setattr(finder, "PLANE", tuple(axes))
+def own_direction(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Concepts of other tests share the database; each test gets its own target direction, as the
+    finder tests do."""
+    monkeypatch.setattr(finder, "TARGET", tuple(finder.random_unit(EMBEDDING_DIM)))
 
 
 def plan_with_anchor(api: Api, stack: Stack, user: User, goal: UUID) -> tuple[UUID, UUID]:
