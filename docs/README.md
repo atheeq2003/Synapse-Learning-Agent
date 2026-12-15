@@ -8,5 +8,8 @@
 - [Hosted deployment](deployment.md): how `main` deploys to Railway and Vercel, and the one-time
   setup.
 
+- [The agent layer](agent-layer.md): what the supervisor and its three agents do, their tools, limits
+  and stop reasons, how to turn them off, and how to observe a run.
+
 - [Self-hosting](self-hosting.md): install the compose stack, upgrade it, back it up and restore it,
   and reset a password from the command line.
