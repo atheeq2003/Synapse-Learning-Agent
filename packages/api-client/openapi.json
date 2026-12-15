@@ -473,6 +473,30 @@
         "title": "ConfirmEmail",
         "type": "object"
       },
+      "CurrentPlanResponse": {
+        "description": "The accepted plan and the day to show now (`next_day` is null once the plan has no day from\ntoday on).",
+        "properties": {
+          "next_day": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DayResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "plan": {
+            "$ref": "#/components/schemas/PlanResponse"
+          }
+        },
+        "required": [
+          "plan",
+          "next_day"
+        ],
+        "title": "CurrentPlanResponse",
+        "type": "object"
+      },
       "DashboardOut": {
         "properties": {
           "due_reviews": {
@@ -529,6 +553,40 @@
           "pending_grades"
         ],
         "title": "DashboardOut",
+        "type": "object"
+      },
+      "DayResponse": {
+        "properties": {
+          "day": {
+            "title": "Day",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ItemResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "On"
+          }
+        },
+        "required": [
+          "day",
+          "on",
+          "items"
+        ],
+        "title": "DayResponse",
         "type": "object"
       },
       "DeletionRequest": {
@@ -1055,6 +1113,35 @@
           "billing"
         ],
         "title": "InstanceFlags",
+        "type": "object"
+      },
+      "ItemResponse": {
+        "properties": {
+          "concept_id": {
+            "format": "uuid",
+            "title": "Concept Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "minutes": {
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "concept_id",
+          "name",
+          "kind",
+          "minutes"
+        ],
+        "title": "ItemResponse",
         "type": "object"
       },
       "KeyOut": {
@@ -2130,6 +2217,127 @@
           "created_at"
         ],
         "title": "PendingGradeOut",
+        "type": "object"
+      },
+      "PlanRequest": {
+        "additionalProperties": false,
+        "description": "A planning run's deadline (the last day to plan for, counted from today) and daily time.",
+        "properties": {
+          "daily_minutes": {
+            "description": "Minutes a day to study.",
+            "maximum": 480.0,
+            "minimum": 15.0,
+            "title": "Daily Minutes",
+            "type": "integer"
+          },
+          "due_on": {
+            "description": "The deadline. Today or later.",
+            "format": "date",
+            "title": "Due On",
+            "type": "string"
+          }
+        },
+        "required": [
+          "due_on",
+          "daily_minutes"
+        ],
+        "title": "PlanRequest",
+        "type": "object"
+      },
+      "PlanResponse": {
+        "properties": {
+          "accepted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accepted At"
+          },
+          "daily_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Minutes"
+          },
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/DayResponse"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "due_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due On"
+          },
+          "goal": {
+            "title": "Goal",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "start_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start On"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "run_id",
+          "status",
+          "goal",
+          "due_on",
+          "daily_minutes",
+          "start_on",
+          "accepted_at",
+          "days"
+        ],
+        "title": "PlanResponse",
         "type": "object"
       },
       "ProbeItemOut": {
@@ -3279,7 +3487,7 @@
       },
       "RunRequest": {
         "additionalProperties": false,
-        "description": "The learner's request and a key that makes a retry safe. The same key returns the run it\nmade, and holds nothing new. `concept_id` is the concept the run is about (the tutor needs\none); an unknown concept is 404.",
+        "description": "The learner's request and a key that makes a retry safe. The same key returns the run it\nmade, and holds nothing new. `concept_id` is the concept the run is about (the tutor needs\none); an unknown concept is 404. `plan` gives a planning run its deadline and daily time.",
         "properties": {
           "concept_id": {
             "anyOf": [
@@ -3301,6 +3509,17 @@
             "pattern": "^[A-Za-z0-9_-]+$",
             "title": "Idempotency Key",
             "type": "string"
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlanRequest"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The deadline and daily time."
           },
           "request": {
             "maxLength": 2000,
@@ -3345,6 +3564,19 @@
           "cancelled": {
             "title": "Cancelled",
             "type": "boolean"
+          },
+          "plan_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The study plan the run stored.",
+            "title": "Plan Id"
           },
           "route": {
             "items": {
@@ -6288,6 +6520,158 @@
           }
         ],
         "summary": "Rate Relate",
+        "x-synapse-effects": [
+          "write"
+        ]
+      }
+    },
+    "/v1/plans/current": {
+      "get": {
+        "description": "The learner's latest accepted plan, with its next day (today, or the first day after it).\nNull when no plan has been accepted.",
+        "operationId": "get_current_plan",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/CurrentPlanResponse"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Current Plan"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Current Plan",
+        "x-synapse-effects": [
+          "read"
+        ]
+      }
+    },
+    "/v1/plans/{plan_id}": {
+      "get": {
+        "description": "One of the learner's study plans. 404 `not_found` for a plan that is not theirs.",
+        "operationId": "get_plan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Plan",
+        "x-synapse-effects": [
+          "read"
+        ]
+      }
+    },
+    "/v1/plans/{plan_id}/accept": {
+      "post": {
+        "description": "Accept a proposed plan. It changes only the plan's status; no concept state or review date\nchanges. Accepting a plan again returns it as it is. 404 `not_found` for a plan that is not\ntheirs.",
+        "operationId": "accept_plan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plan Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Accept Plan",
         "x-synapse-effects": [
           "write"
         ]
