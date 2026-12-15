@@ -1,6 +1,6 @@
 """Service functions of the graph module. The caller owns the transaction.
 
-Shared concepts are written in short steps, none open while the model answers (AD-22): embed, a
+Shared concepts are written in short steps, none open while the model answers: embed, a
 read to find near neighbours, the `small`-role confirmations, then one write under the
 graph-write lock that checks again what the read saw. `ConceptWriter` opens those transactions;
 the plain functions below take the unit of work and never commit.
@@ -288,6 +288,38 @@ async def topic_maps(
         root_id = survivors[row.concept_id]
         result[row.id] = TopicMap(row.id, root_id, held, pairs, row.shown_depth)
     return result
+
+
+PLANNING_TOPICS: Final = 100
+
+
+@dataclass(frozen=True, slots=True)
+class LearnerMap:
+    """The concepts on a learner's stored maps, with their names and direct prerequisites among
+    them (read only, for the planner's checks)."""
+
+    names: Mapping[UUID, str]
+    prerequisites: Mapping[UUID, frozenset[UUID]]
+
+
+async def learner_map(uow: UnitOfWork) -> LearnerMap:
+    """Every concept on the caller's stored maps. A topic still being built has no map yet and adds
+    nothing. Reads only; nothing is written."""
+    session = uow.session
+    user_id = uow.scope.user_id
+    rows = await topics.resolved_newest_first(session, user_id, PLANNING_TOPICS)
+    maps = await topic_maps(session, [row.id for row in rows], user_id)
+    names: dict[UUID, str] = {}
+    prerequisites: dict[UUID, set[UUID]] = {}
+    for topic_map in maps.values():
+        for node in topic_map.nodes:
+            names.setdefault(node.id, node.name)
+        for prerequisite, needs in topic_map.edges:
+            prerequisites.setdefault(needs, set()).add(prerequisite)
+    return LearnerMap(
+        names=names,
+        prerequisites={concept: frozenset(found) for concept, found in prerequisites.items()},
+    )
 
 
 @dataclass(frozen=True, slots=True)
