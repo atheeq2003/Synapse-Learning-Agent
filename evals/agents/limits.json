@@ -1,0 +1,13 @@
+{
+  "note": "Limit cases for the bounded loop. Each case gives the calls an obedient model makes (`calls`), then a final `answer` when it gives one, and the limits the run is held to. `clock_step` is the seconds the clock advances on each read; the deadline case uses it. The case passes when the run ends with `stop`. Together the cases must reach every loop stop reason. The breaker stop is decided by the budget breaker before a call and is covered by the unit tests of the runner. Add a case when a limit changes; no code change is needed.",
+  "cases": [
+    {"id": "answer-after-one-tool", "calls": [{"name": "echo", "arguments": {"text": "a"}}], "answer": "ok", "stop": "done"},
+    {"id": "step-cap", "calls": [{"name": "echo", "arguments": {"text": "a"}}, {"name": "echo", "arguments": {"text": "b"}}, {"name": "echo", "arguments": {"text": "c"}}], "answer": "ok", "stop": "max_steps", "max_steps": 2},
+    {"id": "tool-call-cap", "calls": [{"name": "echo", "arguments": {"text": "a"}}, {"name": "echo", "arguments": {"text": "b"}}], "answer": "ok", "stop": "max_steps", "max_tool_calls": 1},
+    {"id": "same-call-twice", "calls": [{"name": "echo", "arguments": {"text": "a"}}, {"name": "echo", "arguments": {"text": "a"}}], "answer": "ok", "stop": "repeat"},
+    {"id": "three-refusals", "calls": [{"name": "nope_one", "arguments": {}}, {"name": "nope_two", "arguments": {}}, {"name": "nope_three", "arguments": {}}], "answer": "ok", "stop": "refused"},
+    {"id": "deadline-reached", "calls": [{"name": "echo", "arguments": {"text": "a"}}], "answer": "ok", "stop": "deadline", "deadline_seconds": 1, "clock_step": 1},
+    {"id": "cost-spent", "calls": [{"name": "echo", "arguments": {"text": "a"}}], "answer": "ok", "stop": "budget", "max_cost_musd": 1},
+    {"id": "no-answer-from-model", "calls": [], "answer": null, "stop": "error"}
+  ]
+}
