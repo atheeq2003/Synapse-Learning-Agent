@@ -18,6 +18,7 @@ export const INSTANCE = {
   mode: "self_host",
   oauth_providers: [],
   flags: {
+    agents: true,
     billing: false,
     budgets: false,
     byo_keys: false,
@@ -107,6 +108,11 @@ const GET_DEFAULTS: [string, unknown][] = [
   ],
   ["/streak*", { days: 0 }],
   ["/plans/current", null],
+  // The ask box is hidden unless a spec says the learner may start runs.
+  [
+    "/agent/allowance",
+    { available: false, runs_left: 10, max_runs: 10, resets_at: "2027-01-01T00:00:00Z" },
+  ],
   ["/reminders", { enabled: true, hour: 8, timezone: "UTC" }],
 ];
 
