@@ -122,7 +122,7 @@ services:
       - --hostname
       - worker@%h
       - -Q
-      - map,default
+      - map,default,agent
       - --loglevel
       - INFO
     volumes:

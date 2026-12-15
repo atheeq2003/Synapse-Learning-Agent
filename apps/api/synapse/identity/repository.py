@@ -46,6 +46,7 @@ _MARK_DELETING: Final = text(
 # A share lock: a deletion request in flight waits for the writer that holds it, and a writer that
 # starts after the request commits sees `deleting`.
 _STATUS_FOR_SHARE: Final = text("SELECT status FROM users WHERE id = :id FOR SHARE")
+_IS_DEMO: Final = text("SELECT is_demo FROM users WHERE id = :id")
 _CONFIRM_EMAIL: Final = text(
     """
     UPDATE users SET email_confirmed_at = coalesce(email_confirmed_at, :now), updated_at = :now
@@ -393,3 +394,8 @@ async def revoke_working_session(
     """Revoke one working session of the scoped user. False when there is none with this id."""
     params = {"id": session_id, "now": now, "idle_after": idle_after}
     return await session.scalar(_REVOKE_OTHER_SESSION, params) is not None
+
+
+async def is_demo(session: AsyncSession, user_id: UUID) -> bool:
+    """Whether the account is the shared demo account (it cannot start agent runs)."""
+    return bool(await session.scalar(_IS_DEMO, {"id": user_id}))

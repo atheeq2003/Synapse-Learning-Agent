@@ -77,7 +77,7 @@ def test_exactly_one_beat(stack: dict[str, Any]) -> None:
     assert "beat" in beat["command"]
     worker = services(stack)["worker"]
     assert "worker" in worker["command"]
-    assert worker["command"][worker["command"].index("-Q") + 1] == "map,default"
+    assert worker["command"][worker["command"].index("-Q") + 1] == "map,default,agent"
 
 
 def test_api_health_is_readyz_and_worker_health_is_celery_ping(stack: dict[str, Any]) -> None:

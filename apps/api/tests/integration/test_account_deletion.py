@@ -170,9 +170,11 @@ def seed(api: Api, user: User) -> None:
     run = uuid4()
     api.owner(
         "INSERT INTO agent_runs (id, user_id, route, status, stop_reason, cost_micro_usd,"
-        " created_at, updated_at) VALUES (:id, :u, 'planner', 'finished', 'done', 0, now(), now())",
+        " idempotency_key, created_at, updated_at, ended_at)"
+        " VALUES (:id, :u, 'planner', 'finished', 'done', 0, :k, now(), now(), now())",
         id=run,
         u=uid,
+        k=f"key-{run.hex}",
     )
     api.owner(
         "INSERT INTO agent_steps (id, run_id, user_id, step_no, specialist, result_chars,"

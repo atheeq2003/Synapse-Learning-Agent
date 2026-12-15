@@ -73,8 +73,9 @@ def test_the_worker_runtime_flushes_on_shutdown(env: pytest.MonkeyPatch, tmp_pat
     rt.run(rt.resources())
     runtime._runtime = rt
     runtime.shutdown_runtime()
-    assert recorder.flushes == 1
-    assert len(built) == 1
+    # The shared gateway and the agent runs' gateway (no budget port) each flush once.
+    assert recorder.flushes == 2
+    assert len(built) == 2
     assert runtime._runtime is None
     runtime.shutdown_runtime()  # a second call (both signals fire) is harmless
-    assert recorder.flushes == 1
+    assert recorder.flushes == 2

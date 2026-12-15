@@ -117,6 +117,30 @@ async def count_rows(session: AsyncSession, entry: Entry, user_id: UUID) -> int:
     return int(await session.scalar(text(sql), {"id": user_id}) or 0)
 
 
+_CANCEL_AGENT_RUNS: Final = text(
+    """
+    UPDATE agent_runs
+    SET status = 'finished', stop_reason = 'done', cancelled = true, ended_at = :now,
+        lease_until = NULL, updated_at = :now
+    WHERE user_id = :id AND status IN ('queued', 'running')
+    """
+)
+_CLEAR_AGENT_ANSWERS: Final = text(
+    "UPDATE agent_runs SET answer = NULL, updated_at = :now WHERE user_id = :id"
+    " AND answer IS NOT NULL"
+)
+
+
+async def cancel_agent_runs(session: AsyncSession, user_id: UUID, now: datetime) -> int:
+    """End the learner's queued and running agent runs as cancelled (a reset does not keep a run
+    going). A run's job writes only while its row is running, so it writes nothing afterwards. The
+    budget hold of each run is released when the budget sweeper finds it expired. The answers the
+    learner read are cleared; the rows stay, so a reset cannot restore the daily run cap."""
+    await session.execute(_CLEAR_AGENT_ANSWERS, {"id": user_id, "now": now})
+    result = await session.execute(_CANCEL_AGENT_RUNS, {"id": user_id, "now": now})
+    return int(result.rowcount)  # type: ignore[attr-defined]
+
+
 async def cancel_pending(session: AsyncSession, table: str, user_id: UUID, now: datetime) -> int:
     """End the user's `pending` rows of one job table as `skipped`. A job that holds one (and
     settles only a pending row) then writes nothing. A row another transaction holds is waited

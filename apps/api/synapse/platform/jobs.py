@@ -20,6 +20,7 @@ from synapse.platform.llm.trace_purge import purge_enabled
 from synapse.platform.settings import Settings
 
 MAP_QUEUE: Final = "map"
+AGENT_QUEUE: Final = "agent"
 DEFAULT_QUEUE: Final = "default"
 MAP_BUILD_TASK: Final = "synapse.map.build"
 MAP_EXTEND_TASK: Final = "synapse.map.extend"
@@ -33,6 +34,7 @@ SWEEP_TASK: Final = "synapse.sweep"
 PURGE_TRACES_TASK: Final = "synapse.llm.purge_traces"
 AUDIT_PURGE_TASK: Final = "synapse.audit.purge"
 REMINDER_TASK: Final = "synapse.reminders.send"
+AGENT_RUN_TASK: Final = "synapse.agents.run_agent"
 SWEEP_EVERY_SECONDS: Final = 30.0
 PURGE_SCHEDULE: Final = crontab(hour=3, minute=20)  # UTC, once a night
 AUDIT_PURGE_SCHEDULE: Final = crontab(hour=3, minute=40)  # UTC, once a night, after the traces
@@ -78,7 +80,10 @@ def build_celery(settings: Settings, include: list[str] | None = None) -> Celery
         }
     app.conf.update(
         task_default_queue=DEFAULT_QUEUE,
-        task_routes={MAP_BUILD_TASK: {"queue": MAP_QUEUE}},
+        task_routes={
+            MAP_BUILD_TASK: {"queue": MAP_QUEUE},
+            AGENT_RUN_TASK: {"queue": AGENT_QUEUE},
+        },
         task_acks_late=True,
         task_reject_on_worker_lost=True,
         task_ignore_result=True,

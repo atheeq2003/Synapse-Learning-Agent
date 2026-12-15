@@ -84,3 +84,14 @@ memory_reset:
 account_deletion:
   ip: { limit: 10, window_seconds: 3600 }
   user: { limit: 3, window_seconds: 3600 }
+# Agent runs: starting one holds its budget and enqueues a job, so a learner gets a few an hour on
+# top of the daily cap (config/agents.yaml). The stream holds a connection like the map stream.
+agent_run:
+  ip: { limit: 60, window_seconds: 3600 }
+  user: { limit: 20, window_seconds: 3600 }
+agent_stream:
+  ip: { limit: 120, window_seconds: 60 }
+  user: { limit: 30, window_seconds: 60 }
+agent_cancel:
+  ip: { limit: 120, window_seconds: 60 }
+  user: { limit: 60, window_seconds: 60 }

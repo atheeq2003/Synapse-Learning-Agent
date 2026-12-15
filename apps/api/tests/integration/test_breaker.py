@@ -370,6 +370,9 @@ async def test_spend_and_breaker_state_are_exported(
         "synapse.jobs.age",
         "synapse.extraction.lag",
         "synapse.llm.traces.purged",
+        "synapse.agent.runs",
+        "synapse.agent.steps",
+        "synapse.agent.run.cost_musd",
     }
 
 

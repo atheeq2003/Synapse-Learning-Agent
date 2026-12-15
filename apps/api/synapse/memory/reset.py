@@ -174,7 +174,9 @@ async def run(
 
 
 async def _cancel(session: AsyncSession, user_id: UUID, now: datetime) -> int:
-    return sum([await repository.cancel_pending(session, t, user_id, now) for t in RESET_CANCELS])
+    return sum(
+        [await repository.cancel_pending(session, t, user_id, now) for t in RESET_CANCELS]
+    ) + (await repository.cancel_agent_runs(session, user_id, now))
 
 
 async def _remaining(session: AsyncSession, user_id: UUID) -> int:

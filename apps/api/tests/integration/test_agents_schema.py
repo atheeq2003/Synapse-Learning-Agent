@@ -60,10 +60,11 @@ async def new_run(stack: Stack, user: UUID) -> UUID:
     await as_owner(
         stack,
         "INSERT INTO agent_runs (id, user_id, route, status, stop_reason, cost_micro_usd,"
-        " created_at, updated_at)"
-        " VALUES (:id, :u, 'planner', 'finished', 'done', 42, now(), now())",
+        " idempotency_key, created_at, updated_at, ended_at)"
+        " VALUES (:id, :u, 'planner', 'finished', 'done', 42, :k, now(), now(), now())",
         id=run,
         u=user,
+        k=f"key-{run.hex}",
     )
     return run
 

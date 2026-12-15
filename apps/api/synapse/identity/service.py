@@ -522,6 +522,11 @@ async def require_active(uow: UnitOfWork) -> None:
         raise AccountDeletingError
 
 
+async def is_demo(uow: UnitOfWork) -> bool:
+    """Whether the caller is the shared demo account."""
+    return await repository.is_demo(uow.session, uow.scope.user_id)
+
+
 async def me(uow: UnitOfWork) -> Account:
     with tracer.start_as_current_span("identity.me"):
         user = await repository.get_user(uow.session, uow.scope.user_id)

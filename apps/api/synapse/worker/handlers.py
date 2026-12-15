@@ -135,6 +135,26 @@ async def handle_relate_plan(
         detach_trace(token)
 
 
+async def handle_agent_run(
+    run: Callable[[UUID, UUID], Awaitable[str]],
+    run_id: UUID,
+    user_id: UUID,
+    headers: Mapping[str, Any] | None,
+) -> str:
+    """Run one agent run inside the trace and request id of the request that started it."""
+    token = attach_trace(headers)
+    request_id = (headers or {}).get(REQUEST_ID)
+    bound = {REQUEST_ID: request_id} if isinstance(request_id, str) and request_id else {}
+    try:
+        with (
+            structlog.contextvars.bound_contextvars(**bound),
+            tracer.start_as_current_span("worker.agent_run"),
+        ):
+            return await run(run_id, user_id)
+    finally:
+        detach_trace(token)
+
+
 async def handle_sweep(sweep: Callable[[datetime], Awaitable[int]], now: datetime) -> int:
     with tracer.start_as_current_span("worker.sweep"):
         return await sweep(now)

@@ -6,10 +6,12 @@ trusted: a tool name must be on the offered list, arguments must parse into the 
 a result is only ever text inside a data block.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Final
+from typing import Final, Literal
+from uuid import UUID
 
 import structlog
 from opentelemetry import trace
@@ -36,7 +38,7 @@ from synapse.errors import DomainError
 from synapse.platform.db import UnitOfWork
 from synapse.platform.llm.config import Role
 from synapse.platform.llm.errors import LlmError
-from synapse.platform.llm.gateway import LlmGateway, Message
+from synapse.platform.llm.gateway import LlmGateway, Message, StepResult
 from synapse.platform.llm.steps import FinalAnswer, outcome_text
 
 log = structlog.get_logger("synapse.agents")
@@ -51,13 +53,34 @@ TOOL_FAILED_NOTE: Final = "The tool could not answer this request. Try another s
 
 @dataclass(frozen=True)
 class LoopOutcome:
-    """How a loop ended. `answer` is set only for `done`; any other stop leaves it None."""
+    """How a loop ended. `answer` is set only for `done`; any other stop leaves it None.
+    `cancelled` is set when the loop stopped at a step because a cancel was asked (stop `done`)."""
 
     stop: StopReason
     answer: str | None
     steps: int
     tool_calls: int
     cost_musd: int
+    cancelled: bool = False
+
+
+@dataclass(frozen=True)
+class LoopStep:
+    """What one model turn did, for the caller to record (counts and digests, never a text the
+    caller would not store). `kind` is `final`, `tool` (a tool ran), `refused` or `tool_failed`."""
+
+    step: int
+    kind: Literal["final", "tool", "refused", "tool_failed"]
+    tool: str | None
+    arguments: str | None  # the call key (tool name and arguments), for a digest
+    result: str | None  # the tool's text, full length; None when no tool ran
+    cost_musd: int
+    input_tokens: int
+    output_tokens: int
+
+
+Observer = Callable[[LoopStep], Awaitable[None]]
+Cancelled = Callable[[], Awaitable[bool]]
 
 
 def loop_limits(limits: AgentLimits, specialist: str) -> LoopLimits:
@@ -79,34 +102,67 @@ def _quoted(name: str, text: str) -> str:
     return f'<data name="{name}">\n{safe}\n</data>'
 
 
+@asynccontextmanager
+async def _tool_scope(
+    uow: UnitOfWork | None,
+    open_uow: Callable[[], AbstractAsyncContextManager[UnitOfWork]] | None,
+) -> AsyncIterator[UnitOfWork]:
+    """The unit of work one tool call runs in: the given one, or a fresh user-scoped one that is
+    open only while the tool runs (so no transaction is open while the model is called)."""
+    if uow is not None:
+        yield uow
+        return
+    if open_uow is None:  # run_loop passes exactly one of the two
+        raise ValueError("pass one of uow or open_uow")
+    async with open_uow() as scoped:
+        yield scoped
+
+
 async def run_loop(
     *,
     gateway: LlmGateway,
-    uow: UnitOfWork,
     now: datetime,
     clock: Callable[[], float],
     prompt_id: str,
     request: str,
     tools: Sequence[Tool],
     limits: LoopLimits,
+    uow: UnitOfWork | None = None,
+    open_uow: Callable[[], AbstractAsyncContextManager[UnitOfWork]] | None = None,
+    user_id: UUID | None = None,
+    observe: Observer | None = None,
+    cancelled: Cancelled | None = None,
     role: Role | None = None,
 ) -> LoopOutcome:
     """Run one specialist's loop until a stop reason. `clock` returns monotonic seconds; `now` is
-    the time the tools read as the present. The tools run in `uow`, so they see only its user.
+    the time the tools read as the present.
+
+    Tools run in `uow` (a test passes one), or in a user-scoped unit of work opened for each tool
+    call by `open_uow` (the job does this, so no transaction is held across a model call). The
+    learner is `user_id`, or the scope of `uow`. `observe` sees each model turn after it ends;
+    `cancelled` is asked before each turn and a true answer stops the loop as `done`.
 
     Provider and budget failures end the run with a stop reason. Any other exception (a database
     error, a bug) propagates: the caller records the run as `error` and does not retry it."""
+    if (uow is None) == (open_uow is None):
+        raise ValueError("pass one of uow or open_uow")
+    learner = user_id if user_id is not None else (uow.scope.user_id if uow is not None else None)
+    if learner is None:
+        raise ValueError("pass user_id when tools open their own unit of work")
     specs = specs_for(tools)
     offered = {tool.name: tool for tool in tools}
-    ctx = ToolContext(uow=uow, now=now)
-    user_id = uow.scope.user_id
     history: list[Message] = [Message("user", _quoted("request", request))]
     state = LoopState()
     answer: str | None = None
+    was_cancelled = False
     started = clock()
 
     with tracer.start_as_current_span("agents.loop"):
         while True:
+            if cancelled is not None and await cancelled():
+                state = finish(state)
+                was_cancelled = True
+                break
             state = begin_turn(state, limits, elapsed_seconds=clock() - started)
             if state.stopped:
                 break
@@ -118,7 +174,7 @@ async def run_loop(
                         tools=specs,
                         messages=history,
                         role=role,
-                        user_id=user_id,
+                        user_id=learner,
                     )
                 except BreakerOpenError:
                     state = stop_with(state, StopReason.BREAKER_OPEN)
@@ -131,9 +187,11 @@ async def run_loop(
                     break
             state = spend(state, turn.result.cost_micro_usd)
             outcome = turn.outcome
+            tokens = (turn.result.usage.input_tokens, turn.result.usage.output_tokens)
             if isinstance(outcome, FinalAnswer):
                 state = finish(state)
                 answer = outcome.text
+                await _observed(observe, state, "final", None, None, None, turn, tokens)
                 break
             history.append(Message("assistant", outcome_text(outcome)))
             key = call_key(outcome.name, outcome.arguments)
@@ -141,25 +199,38 @@ async def run_loop(
             if tool is None:
                 state = refuse(state, key)
                 history.append(Message("user", REFUSED_NOTE))
+                await _observed(observe, state, "refused", outcome.name, key, None, turn, tokens)
                 continue
             try:
                 args = parse_arguments(tool, outcome.arguments)
             except ValidationError:
                 state = refuse(state, key)
                 history.append(Message("user", REFUSED_NOTE))
+                await _observed(observe, state, "refused", tool.name, key, None, turn, tokens)
                 continue
             state = request_tool(state, key, limits)
             if state.stopped:
+                await _observed(observe, state, "refused", tool.name, key, None, turn, tokens)
                 break
             with tracer.start_as_current_span("agents.tool"):
                 try:
-                    text = await execute(tool, args, ctx, max_chars=limits.max_result_chars)
+                    async with _tool_scope(uow, open_uow) as tool_uow:
+                        text = await execute(
+                            tool,
+                            args,
+                            ToolContext(uow=tool_uow, now=now),
+                            max_chars=limits.max_result_chars,
+                        )
                 except DomainError:  # an unknown id, another user's id, a missing concept
                     state = tool_failed(state)
                     history.append(Message("user", TOOL_FAILED_NOTE))
+                    await _observed(
+                        observe, state, "tool_failed", tool.name, key, None, turn, tokens
+                    )
                     continue
             state = tool_succeeded(state)
             history.append(Message("user", _quoted("tool_result", text)))
+            await _observed(observe, state, "tool", tool.name, key, text, turn, tokens)
 
     stop = state.stop or StopReason.ERROR
     log.info(
@@ -168,13 +239,41 @@ async def run_loop(
         steps=state.steps,
         tool_calls=state.tool_calls,
         cost_micro_usd=state.cost_musd,
+        cancelled=was_cancelled,
     )
     return LoopOutcome(
         stop=stop,
-        answer=answer if stop is StopReason.DONE else None,
+        answer=answer if stop is StopReason.DONE and not was_cancelled else None,
         steps=state.steps,
         tool_calls=state.tool_calls,
         cost_musd=state.cost_musd,
+        cancelled=was_cancelled,
+    )
+
+
+async def _observed(
+    observe: Observer | None,
+    state: LoopState,
+    kind: Literal["final", "tool", "refused", "tool_failed"],
+    tool: str | None,
+    arguments: str | None,
+    result: str | None,
+    turn: StepResult,
+    tokens: tuple[int, int],
+) -> None:
+    if observe is None:
+        return
+    await observe(
+        LoopStep(
+            step=state.steps,
+            kind=kind,
+            tool=tool,
+            arguments=arguments,
+            result=result,
+            cost_musd=turn.result.cost_micro_usd,
+            input_tokens=tokens[0],
+            output_tokens=tokens[1],
+        )
     )
 
 
