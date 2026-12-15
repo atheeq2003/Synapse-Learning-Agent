@@ -767,11 +767,14 @@ REGISTRY: Final[dict[Key, Kind]] = {
     ("POST", "/v1/agent/runs"): OwnOnly(
         202, {"request": "quiz me on transformers", "idempotency_key": "isolation-agent-key"}
     ),
+    ("GET", "/v1/agent/runs/{run_id}"): Owned(_agent_run_of_a),
+    ("GET", "/v1/agent/allowance"): OwnOnly(200),
     ("GET", "/v1/agent/runs/{run_id}/stream"): Owned(_agent_run_of_a),
     ("POST", "/v1/agent/runs/{run_id}/cancel"): Owned(_agent_run_of_a),
     ("GET", "/v1/plans/current"): OwnOnly(200),
     ("GET", "/v1/plans/{plan_id}"): Owned(_plan_of_a),
     ("POST", "/v1/plans/{plan_id}/accept"): Owned(_plan_of_a),
+    ("POST", "/v1/plans/{plan_id}/discard"): Owned(_plan_of_a),
     ("GET", "/v1/topics/{topic_id}/probe"): Owned(_probe_ready_topic_of_a),
     ("POST", "/v1/topics/{topic_id}/probe"): Owned(
         _probe_ready_topic_of_a, {"idempotency_key": "isolation-probe-key"}
