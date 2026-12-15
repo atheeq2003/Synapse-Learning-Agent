@@ -190,10 +190,24 @@
       },
       "AgentStopped": {
         "additionalProperties": false,
+        "description": "The end of a run. `message` is set only for `unroutable`: no specialist ran, so the plain\nsentence the learner reads travels here (every other answer travels as a result).",
         "properties": {
           "cancelled": {
             "title": "Cancelled",
             "type": "boolean"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message"
           },
           "steps": {
             "minimum": 0,
