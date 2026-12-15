@@ -63,6 +63,7 @@ class InstanceFlags(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     budgets: bool
+    agents: bool
     demo: bool
     byo_keys: bool
     email: bool
@@ -123,6 +124,8 @@ class Settings(BaseSettings):
     feature_reminders: bool | None = None
     feature_push: bool | None = None
     feature_billing: bool | None = None
+    # The agent layer (ask box, runs). Unlike the others it is on for both modes unless turned off.
+    feature_agents: bool | None = None
     # Outgoing email. Needed when the `email` flag is on; then startup names any that are missing.
     # Declared after the flags so the check can read them; checked even when unset.
     web_base_url: str | None = Field(default=None, validate_default=True)
@@ -430,7 +433,9 @@ class Settings(BaseSettings):
         values = {
             name: _resolve(self.instance_mode, getattr(self, f"feature_{name}"))
             for name in InstanceFlags.model_fields
+            if name != "agents"
         }
+        values["agents"] = True if self.feature_agents is None else self.feature_agents
         for name in _NEEDS_EMAIL:
             override: bool | None = getattr(self, f"feature_{name}")
             values[name] = email if override is None else override
