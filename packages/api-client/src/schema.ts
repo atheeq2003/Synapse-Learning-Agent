@@ -4,6 +4,27 @@
  */
 
 export interface paths {
+    "/v1/agent/allowance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Allowance
+         * @description Whether the learner can start agent runs here, and how many they have left today. The ask
+         *     box reads it; a demo account or an instance with agents off is `available: false`.
+         */
+        get: operations["get_allowance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/agent/runs": {
         parameters: {
             query?: never;
@@ -18,9 +39,30 @@ export interface paths {
          * @description Start an agent run. It is charged to the learner's budget (its worst case is held, never
          *     more than what is left). 403 `demo_refused` for the demo account; 402 `budget_exceeded` when
          *     the month's budget is used up; 503 `breaker_open` when the instance's daily limit is reached;
-         *     429 `agent_daily_limit` with the time it resets.
+         *     429 `agent_daily_limit` with the time it resets; 404 `not_found` when agents are off here.
          */
         post: operations["post_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agent/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Run
+         * @description A run's status, route, stop reason and the plan it stored, for a page that opens after the
+         *     run started. 404 `not_found` for a run that is not yours.
+         */
+        get: operations["get_run"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -909,6 +951,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/plans/{plan_id}/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Discard Plan
+         * @description Discard a proposed plan. It is kept but never offered again; an accepted plan is returned
+         *     as it is. No concept state or review date changes. 404 `not_found` for a plan that is not
+         *     theirs.
+         */
+        post: operations["discard_plan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/probes/{probe_id}": {
         parameters: {
             query?: never;
@@ -1626,6 +1690,25 @@ export interface components {
             v: 1;
         };
         /**
+         * Allowance
+         * @description What the learner may still start today. `available` is false for a demo account and on an
+         *     instance with agents off; the counts are then still shown, and nothing can start.
+         */
+        Allowance: {
+            /** Available */
+            available: boolean;
+            /** Max Runs */
+            max_runs: number;
+            /**
+             * Resets At
+             * Format: date-time
+             * @description When today's count resets (UTC midnight).
+             */
+            resets_at: string;
+            /** Runs Left */
+            runs_left: number;
+        };
+        /**
          * AnswerRequest
          * @description Send `selected_index` for a multiple-choice question, `text` for a free-text one. The
          *     `idempotency_key` makes a retry safe: the same key returns the first result.
@@ -1988,6 +2071,8 @@ export interface components {
          * @description What this instance offers, derived from `INSTANCE_MODE` and `FEATURE_*` overrides.
          */
         InstanceFlags: {
+            /** Agents */
+            agents: boolean;
             /** Billing */
             billing: boolean;
             /** Budgets */
@@ -3573,6 +3658,35 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_allowance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Allowance"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     post_run: {
         parameters: {
             query?: never;
@@ -3596,6 +3710,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunStarted"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunState"];
                 };
             };
             /** @description Problem (RFC 9457 problem+json) */
@@ -4945,6 +5090,40 @@ export interface operations {
         };
     };
     accept_plan: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The value of the `synapse_csrf` cookie. */
+                "X-Synapse-CSRF": string;
+            };
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanResponse"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    discard_plan: {
         parameters: {
             query?: never;
             header: {
