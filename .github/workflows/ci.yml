@@ -214,7 +214,14 @@ jobs:
             done
           done
       - name: Download the embedding model for the real-embedder tests
-        run: uv run python -c "from synapse.platform.embedder import warm_up; warm_up('${{ runner.temp }}/models')"
+        # Hugging Face rate-limits shared runner IPs (HTTP 429). Retry with a growing pause so a
+        # burst of limits does not fail the whole job.
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if uv run python -c "from synapse.platform.embedder import warm_up; warm_up('${{ runner.temp }}/models')"; then break; fi
+            if [ "$attempt" -eq 5 ]; then echo "could not download the embedding model"; exit 1; fi
+            sleep $((attempt * 30))
+          done
       - run: uv run pytest --cov=synapse
         env:
           EMBEDDING_CACHE_DIR: ${{ runner.temp }}/models

@@ -24,6 +24,13 @@ class MessageNotFinishedError(DomainError):
     detail = "That reply is not finished yet."
 
 
+class QuestionNotCheckedError(DomainError):
+    """A reply can ask only a checked multiple-choice question of its own concept."""
+
+    code = "question_not_checked"
+    detail = "That question is not a checked question of this concept."
+
+
 class UnknownBlockError(DomainError):
     """The message holds no analogy with that id."""
 

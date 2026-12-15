@@ -7,7 +7,6 @@ per prompt id; the adapter records every call so a test can say how many model c
 
 import asyncio
 import json
-import random
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any, cast
@@ -85,10 +84,10 @@ def api(stack: Stack) -> Iterator[Api]:
 
 
 @pytest.fixture(autouse=True)
-def own_plane(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Concepts of other tests share the database; each test gets its own two embedding axes."""
-    axes = random.sample(range(1, EMBEDDING_DIM), 2)
-    monkeypatch.setattr(finder, "PLANE", tuple(axes))
+def own_direction(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Concepts of other tests share the database; each test gets its own target direction, as the
+    finder tests do."""
+    monkeypatch.setattr(finder, "TARGET", tuple(finder.random_unit(EMBEDDING_DIM)))
 
 
 def request_plan(stack: Stack, user: User, concept_id: UUID, now: datetime = NOW) -> UUID | None:

@@ -33,6 +33,7 @@ from synapse.tutor.core import notes as notes_core
 from synapse.tutor.core import relate as relate_core
 from synapse.tutor.errors import (
     MessageNotFinishedError,
+    QuestionNotCheckedError,
     RetryNotPossibleError,
     StreamInProgressError,
     UnknownBlockError,
@@ -70,6 +71,8 @@ class MessageView:
     reply_to_id: UUID | None
     created_at: datetime
     relate: RelateView | None = None
+    # The checked question an agent reply asks: the stem and options, never the key.
+    question: learning.ServedQuestion | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +116,9 @@ async def _views(
     }
     names = await graph.concept_names(uow.session, sorted(shown))
     topics = await graph.topics_holding(uow, sorted(names))
+    cards = await learning.checked_mcq_cards(
+        uow, [r.question_id for r in rows if r.question_id is not None], concept_id=concept_id
+    )
     views = []
     for r in rows:
         relate = None
@@ -136,6 +142,7 @@ async def _views(
                 r.reply_to_id,
                 r.created_at,
                 relate,
+                None if r.question_id is None else cards.get(r.question_id),
             )
         )
     return views
@@ -164,6 +171,99 @@ async def open_thread(uow: UnitOfWork, concept_id: UUID, *, now: datetime) -> Th
         if found is None:  # the row was there a moment ago
             raise NotFoundError
         return await _view(uow, found[0], resolved)
+
+
+@dataclass(frozen=True, slots=True)
+class AgentContext:
+    """What the tutor agent is told about a concept, as quoted data: the concept, the learner's
+    level and their memory notes. The same data a tutor reply is given."""
+
+    concept: str
+    description: str
+    level: str
+    memory: str
+
+
+async def agent_context(uow: UnitOfWork, concept_id: UUID, *, now: datetime) -> AgentContext | None:
+    """The concept's context for the caller, or None when the concept does not exist. Read only."""
+    with tracer.start_as_current_span("tutor.agent_context"):
+        words = await graph.concept_words(uow.session, concept_id)
+        if words is None:
+            return None
+        level = await _level(uow, concept_id, words[0], now=now)
+        notes = notes_core.build_notes(
+            [notes_core.Note(n.kind, n.text) for n in await memory.notes_for(uow, concept_id)]
+        )
+        return AgentContext(words[0], words[1], level, notes)
+
+
+async def store_agent_exchange(
+    uow: UnitOfWork,
+    concept_id: UUID,
+    *,
+    question: str,
+    reply: str,
+    question_id: UUID | None,
+    prompt_id: str,
+    model: str,
+    now: datetime,
+) -> UUID:
+    """Store the learner's request and the agent's reply as two normal messages in the concept's
+    thread (the thread is opened if it does not exist). The reply may ask one checked question of
+    this concept; any other question is refused and nothing is stored. Returns the reply's id.
+    Raises `StreamInProgressError` while a reply in the thread still streams (a stream that died is
+    failed first, as a send does). Only messages are written: no evidence, no state."""
+    with tracer.start_as_current_span("tutor.store_agent_exchange"):
+        await identity.require_active(uow)
+        if (
+            question_id is not None
+            and (await learning.checked_mcq_card(uow, question_id, concept_id=concept_id)) is None
+        ):
+            raise QuestionNotCheckedError
+        thread = await open_thread(uow, concept_id, now=now)
+        session, user_id = uow.session, uow.scope.user_id
+        await repository.lock_thread(session, user_id, thread.id)
+        for message_id, updated_at in await repository.streaming(session, user_id, thread.id):
+            if updated_at < now - _STALE:
+                await repository.fail_stale(
+                    session, user_id, message_id, cutoff=now - _STALE, now=now
+                )
+            else:
+                raise StreamInProgressError
+        learner_id, reply_id = new_id(), new_id()
+        await repository.insert_message(
+            session,
+            message_id=learner_id,
+            thread_id=thread.id,
+            user_id=user_id,
+            role="user",
+            content=question,
+            status="complete",
+            reply_to_id=None,
+            now=now,
+        )
+        await repository.insert_agent_reply(
+            session,
+            message_id=reply_id,
+            thread_id=thread.id,
+            user_id=user_id,
+            content=reply,
+            reply_to_id=learner_id,
+            question_id=question_id,
+            prompt_id=prompt_id,
+            model=model,
+            now=now,
+        )
+        headers = trace_headers()
+        await repository.touch_thread(
+            session,
+            thread.id,
+            now,
+            traceparent=headers.get(TRACEPARENT),
+            request_id=headers.get(REQUEST_ID),
+        )
+        log.info("agent_reply_stored", has_question=question_id is not None)
+        return reply_id
 
 
 async def relate_candidates(

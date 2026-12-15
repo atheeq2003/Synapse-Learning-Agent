@@ -13,6 +13,14 @@ export type TutorRelate = {
   topicName: string | null;
 };
 
+/** A checked multiple-choice question a reply asks: the stem and options, never the key. */
+export type TutorQuestion = {
+  id: string;
+  level: "recall" | "apply" | "transfer";
+  stem: string;
+  options: readonly string[];
+};
+
 export type TutorMessage = {
   id: string;
   role: "user" | "assistant";
@@ -21,6 +29,8 @@ export type TutorMessage = {
   /** The API's code when a reply failed (`provider_error`, ...). */
   errorCode: string | null;
   relate: TutorRelate | null;
+  /** The question an agent reply asks, if any; answered through the question route. */
+  question: TutorQuestion | null;
 };
 
 export type ThreadState = {
@@ -61,6 +71,15 @@ export function fromApi(message: MessageOut): TutorMessage {
     content: message.content,
     status: message.status,
     errorCode: message.error_code,
+    question:
+      message.question == null
+        ? null
+        : {
+            id: message.question.id,
+            level: message.question.level,
+            stem: message.question.stem,
+            options: message.question.options,
+          },
     relate:
       relate == null
         ? null
@@ -115,7 +134,7 @@ export function reduceThread(state: ThreadState, action: ThreadAction): ThreadSt
         finished: null,
         messages: [
           ...state.messages,
-          { id: action.tempId, role: "user", content: action.content ?? "", status: "complete", errorCode: null, relate: null },
+          { id: action.tempId, role: "user", content: action.content ?? "", status: "complete", errorCode: null, relate: null, question: null },
         ],
       };
     }
@@ -133,7 +152,7 @@ export function reduceThread(state: ThreadState, action: ThreadAction): ThreadSt
               ? patch(swapped, event.message_id, (m) => ({ ...m, status: "streaming", content: "" }))
               : [
                   ...swapped,
-                  { id: event.message_id, role: "assistant", content: "", status: "streaming", errorCode: null, relate: null },
+                  { id: event.message_id, role: "assistant", content: "", status: "streaming", errorCode: null, relate: null, question: null },
                 ],
           };
         }

@@ -2,6 +2,7 @@ import { useCallback } from "react";
 
 import { Markdown } from "@/components/tutor/markdown";
 import { RatingControls } from "@/components/tutor/rating-controls";
+import { QuestionCard } from "@/components/tutor/question-card";
 import { RelateCallout } from "@/components/tutor/relate-callout";
 import { Button } from "@/components/ui/button";
 import type { TutorMessage, TutorRelate } from "@/lib/tutor/thread";
@@ -51,6 +52,7 @@ export function Message({
       ) : (
         <Markdown source={message.content} streaming={streaming} analogyControls={rateable ? analogyControls : undefined} />
       )}
+      {rateable && message.question !== null && <QuestionCard question={message.question} />}
       {rateable && message.relate !== null && onOpenRelate && onDismissRelate && (
         <RelateCallout
           messageId={message.id}

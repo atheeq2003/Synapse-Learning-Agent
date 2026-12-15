@@ -22,6 +22,7 @@ from synapse.agents.errors import AgentDailyLimitError, DemoRefusedError
 from synapse.budget import service as budget
 from synapse.budget.service import BudgetConfig, BudgetExceededError
 from synapse.errors import NotFoundError
+from synapse.graph import service as graph
 from synapse.identity import service as identity
 from synapse.platform.db import UnitOfWork
 from synapse.platform.ids import new_id
@@ -61,8 +62,11 @@ async def start(
     now: datetime,
     limits: AgentLimits,
     budget_config: BudgetConfig | None,
+    concept_id: UUID | None = None,
 ) -> Started:
     """Start a run for the caller. The same key returns the run it made, with nothing new held.
+    `concept_id` names the concept the run is about (the tutor needs one); it is checked to exist
+    (NotFoundError otherwise) and stored as the concept's surviving id.
 
     Refused (nothing written): the demo account, an account being deleted, a learner who has used
     today's runs, a month's budget that is used up, and an instance whose daily limit is reached
@@ -80,6 +84,8 @@ async def start(
         existing = await repository.by_key(session, user_id, key)
         if existing is not None:
             return Started(existing[0], existing[1], created=False)
+        if concept_id is not None:
+            concept_id = await graph.resolve_existing_concept(session, concept_id)
         day_start = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
         started_today = await repository.count_since(session, user_id, day_start)
         if not rules.runs_allowed(started_today, limits.run.max_runs_per_day):
@@ -108,6 +114,7 @@ async def start(
             reservation_id=reservation.id if reservation is not None else None,
             reserved=reserved,
             lease_until=rules.lease_until(now),
+            concept_id=concept_id,
             now=now,
         )
         if not inserted:  # the same key arrived in the same moment: give the hold back

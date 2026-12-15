@@ -1649,6 +1649,16 @@
             "title": "Id",
             "type": "string"
           },
+          "question": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuestionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "relate": {
             "anyOf": [
               {
@@ -2358,6 +2368,44 @@
           "code"
         ],
         "title": "Problem",
+        "type": "object"
+      },
+      "QuestionOut": {
+        "description": "A checked multiple-choice question a reply asks. Answer it at `POST /questions/{id}/answers`\nwith `selected_index`; the key is never sent.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "level": {
+            "enum": [
+              "recall",
+              "apply",
+              "transfer"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "stem": {
+            "title": "Stem",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "level",
+          "stem",
+          "options"
+        ],
+        "title": "QuestionOut",
         "type": "object"
       },
       "QuickCheckAnswer": {
@@ -3231,8 +3279,21 @@
       },
       "RunRequest": {
         "additionalProperties": false,
-        "description": "The learner's request and a key that makes a retry safe. The same key returns the run it\nmade, and holds nothing new.",
+        "description": "The learner's request and a key that makes a retry safe. The same key returns the run it\nmade, and holds nothing new. `concept_id` is the concept the run is about (the tutor needs\none); an unknown concept is 404.",
         "properties": {
+          "concept_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The concept the run is about.",
+            "title": "Concept Id"
+          },
           "idempotency_key": {
             "description": "A client-made key.",
             "maxLength": 64,

@@ -21,6 +21,7 @@ from sqlalchemy.exc import OperationalError
 from synapse.agents import job as agent_job
 from synapse.agents.config import load_agents_config
 from synapse.agents.specialists.map import MapSettings, live_ports, map_specialist
+from synapse.agents.specialists.tutor import tutor_specialist
 from synapse.audit import service as audit
 from synapse.budget import service as budget_service
 from synapse.budget.config import load_budget_config
@@ -437,6 +438,8 @@ class Runtime:
                         budget_config=budget_config,
                     ),
                 ),
+                # The tutor's model calls are the learner's, so they use the run's gateway.
+                "tutor": tutor_specialist(),
             },
             clock=_now,
             shared_gateway=gateway,
