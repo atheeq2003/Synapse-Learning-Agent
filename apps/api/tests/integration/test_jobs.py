@@ -21,6 +21,8 @@ from structlog.contextvars import bind_contextvars, clear_contextvars
 from synapse.graph.mapbuild import MapBuilder
 from synapse.platform.db import ContentDatabase
 from synapse.platform.jobs import (
+    AGENT_QUEUE,
+    AGENT_RUN_TASK,
     DEFAULT_QUEUE,
     MAP_BUILD_TASK,
     MAP_QUEUE,
@@ -63,7 +65,10 @@ def test_the_app_is_configured_for_late_acks_and_two_queues(celery_app: Celery) 
     assert conf.task_acks_late is True
     assert conf.task_reject_on_worker_lost is True
     assert conf.worker_prefetch_multiplier == 1
-    assert conf.task_routes == {MAP_BUILD_TASK: {"queue": MAP_QUEUE}}
+    assert conf.task_routes == {
+        MAP_BUILD_TASK: {"queue": MAP_QUEUE},
+        AGENT_RUN_TASK: {"queue": AGENT_QUEUE},
+    }
     assert conf.task_default_queue == DEFAULT_QUEUE
     assert sorted(entry["task"] for entry in conf.beat_schedule.values()) == [
         "synapse.audit.purge",

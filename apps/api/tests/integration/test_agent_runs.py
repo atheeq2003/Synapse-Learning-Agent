@@ -130,7 +130,13 @@ def test_a_start_queues_the_run_and_sends_it_to_the_agent_queue(
         " FROM agent_runs WHERE id = :id",
         id=UUID(run_id),
     )[0]
-    assert (row.status, row.route, row.reserved_musd, row.leased) == ("queued", "pending", 0, True)
+    cap = load_agents_config().run.max_cost_musd
+    assert (row.status, row.route, row.reserved_musd, row.leased) == (
+        "queued",
+        "pending",
+        cap,
+        True,
+    )
 
 
 def test_the_same_key_returns_the_same_run_and_sends_nothing_new(
