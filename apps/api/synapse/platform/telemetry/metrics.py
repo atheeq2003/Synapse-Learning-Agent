@@ -10,7 +10,9 @@ from the API receiving a tutor message to its first `msg.delta` being sent;
 (0 when none waits), so a job that keeps failing shows as a rising line;
 `synapse.extraction.lag` is a histogram of seconds from a thread's last message to the end of its
 extraction; `synapse.llm.traces.purged` counts LLM traces the nightly purge asked Langfuse to
-delete. They are exported
+delete; `synapse.agent.runs` counts ended agent runs by route and stop reason;
+`synapse.agent.steps` counts model calls made by agent runs; `synapse.agent.run.cost_musd` is a
+histogram of what each ended run spent (micro-USD). They are exported
 over OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Attributes are never added: no user, no text.
 """
 
@@ -33,6 +35,9 @@ TUTOR_FIRST_TOKEN_DURATION: Final = "synapse.tutor.first_token.duration"  # noqa
 JOBS_AGE: Final = "synapse.jobs.age"
 EXTRACTION_LAG: Final = "synapse.extraction.lag"
 LLM_TRACES_PURGED: Final = "synapse.llm.traces.purged"
+AGENT_RUNS: Final = "synapse.agent.runs"
+AGENT_STEPS: Final = "synapse.agent.steps"
+AGENT_RUN_COST: Final = "synapse.agent.run.cost_musd"
 METRIC_NAMES: Final = (
     BREAKER_STATE,
     LLM_SPEND,
@@ -42,6 +47,9 @@ METRIC_NAMES: Final = (
     JOBS_AGE,
     EXTRACTION_LAG,
     LLM_TRACES_PURGED,
+    AGENT_RUNS,
+    AGENT_STEPS,
+    AGENT_RUN_COST,
 )
 
 _provider: MeterProvider | None = None
@@ -53,6 +61,9 @@ _first_token: Histogram | None = None
 _jobs_age: _Gauge | None = None
 _extraction_lag: Histogram | None = None
 _traces_purged: Counter | None = None
+_agent_runs: Counter | None = None
+_agent_steps: Counter | None = None
+_agent_run_cost: Histogram | None = None
 
 
 def configure_metrics(settings: Settings) -> MeterProvider:
@@ -71,6 +82,7 @@ def install(provider: MeterProvider) -> MeterProvider:
     """Create the fixed instruments on `provider` (tests pass one with an in-memory reader)."""
     global _provider, _state, _spend, _topic_resolve, _first_node, _first_token
     global _jobs_age, _extraction_lag, _traces_purged
+    global _agent_runs, _agent_steps, _agent_run_cost
     _provider = provider
     meter = provider.get_meter("synapse")
     _state = meter.create_gauge(BREAKER_STATE, description="1 while the breaker is open")
@@ -92,6 +104,15 @@ def install(provider: MeterProvider) -> MeterProvider:
     )
     _traces_purged = meter.create_counter(
         LLM_TRACES_PURGED, unit="{trace}", description="LLM traces sent for deletion by the purge"
+    )
+    _agent_runs = meter.create_counter(
+        AGENT_RUNS, unit="{run}", description="Ended agent runs by route and stop reason"
+    )
+    _agent_steps = meter.create_counter(
+        AGENT_STEPS, unit="{step}", description="Model calls made by agent runs"
+    )
+    _agent_run_cost = meter.create_histogram(
+        AGENT_RUN_COST, unit="musd", description="Micro-USD each ended agent run spent"
     )
     return provider
 
@@ -134,3 +155,19 @@ def record_extraction_lag(seconds: float) -> None:
 def add_traces_purged(count: int) -> None:
     if _traces_purged is not None and count > 0:
         _traces_purged.add(count)
+
+
+def record_agent_run(*, route: str, stop: str) -> None:
+    """One run ended. Only the route name and the stop reason are attributes (fixed words)."""
+    if _agent_runs is not None:
+        _agent_runs.add(1, {"route": route, "stop_reason": stop})
+
+
+def add_agent_steps(count: int) -> None:
+    if _agent_steps is not None and count > 0:
+        _agent_steps.add(count)
+
+
+def record_agent_cost(micro_usd: int) -> None:
+    if _agent_run_cost is not None:
+        _agent_run_cost.record(max(micro_usd, 0))
