@@ -30,6 +30,7 @@ def row(**changes: Any) -> RunRow:
         "cancelled": False,
         "cancel_requested": False,
         "answer": "Here it is.",
+        "answer_specialist": "tutor",
         "steps": 2,
         "cost_musd": 120,
         "reserved_musd": 500,
@@ -110,6 +111,18 @@ async def test_a_run_that_ended_unrouted_snapshots_an_empty_route_and_its_stop()
     assert events[1].stop_reason is StopReason.UNROUTABLE  # type: ignore[union-attr]
 
 
+async def test_an_unroutable_run_snapshots_its_plain_message_on_its_stop() -> None:
+    message = "I can't help with that here."
+    events = snapshot_events(row(route="none", answer=message, stop_reason="unroutable"))
+    assert events[-1].message == message  # type: ignore[union-attr]
+
+
+async def test_a_finished_run_carries_no_message_on_its_stop() -> None:
+    events = snapshot_events(row())
+    assert isinstance(events[-1], AgentStopped)
+    assert events[-1].message is None
+
+
 def stream_of_a_finished_run() -> list[tuple[str, Any]]:
     return [
         (entry_id(0), AgentRoute(route=["tutor"])),
@@ -172,3 +185,9 @@ async def test_a_live_stream_whose_run_ended_without_a_stop_sends_the_row_stop(
     frames = await collect(streamer(FakeRedis(stream)), plan)
     assert events_of(frames)[-1] == (None, "agent.stopped")
     assert agent_stream.snapshot_events(row())  # the row holds what the snapshot needs
+
+
+def test_the_snapshot_names_the_specialist_that_gave_the_answer() -> None:
+    events = snapshot_events(row(route="map,tutor", answer="Map done.", answer_specialist="map"))
+    results = [event for event in events if isinstance(event, AgentResult)]
+    assert [(event.specialist, event.text) for event in results] == [("map", "Map done.")]
