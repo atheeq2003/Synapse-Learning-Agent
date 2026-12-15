@@ -41,8 +41,8 @@ ENTRIES: Final[tuple[Entry, ...]] = (
     # Relate plans name messages (their source reply) and concepts: they go before the messages.
     # Derived from memory and tutor replies, so a reset clears them too.
     Entry("relate_plans", "user_id", 8, None, reset_clears=True),
-    # One agent run: its route, status, stop reason and cost (no learner text). Kept by a reset,
-    # so a reset cannot restore the daily run cap.
+    # One agent run: its route, status, stop reason and cost. Kept by a reset, so a reset cannot
+    # restore the daily run cap. A reset clears its answer text, the only learner text it holds.
     Entry("agent_runs", "user_id", 9, "agent_runs"),
     Entry("messages", "user_id", 10, "tutor_threads", reset_clears=True),
     Entry("tutor_threads", "user_id", 20, "tutor_threads", reset_clears=True),
