@@ -1,6 +1,279 @@
 {
   "components": {
     "schemas": {
+      "AgentEvent": {
+        "description": "The JSON of one `data:` line of an agent run stream; `type` says which.",
+        "discriminator": {
+          "mapping": {
+            "agent.partial": "#/components/schemas/AgentPartial",
+            "agent.result": "#/components/schemas/AgentResult",
+            "agent.route": "#/components/schemas/AgentRoute",
+            "agent.step": "#/components/schemas/AgentStep",
+            "agent.stopped": "#/components/schemas/AgentStopped",
+            "agent.tool": "#/components/schemas/AgentTool"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/AgentRoute"
+          },
+          {
+            "$ref": "#/components/schemas/AgentStep"
+          },
+          {
+            "$ref": "#/components/schemas/AgentTool"
+          },
+          {
+            "$ref": "#/components/schemas/AgentPartial"
+          },
+          {
+            "$ref": "#/components/schemas/AgentResult"
+          },
+          {
+            "$ref": "#/components/schemas/AgentStopped"
+          }
+        ],
+        "title": "AgentEvent"
+      },
+      "AgentPartial": {
+        "additionalProperties": false,
+        "properties": {
+          "specialist": {
+            "enum": [
+              "map",
+              "tutor",
+              "planner"
+            ],
+            "title": "Specialist",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 4000,
+            "title": "Text",
+            "type": "string"
+          },
+          "type": {
+            "const": "agent.partial",
+            "default": "agent.partial",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "specialist",
+          "text"
+        ],
+        "title": "AgentPartial",
+        "type": "object"
+      },
+      "AgentResult": {
+        "additionalProperties": false,
+        "properties": {
+          "specialist": {
+            "enum": [
+              "map",
+              "tutor",
+              "planner"
+            ],
+            "title": "Specialist",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 4000,
+            "title": "Text",
+            "type": "string"
+          },
+          "type": {
+            "const": "agent.result",
+            "default": "agent.result",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "specialist",
+          "text"
+        ],
+        "title": "AgentResult",
+        "type": "object"
+      },
+      "AgentRoute": {
+        "additionalProperties": false,
+        "properties": {
+          "route": {
+            "items": {
+              "enum": [
+                "map",
+                "tutor",
+                "planner"
+              ],
+              "type": "string"
+            },
+            "maxItems": 3,
+            "title": "Route",
+            "type": "array"
+          },
+          "type": {
+            "const": "agent.route",
+            "default": "agent.route",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "route"
+        ],
+        "title": "AgentRoute",
+        "type": "object"
+      },
+      "AgentStep": {
+        "additionalProperties": false,
+        "properties": {
+          "cost_musd": {
+            "minimum": 0,
+            "title": "Cost Musd",
+            "type": "integer"
+          },
+          "specialist": {
+            "enum": [
+              "map",
+              "tutor",
+              "planner"
+            ],
+            "title": "Specialist",
+            "type": "string"
+          },
+          "step": {
+            "minimum": 1,
+            "title": "Step",
+            "type": "integer"
+          },
+          "type": {
+            "const": "agent.step",
+            "default": "agent.step",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "specialist",
+          "step",
+          "cost_musd"
+        ],
+        "title": "AgentStep",
+        "type": "object"
+      },
+      "AgentStopped": {
+        "additionalProperties": false,
+        "properties": {
+          "cancelled": {
+            "title": "Cancelled",
+            "type": "boolean"
+          },
+          "steps": {
+            "minimum": 0,
+            "title": "Steps",
+            "type": "integer"
+          },
+          "stop_reason": {
+            "$ref": "#/components/schemas/StopReason"
+          },
+          "type": {
+            "const": "agent.stopped",
+            "default": "agent.stopped",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "stop_reason",
+          "cancelled",
+          "steps"
+        ],
+        "title": "AgentStopped",
+        "type": "object"
+      },
+      "AgentTool": {
+        "additionalProperties": false,
+        "properties": {
+          "result_chars": {
+            "minimum": 0,
+            "title": "Result Chars",
+            "type": "integer"
+          },
+          "specialist": {
+            "enum": [
+              "map",
+              "tutor",
+              "planner"
+            ],
+            "title": "Specialist",
+            "type": "string"
+          },
+          "step": {
+            "minimum": 1,
+            "title": "Step",
+            "type": "integer"
+          },
+          "tool": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Tool",
+            "type": "string"
+          },
+          "type": {
+            "const": "agent.tool",
+            "default": "agent.tool",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "specialist",
+          "step",
+          "tool",
+          "result_chars"
+        ],
+        "title": "AgentTool",
+        "type": "object"
+      },
       "AnswerRequest": {
         "description": "Send `selected_index` for a multiple-choice question, `text` for a free-text one. The\n`idempotency_key` makes a retry safe: the same key returns the first result.",
         "properties": {
@@ -2956,6 +3229,105 @@
         "title": "ReviewSummaryOut",
         "type": "object"
       },
+      "RunRequest": {
+        "additionalProperties": false,
+        "description": "The learner's request and a key that makes a retry safe. The same key returns the run it\nmade, and holds nothing new.",
+        "properties": {
+          "idempotency_key": {
+            "description": "A client-made key.",
+            "maxLength": 64,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "request": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Request",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request",
+          "idempotency_key"
+        ],
+        "title": "RunRequest",
+        "type": "object"
+      },
+      "RunStarted": {
+        "properties": {
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "finished"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "status"
+        ],
+        "title": "RunStarted",
+        "type": "object"
+      },
+      "RunState": {
+        "properties": {
+          "cancelled": {
+            "title": "Cancelled",
+            "type": "boolean"
+          },
+          "route": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Route",
+            "type": "array"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "finished"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Reason"
+          }
+        },
+        "required": [
+          "run_id",
+          "status",
+          "route",
+          "stop_reason",
+          "cancelled"
+        ],
+        "title": "RunState",
+        "type": "object"
+      },
       "ScoreEvent": {
         "description": "One event that changed the score. `effect` is signed; `raised` gives the direction when it\nrounds to 0. `source` is null when the event has none (a self-report, an inferred pass).",
         "properties": {
@@ -3330,6 +3702,21 @@
         ],
         "title": "Status",
         "type": "object"
+      },
+      "StopReason": {
+        "enum": [
+          "done",
+          "max_steps",
+          "budget",
+          "deadline",
+          "repeat",
+          "refused",
+          "breaker_open",
+          "unroutable",
+          "error"
+        ],
+        "title": "StopReason",
+        "type": "string"
       },
       "StreakOut": {
         "description": "Consecutive local days with a completed check or review, ending today (or yesterday while\ntoday has none yet).",
@@ -3751,6 +4138,190 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/v1/agent/runs": {
+      "post": {
+        "description": "Start an agent run. It is charged to the learner's budget (its worst case is held, never\nmore than what is left). 403 `demo_refused` for the demo account; 402 `budget_exceeded` when\nthe month's budget is used up; 503 `breaker_open` when the instance's daily limit is reached;\n429 `agent_daily_limit` with the time it resets.",
+        "operationId": "post_run",
+        "parameters": [
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Post Run",
+        "x-synapse-effects": [
+          "llm",
+          "write"
+        ]
+      }
+    },
+    "/v1/agent/runs/{run_id}/cancel": {
+      "post": {
+        "description": "Stop a run. A queued run ends now; a running one stops at its next step as `done` and\ncancelled. What it spent is kept and the rest of its hold is released. 404 `not_found` for a\nrun that is not yours.",
+        "operationId": "cancel_run",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Cancel Run",
+        "x-synapse-effects": [
+          "write"
+        ]
+      }
+    },
+    "/v1/agent/runs/{run_id}/stream": {
+      "get": {
+        "description": "Stream a run's steps, tool calls, answer and stop. Reconnect with `Last-Event-ID` to get\nonly what came after it. After the stream has expired (an hour after the run ended) the\nstream is a snapshot from the run's row. 404 `not_found` for a run that is not yours.",
+        "operationId": "get_run_stream",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Entry id to resume after.",
+            "in": "header",
+            "name": "Last-Event-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Entry id to resume after.",
+              "title": "Last-Event-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentEvent"
+                }
+              }
+            },
+            "description": "`text/event-stream`. Each event has `event: <type>`, a JSON `data:` line shaped like `AgentEvent`, and, when it came from the run's stream, an `id:` to resume from with `Last-Event-ID`. Lines starting with `:` are pings."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Run Stream",
+        "x-synapse-effects": [
+          "read"
+        ]
+      }
+    },
     "/v1/answers/{answer_id}": {
       "get": {
         "description": "The state of one of your answers. 404 for an id that is not yours.",
