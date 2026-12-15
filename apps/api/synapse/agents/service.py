@@ -246,7 +246,6 @@ async def finish_run(
     )
     if finished is not None:
         await _settle(uow, finished, now=now, budget_config=budget_config)
-        log.info("agent_run_finished", stop_reason=stop.value, cancelled=cancelled)
     return finished
 
 

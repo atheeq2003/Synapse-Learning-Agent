@@ -47,7 +47,7 @@ _CLAIM: Final = text(
     UPDATE agent_runs SET status = 'running', lease_until = :lease, updated_at = :now
     WHERE id = :id AND status = 'queued'
     RETURNING reservation_id, reserved_musd, cancel_requested, concept_id, plan_due_on,
-              plan_daily_minutes
+              plan_daily_minutes, created_at
     """
 )
 _RENEW: Final = text(
@@ -133,6 +133,7 @@ class Claim:
     cancel_requested: bool
     concept_id: UUID | None  # the concept the run is for, None when it is not about one
     plan: PlanInput | None = None  # set for a planning run
+    created_at: datetime | None = None  # when the run was queued: the start of its SLO clocks
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,7 +224,14 @@ async def claim(
     plan = None
     if row.plan_due_on is not None and row.plan_daily_minutes is not None:
         plan = PlanInput(row.plan_due_on, row.plan_daily_minutes)
-    return Claim(row.reservation_id, row.reserved_musd, row.cancel_requested, row.concept_id, plan)
+    return Claim(
+        row.reservation_id,
+        row.reserved_musd,
+        row.cancel_requested,
+        row.concept_id,
+        plan,
+        row.created_at,
+    )
 
 
 async def renew(

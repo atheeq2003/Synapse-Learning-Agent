@@ -208,6 +208,8 @@ class _Job:
     held_musd: int
     concept_id: UUID | None = None
     plan: repository.PlanInput | None = None
+    # When the run was queued: the start of the route and run durations (queue wait included).
+    queued_at: datetime | None = None
     steps: int = 0
     # What the learner's hold has paid so far (shared content and zero-cost steps excluded).
     billed_musd: int = 0
@@ -241,6 +243,14 @@ class _Job:
                 cost_musd=decision.cost_musd,
                 now=self.deps.clock(),
             )
+        log.info(
+            "agent_step_done",
+            run_id=str(self.run_id),
+            step=self.steps,
+            specialist=SUPERVISOR,
+            kind="route",
+            cost_micro_usd=decision.cost_musd,
+        )
 
     async def observe(self, specialist: str, step: LoopStep) -> None:
         """Record one model turn: its counts and digests on the run, and the stream events."""
@@ -270,6 +280,15 @@ class _Job:
                 cost_musd=billed,
                 now=now,
             )
+        log.info(
+            "agent_step_done",
+            run_id=str(self.run_id),
+            step=self.steps,
+            specialist=specialist,
+            kind=step.kind,
+            tool=tool,
+            cost_micro_usd=billed,
+        )
         known = _known(specialist)
         if known is None:
             return
@@ -294,6 +313,10 @@ def _digest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
+def _seconds_since(start: datetime, now: datetime) -> float:
+    return (now - start).total_seconds()
+
+
 async def run_agent(deps: RunDeps, run_id: UUID, user_id: UUID) -> Outcome:
     """Run one queued run to its end. Does nothing when the run is not queued for this learner."""
     now = deps.clock()
@@ -310,9 +333,10 @@ async def run_agent(deps: RunDeps, run_id: UUID, user_id: UUID) -> Outcome:
         held_musd=claimed.reserved_musd,
         concept_id=claimed.concept_id,
         plan=claimed.plan,
+        queued_at=claimed.created_at,
     )
-    log.info("agent_run_started", run_id=str(run_id))
     with tracer.start_as_current_span("agents.run"):
+        log.info("agent_run_started", run_id=str(run_id))
         renewer = asyncio.create_task(_keep_lease(deps, run_id, user_id))
         try:
             ending = await _run(job, cancel_asked=claimed.cancel_requested)
@@ -341,6 +365,8 @@ async def _run(job: _Job, *, cancel_asked: bool) -> _Ending:
     # A route the table does not allow is no route at all: the run is unroutable.
     route = checked_route(decision.route)
     log.info("agent_route_decided", run_id=str(job.run_id), route=rules.route_text(route))
+    if job.queued_at is not None:
+        metrics.record_agent_route(_seconds_since(job.queued_at, deps.clock()))
     async with deps.database.user_tx(job.user_id) as uow:
         await service.set_route(uow, job.run_id, route, deps.clock())
     await job.stream.emit(AgentRoute(route=list(route)))
@@ -414,9 +440,12 @@ async def _end(job: _Job, ending: _Ending) -> None:
         )
     if finished is None:
         return
-    metrics.record_agent_run(route=rules.route_text(ending.route), stop=ending.stop.value)
+    route = rules.route_text(ending.route)
+    metrics.record_agent_run(route=route, stop=ending.stop.value)
     metrics.add_agent_steps(finished.steps)
     metrics.record_agent_cost(finished.cost_musd)
+    if job.queued_at is not None:
+        metrics.record_agent_run_duration(_seconds_since(job.queued_at, now))
     await job.stream.emit(
         AgentStopped(
             stop_reason=ending.stop,
@@ -429,8 +458,10 @@ async def _end(job: _Job, ending: _Ending) -> None:
     log.info(
         "agent_run_stopped",
         run_id=str(job.run_id),
+        route=route,
         stop_reason=ending.stop.value,
         cancelled=ending.cancelled,
+        steps=finished.steps,
     )
 
 
@@ -488,5 +519,13 @@ async def sweep_expired(
             )
             await stream.end()
             metrics.record_agent_run(route=rules.route_text(()), stop=StopReason.ERROR.value)
-            log.info("agent_run_expired", run_id=str(run_id))
+            log.info(
+                "agent_run_stopped",
+                run_id=str(run_id),
+                route=rules.route_text(()),
+                stop_reason=StopReason.ERROR.value,
+                cancelled=False,
+                expired=True,
+                steps=finished.steps,
+            )
         return ended
