@@ -53,6 +53,7 @@ export type RefreshReview = components["schemas"]["RefreshReviewOut"];
 export type Dashboard = components["schemas"]["DashboardOut"];
 export type NextStep = Dashboard["next_steps"][number];
 export type Streak = components["schemas"]["StreakOut"];
+export type CurrentPlan = components["schemas"]["CurrentPlanResponse"];
 export type GraphCluster = Dashboard["graph"][number];
 export type GraphNode = GraphCluster["concepts"][number];
 export type PendingGrade = Dashboard["pending_grades"][number];
@@ -569,6 +570,8 @@ export function createWebApi(options: WebApiOptions = {}) {
     /** Consecutive days, in the given IANA zone (else the saved one), with a completed check or review. */
     streak: (zone?: string) =>
       toResult<Streak>(client.GET("/v1/streak", { params: { query: { tz: zone } } })),
+    /** The accepted study plan and its day to show now; null when no plan has been accepted. */
+    currentPlan: () => toResult<CurrentPlan | null>(client.GET("/v1/plans/current")),
     /** One page of the Memory list, newest activity first; `q` searches concept names. */
     memory: (query: { q?: string; cursor?: string; limit?: number } = {}) =>
       toResult<MemoryList>(client.GET("/v1/memory", { params: { query } })),
