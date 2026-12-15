@@ -1572,10 +1572,19 @@ export interface components {
              */
             v: 1;
         };
-        /** AgentStopped */
+        /**
+         * AgentStopped
+         * @description The end of a run. `message` is set only for `unroutable`: no specialist ran, so the plain
+         *     sentence the learner reads travels here (every other answer travels as a result).
+         */
         AgentStopped: {
             /** Cancelled */
             cancelled: boolean;
+            /**
+             * Message
+             * @default null
+             */
+            message: string | null;
             /** Steps */
             steps: number;
             stop_reason: components["schemas"]["StopReason"];

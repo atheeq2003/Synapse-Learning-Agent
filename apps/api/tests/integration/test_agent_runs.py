@@ -25,6 +25,7 @@ from synapse.agents.core.events import (
     request_key,
     stream_key,
 )
+from synapse.agents.core.route import RouteDecision
 from synapse.agents.core.stops import StopReason
 from synapse.agents.runner import tools_by_name
 from synapse.platform.db import Database, SchedDatabase
@@ -91,10 +92,12 @@ def finish_run(api: Api, run_id: str, *, route: str = "none", answer: str | None
     """End a run as the owner role does, so the stream reads it as ended."""
     api.owner(
         "UPDATE agent_runs SET status = 'finished', stop_reason = 'done', ended_at = now(),"
-        " updated_at = now(), route = :route, answer = :answer, lease_until = NULL WHERE id = :id",
+        " updated_at = now(), route = :route, answer = :answer,"
+        " answer_specialist = :specialist, lease_until = NULL WHERE id = :id",
         id=UUID(run_id),
         route=route,
         answer=answer,
+        specialist=route if answer is not None else None,
     )
 
 
@@ -239,6 +242,7 @@ def test_an_expired_stream_of_an_ended_run_is_a_snapshot_from_the_row(api: Api, 
     assert [name for _, name, _ in events] == ["agent.route", "agent.result", "agent.stopped"]
     assert all(entry is None for entry, _, _ in events)  # a snapshot carries no entry ids
     assert events[1][2]["text"] == "Transformers are neural networks."
+    assert events[1][2]["specialist"] == "tutor"
 
 
 def test_a_lease_that_ran_out_ends_the_run_as_error_and_says_so(
@@ -309,8 +313,8 @@ def run_deps(stack: Stack, root: Path, steps: list[Any], route: tuple[str, ...])
     write_prompt(root, "agent_loop", 1, "Read the data, call a tool or answer.")
     adapter = FixtureAdapter(steps={PROMPT: steps})
 
-    async def routed(request: str) -> tuple[str, ...]:
-        return route
+    async def routed(request: str, user_id: UUID) -> RouteDecision:
+        return RouteDecision(route=route)
 
     async def tutor(ctx: agent_job.SpecialistContext) -> agent_job.SpecialistResult:
         outcome = await ctx.loop(prompt_id=PROMPT, tools=tools_by_name(["search_concepts"]))

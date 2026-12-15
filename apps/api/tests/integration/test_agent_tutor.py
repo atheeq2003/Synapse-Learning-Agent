@@ -22,6 +22,7 @@ from redis.asyncio import Redis as AsyncRedis
 from synapse.agents import job as agent_job
 from synapse.agents.config import load_agents_config
 from synapse.agents.core import tutor as tutor_core
+from synapse.agents.core.route import RouteDecision
 from synapse.agents.core.stops import StopReason
 from synapse.agents.specialists.tutor import TUTOR_TOOLS, tutor_specialist
 from synapse.agents.tools import TOOLS, ConceptArguments, ToolContext, execute, tool_named
@@ -144,8 +145,8 @@ def run_tutor(
     """Start one tutor run for the learner on a concept, run its job, and return the run row."""
     run_id = start(api, user, request, concept_id)
 
-    async def routed(text: str) -> tuple[str, ...]:
-        return ("tutor",)
+    async def routed(text: str, user_id: UUID) -> RouteDecision:
+        return RouteDecision(route=("tutor",))
 
     async def go() -> None:
         adapter = FixtureAdapter({}, steps={PROMPT: steps})

@@ -71,10 +71,14 @@ class AgentResult(_Event):
 
 
 class AgentStopped(_Event):
+    """The end of a run. `message` is set only for `unroutable`: no specialist ran, so the plain
+    sentence the learner reads travels here (every other answer travels as a result)."""
+
     type: Literal["agent.stopped"] = "agent.stopped"
     stop_reason: StopReason
     cancelled: bool
     steps: int = Field(ge=0)
+    message: str | None = Field(default=None, max_length=TEXT_CHARS)
 
 
 AgentEvent = Annotated[

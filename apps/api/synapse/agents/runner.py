@@ -101,7 +101,7 @@ def loop_limits(limits: AgentLimits, specialist: str) -> LoopLimits:
     )
 
 
-def _quoted(name: str, text: str) -> str:
+def quoted(name: str, text: str) -> str:
     """Wrap text in a named data block. Angle brackets are escaped: no text can close the block."""
     safe = text.replace("<", "&lt;").replace(">", "&gt;")
     return f'<data name="{name}">\n{safe}\n</data>'
@@ -160,9 +160,9 @@ async def run_loop(
         raise ValueError("pass user_id when tools open their own unit of work")
     specs = specs_for(tools)
     offered = {tool.name: tool for tool in tools}
-    history: list[Message] = [Message("user", _quoted("request", request))]
+    history: list[Message] = [Message("user", quoted("request", request))]
     # More quoted data for the prompt (a concept's level, its notes): data, never instructions.
-    history.extend(Message("user", _quoted(name, text)) for name, text in context)
+    history.extend(Message("user", quoted(name, text)) for name, text in context)
     state = LoopState()
     answer: str | None = None
     was_cancelled = False
@@ -249,7 +249,7 @@ async def run_loop(
                     )
                     continue
             state = tool_succeeded(state)
-            history.append(Message("user", _quoted("tool_result", text)))
+            history.append(Message("user", quoted("tool_result", text)))
             await _observed(observe, state, "tool", tool.name, key, text, turn, tokens, shared)
 
     stop = state.stop or StopReason.ERROR

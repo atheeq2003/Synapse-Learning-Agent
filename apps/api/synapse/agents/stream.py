@@ -11,7 +11,7 @@ import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Final
+from typing import Final, cast
 from uuid import UUID
 
 import structlog
@@ -27,6 +27,7 @@ from synapse.agents.core.events import (
     AgentResult,
     AgentRoute,
     AgentStopped,
+    SpecialistName,
     comment,
     encode,
     frame,
@@ -91,14 +92,17 @@ def snapshot_events(row: RunRow) -> list[AgentEvent]:
     route = rules.route_from_text(row.route) if row.route != rules.ROUTE_PENDING else None
     if route is not None:
         events.append(AgentRoute(route=list(route)))
-    if row.answer is not None and route:
-        events.append(AgentResult(specialist=route[-1], text=row.answer))
+    if row.answer is not None and route and row.answer_specialist is not None:
+        specialist = cast(SpecialistName, row.answer_specialist)
+        events.append(AgentResult(specialist=specialist, text=row.answer))
     if row.status == service.FINISHED and row.stop_reason is not None:
+        unroutable = row.stop_reason == StopReason.UNROUTABLE.value
         events.append(
             AgentStopped(
                 stop_reason=StopReason(row.stop_reason),
                 cancelled=row.cancelled,
                 steps=row.steps,
+                message=row.answer if unroutable else None,
             )
         )
     return events

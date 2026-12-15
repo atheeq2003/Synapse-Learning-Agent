@@ -20,6 +20,7 @@ from redis.asyncio import Redis as AsyncRedis
 
 from synapse.agents import job as agent_job
 from synapse.agents.config import load_agents_config
+from synapse.agents.core.route import RouteDecision
 from synapse.agents.core.stops import StopReason
 from synapse.agents.specialists.planner import PROMPT_ID, planner_specialist
 from synapse.platform.db import Database
@@ -84,8 +85,8 @@ def run_planner(
 ) -> dict[str, Any]:
     """Run one planning run's job and return its row."""
 
-    async def routed(text: str) -> tuple[str, ...]:
-        return ("planner",)
+    async def routed(text: str, user_id: UUID) -> RouteDecision:
+        return RouteDecision(route=("planner",))
 
     async def go() -> None:
         adapter = FixtureAdapter({}, steps={PROMPT_ID: steps})

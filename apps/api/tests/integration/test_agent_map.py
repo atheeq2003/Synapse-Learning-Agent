@@ -20,6 +20,7 @@ from redis.asyncio import Redis as AsyncRedis
 from synapse.agents import job as agent_job
 from synapse.agents.config import load_agents_config
 from synapse.agents.core import proposal
+from synapse.agents.core.route import RouteDecision
 from synapse.agents.core.stops import StopReason
 from synapse.agents.specialists.map import MAP_TOOLS, MapSettings, live_ports, map_specialist
 from synapse.budget.service import default_config
@@ -108,8 +109,8 @@ def run_map(
     """Start one map run for the learner, run its job, and return the run row."""
     run_id = start(api, user, topic)
 
-    async def routed(request: str) -> tuple[str, ...]:
-        return ("map",)
+    async def routed(request: str, user_id: UUID) -> RouteDecision:
+        return RouteDecision(route=("map",))
 
     async def go() -> None:
         adapter = FixtureAdapter({"topic_policy@v1": ALLOWED}, steps={PROMPT: steps})
