@@ -76,9 +76,32 @@ async def reserve(
         return await _reserve(uow, estimate, now, config)
 
 
+async def hold(
+    uow: UnitOfWork, *, amount_musd: int, now: datetime, config: BudgetConfig
+) -> Reservation:
+    """Hold a given amount (a run's worst case, sized by the caller). Raises `BudgetExceededError`
+    when it does not fit in what is left this month, and `BreakerOpenError` when the instance's
+    daily limit is reached. Nothing is written when either is raised."""
+    if amount_musd <= 0:
+        raise ValueError("a hold must be above zero")
+    with tracer.start_as_current_span("budget.hold"):
+        return await _hold(uow, amount_musd, now, config)
+
+
 async def _reserve(
     uow: UnitOfWork, estimate: CallEstimate, now: datetime, config: BudgetConfig
 ) -> Reservation:
+    amount = rules.estimate(
+        input_chars=estimate.input_chars,
+        expected_output_tokens=estimate.expected_output_tokens,
+        input_per_mtok=estimate.input_per_mtok,
+        output_per_mtok=estimate.output_per_mtok,
+        knobs=config.knobs,
+    )
+    return await _hold(uow, amount, now, config)
+
+
+async def _hold(uow: UnitOfWork, amount: int, now: datetime, config: BudgetConfig) -> Reservation:
     user_id = uow.scope.user_id
     session = uow.session
     kind, plan = _kind(user_id)
@@ -89,13 +112,6 @@ async def _reserve(
     account = await repository.lock_account(session, user_id)
     if account is None:  # the insert above just made it, or it already existed
         raise RuntimeError("budget account missing")
-    amount = rules.estimate(
-        input_chars=estimate.input_chars,
-        expected_output_tokens=estimate.expected_output_tokens,
-        input_per_mtok=estimate.input_per_mtok,
-        output_per_mtok=estimate.output_per_mtok,
-        knobs=config.knobs,
-    )
     # Lock order: the account row, then the day row (every writer does the same).
     today = rules.day_start(now)
     await repository.ensure_day(session, today, now)
