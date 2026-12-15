@@ -1,0 +1,7 @@
+{
+  "note": "The live routing baseline: the prompt version, model and date it was recorded with, and the routing accuracy. Committed empty: no number is made up. Record it with a live run (`uv run python -m tests.evals.agent_eval --live --record-baseline`, with a key) and commit the result. A live run fails only when its accuracy drops below this value by more than the tolerance (0.05).",
+  "prompt_id": null,
+  "model": null,
+  "recorded_on": null,
+  "routing_accuracy": null
+}
