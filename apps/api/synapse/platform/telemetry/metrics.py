@@ -12,8 +12,11 @@ from the API receiving a tutor message to its first `msg.delta` being sent;
 extraction; `synapse.llm.traces.purged` counts LLM traces the nightly purge asked Langfuse to
 delete; `synapse.agent.runs` counts ended agent runs by route and stop reason;
 `synapse.agent.steps` counts model calls made by agent runs; `synapse.agent.run.cost_musd` is a
-histogram of what each ended run spent (micro-USD). They are exported
-over OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Attributes are never added: no user, no text.
+histogram of what each ended run spent (micro-USD); `synapse.agent.route.duration` is a histogram
+of seconds from a run being queued to its route being decided (the SLO "route shown", queue wait
+included); `synapse.agent.run.duration` is a histogram of seconds from a run being queued to its
+end. They are exported over OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Attributes are never
+added: no user, no text.
 """
 
 from typing import Final
@@ -22,6 +25,7 @@ from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExp
 from opentelemetry.metrics import Counter, Histogram, _Gauge
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import MetricReader, PeriodicExportingMetricReader
+from opentelemetry.sdk.metrics.view import ExplicitBucketHistogramAggregation, View
 from opentelemetry.sdk.resources import Resource
 
 from synapse.platform.settings import Settings
@@ -38,6 +42,8 @@ LLM_TRACES_PURGED: Final = "synapse.llm.traces.purged"
 AGENT_RUNS: Final = "synapse.agent.runs"
 AGENT_STEPS: Final = "synapse.agent.steps"
 AGENT_RUN_COST: Final = "synapse.agent.run.cost_musd"
+AGENT_ROUTE_DURATION: Final = "synapse.agent.route.duration"
+AGENT_RUN_DURATION: Final = "synapse.agent.run.duration"
 METRIC_NAMES: Final = (
     BREAKER_STATE,
     LLM_SPEND,
@@ -50,6 +56,8 @@ METRIC_NAMES: Final = (
     AGENT_RUNS,
     AGENT_STEPS,
     AGENT_RUN_COST,
+    AGENT_ROUTE_DURATION,
+    AGENT_RUN_DURATION,
 )
 
 _provider: MeterProvider | None = None
@@ -64,6 +72,8 @@ _traces_purged: Counter | None = None
 _agent_runs: Counter | None = None
 _agent_steps: Counter | None = None
 _agent_run_cost: Histogram | None = None
+_agent_route_duration: Histogram | None = None
+_agent_run_duration: Histogram | None = None
 
 
 def configure_metrics(settings: Settings) -> MeterProvider:
@@ -75,7 +85,22 @@ def configure_metrics(settings: Settings) -> MeterProvider:
         endpoint = settings.otel_exporter_otlp_endpoint.rstrip("/") + "/v1/metrics"
         readers.append(PeriodicExportingMetricReader(OTLPMetricExporter(endpoint=endpoint)))
     resource = Resource.create({"service.name": SERVICE, "service.version": settings.release})
-    return install(MeterProvider(resource=resource, metric_readers=readers))
+    return install(MeterProvider(resource=resource, metric_readers=readers, views=_views()))
+
+
+# Bucket edges for the agent SLOs (route under 3 s, run under 60 s), so the dashboard can read
+# the share under each target as well as a percentile.
+AGENT_DURATION_BUCKETS: Final = (0.5, 1, 2, 3, 5, 10, 20, 30, 60, 90, 120, 300)
+
+
+def _views() -> list[View]:
+    return [
+        View(
+            instrument_name=name,
+            aggregation=ExplicitBucketHistogramAggregation(AGENT_DURATION_BUCKETS),
+        )
+        for name in (AGENT_ROUTE_DURATION, AGENT_RUN_DURATION)
+    ]
 
 
 def install(provider: MeterProvider) -> MeterProvider:
@@ -83,6 +108,7 @@ def install(provider: MeterProvider) -> MeterProvider:
     global _provider, _state, _spend, _topic_resolve, _first_node, _first_token
     global _jobs_age, _extraction_lag, _traces_purged
     global _agent_runs, _agent_steps, _agent_run_cost
+    global _agent_route_duration, _agent_run_duration
     _provider = provider
     meter = provider.get_meter("synapse")
     _state = meter.create_gauge(BREAKER_STATE, description="1 while the breaker is open")
@@ -113,6 +139,12 @@ def install(provider: MeterProvider) -> MeterProvider:
     )
     _agent_run_cost = meter.create_histogram(
         AGENT_RUN_COST, unit="musd", description="Micro-USD each ended agent run spent"
+    )
+    _agent_route_duration = meter.create_histogram(
+        AGENT_ROUTE_DURATION, unit="s", description="Seconds from queueing a run to its route"
+    )
+    _agent_run_duration = meter.create_histogram(
+        AGENT_RUN_DURATION, unit="s", description="Seconds from queueing a run to its end"
     )
     return provider
 
@@ -171,3 +203,13 @@ def add_agent_steps(count: int) -> None:
 def record_agent_cost(micro_usd: int) -> None:
     if _agent_run_cost is not None:
         _agent_run_cost.record(max(micro_usd, 0))
+
+
+def record_agent_route(seconds: float) -> None:
+    if _agent_route_duration is not None:
+        _agent_route_duration.record(max(seconds, 0.0))
+
+
+def record_agent_run_duration(seconds: float) -> None:
+    if _agent_run_duration is not None:
+        _agent_run_duration.record(max(seconds, 0.0))
