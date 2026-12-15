@@ -35,23 +35,33 @@ def api(stack: Stack) -> Iterator[Api]:
     yield from harness_client(stack)
 
 
-PLANE: tuple[int, int] = (1, 2)  # the two embedding axes this test's concepts lie on
+TARGET: tuple[float, ...] = ()  # this test's target direction, a unit vector
+
+
+def random_unit(dim: int, *, orthogonal_to: tuple[float, ...] = ()) -> list[float]:
+    """A random unit vector, made orthogonal to `orthogonal_to` when given."""
+    values = [random.gauss(0.0, 1.0) for _ in range(dim)]
+    if orthogonal_to:
+        dot = sum(v * t for v, t in zip(values, orthogonal_to, strict=True))
+        values = [v - dot * t for v, t in zip(values, orthogonal_to, strict=True)]
+    norm = sum(v * v for v in values) ** 0.5
+    return [v / norm for v in values]
 
 
 @pytest.fixture(autouse=True)
-def own_plane(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Concepts of other tests share the database and some sit on the first axis. Each test gets
-    its own two axes, so no other concept is near this test's target."""
-    axes = random.sample(range(1, EMBEDDING_DIM), 2)
-    monkeypatch.setattr(sys.modules[__name__], "PLANE", tuple(axes))
+def own_direction(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Concepts of other tests share the database. Each test gets a random target direction: in
+    this many dimensions a random direction is near-orthogonal to every other concept's, so no
+    other concept can outrank the ones this test seeds."""
+    monkeypatch.setattr(sys.modules[__name__], "TARGET", tuple(random_unit(EMBEDDING_DIM)))
 
 
 def vector_at(cosine: float) -> str:
-    """A unit vector whose cosine with the target (the first plane axis) is `cosine`."""
-    first, second = PLANE
-    values = [0.0] * EMBEDDING_DIM
-    values[first] = cosine
-    values[second] = (1 - cosine * cosine) ** 0.5
+    """A unit vector whose cosine with the target is `cosine`."""
+    side = random_unit(EMBEDDING_DIM, orthogonal_to=TARGET)
+    values = [
+        cosine * t + (1 - cosine * cosine) ** 0.5 * s for t, s in zip(TARGET, side, strict=True)
+    ]
     return "[" + ",".join(repr(v) for v in values) + "]"
 
 

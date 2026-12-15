@@ -104,9 +104,10 @@ def ids_in(result: dict[str, Any]) -> set[str]:
     return found
 
 
-def test_the_registry_holds_the_nine_read_only_tools() -> None:
+def test_the_registry_holds_the_ten_read_only_tools() -> None:
     assert {tool.name for tool in TOOLS} == {
         "prerequisite_states",
+        "open_misconceptions",
         "search_concepts",
         "read_edges",
         "read_base_map",
