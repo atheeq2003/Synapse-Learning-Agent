@@ -19,6 +19,7 @@ from redis.exceptions import TimeoutError as RedisTimeoutError
 from sqlalchemy.exc import OperationalError
 
 from synapse.agents import job as agent_job
+from synapse.agents import supervisor as agent_supervisor
 from synapse.agents.config import load_agents_config
 from synapse.agents.specialists.map import MapSettings, live_ports, map_specialist
 from synapse.agents.specialists.planner import planner_specialist
@@ -429,7 +430,8 @@ class Runtime:
             gateway=run_gateway,
             limits=agent_limits,
             budget_config=budget_config,
-            route=agent_job.no_route,
+            # The supervisor picks the route; its one model call is charged to the learner.
+            route=agent_supervisor.route_with(run_gateway),
             specialists={
                 "map": map_specialist(
                     map_ports,

@@ -36,6 +36,7 @@ from synapse.agents.core.events import (
 )
 from synapse.agents.core.limits import AgentLimits
 from synapse.agents.core.loop import left_for_next_loop
+from synapse.agents.core.route import UNROUTABLE_TEXT, RouteDecision, checked_route
 from synapse.agents.core.stops import StopReason
 from synapse.agents.runner import LoopOutcome, LoopStep, loop_limits, run_loop
 from synapse.agents.stream import RunStream, take_request
@@ -50,7 +51,6 @@ log = structlog.get_logger("synapse.agents")
 tracer = trace.get_tracer("synapse.agents")
 
 SWEEP_BATCH: Final = 100
-ROUTE_LIMIT: Final = 3
 
 Outcome = str  # the stop reason's value, or "skipped" when there was nothing to do
 
@@ -72,10 +72,24 @@ class SpecialistContext:
     `loop` runs the specialist's tool loop with its own limits. Each tool call runs in a short
     user-scoped transaction of its own; each model call is recorded on the run as it ends."""
 
-    def __init__(self, *, name: str, request: str, job: "_Job") -> None:
+    def __init__(
+        self,
+        *,
+        name: str,
+        request: str,
+        job: "_Job",
+        prior: tuple[str, str] | None = None,
+    ) -> None:
         self.name = name
         self.request = request
         self._job = job
+        self._prior = prior
+
+    @property
+    def prior(self) -> tuple[str, str] | None:
+        """The latest validated answer of the chain so far, with the name of the specialist that
+        gave it: the only thing a later specialist of a chain is given from an earlier one."""
+        return self._prior
 
     @property
     def now(self) -> datetime:
@@ -119,6 +133,9 @@ class SpecialistContext:
         same specialist in the run gets only the steps, time and cost the earlier ones left."""
         job = self._job
         gateway = job.deps.gateway
+        if self._prior is not None:
+            earlier, text = self._prior
+            context = (*context, ("previous", f"{earlier}\n{text}"))
         if shared:
             if job.deps.shared_gateway is None:
                 raise RuntimeError("shared model calls need a shared gateway")
@@ -149,13 +166,14 @@ class SpecialistContext:
 
 
 Specialist = Callable[[SpecialistContext], Awaitable[SpecialistResult]]
-Router = Callable[[str], Awaitable[tuple[str, ...]]]
+# The router decides a run's route from its request text, for the learner. The supervisor is one.
+Router = Callable[[str, UUID], Awaitable[RouteDecision]]
 
 
 @dataclass(frozen=True)
 class RunDeps:
-    """What a run job needs. `route` decides the specialists in order (the supervisor, when it is
-    built); `specialists` holds the ones the job can run, by their closed names."""
+    """What a run job needs. `route` decides the specialists in order (the supervisor in the
+    worker); `specialists` holds the ones the job can run, by their closed names."""
 
     database: Database
     redis: Redis
@@ -175,6 +193,8 @@ class _Ending:
     stop: StopReason
     cancelled: bool = False
     answer: str | None = None
+    # The specialist that gave the answer, so a reader labels it as the run did.
+    answer_from: str | None = None
     route: tuple[str, ...] = ()
 
 
@@ -198,6 +218,29 @@ class _Job:
     async def stop_requested(self) -> bool:
         async with self.deps.database.user_tx(self.user_id) as uow:
             return await service.stop_requested(uow, self.run_id)
+
+    async def record_route(self, decision: RouteDecision) -> None:
+        """Record the supervisor's model call as a step of the run, charged to the learner's hold.
+        A call that could not be made (no answer) is not recorded."""
+        if not decision.answered:
+            return
+        self.steps += 1
+        self.billed_musd += decision.cost_musd
+        async with self.deps.database.user_tx(self.user_id) as uow:
+            await service.record_step(
+                uow,
+                self.run_id,
+                step_no=self.steps,
+                specialist=SUPERVISOR,
+                tool=None,
+                argument_digest=None,
+                result_digest=_digest(rules.route_text(decision.route)),
+                result_chars=0,
+                input_tokens=decision.input_tokens,
+                output_tokens=decision.output_tokens,
+                cost_musd=decision.cost_musd,
+                now=self.deps.clock(),
+            )
 
     async def observe(self, specialist: str, step: LoopStep) -> None:
         """Record one model turn: its counts and digests on the run, and the stream events."""
@@ -238,12 +281,8 @@ class _Job:
 
 
 _SPECIALISTS: Final = frozenset({"map", "tutor", "planner"})
-
-
-async def no_route(request: str) -> tuple[str, ...]:
-    """The router until the supervisor is built: no specialist is offered, so every run ends
-    `unroutable` (the request text is read and dropped, nothing else runs)."""
-    return ()
+# The step's specialist name in `agent_steps`. It is not a specialist: no event names it.
+SUPERVISOR: Final = "supervisor"
 
 
 def _known(name: str) -> SpecialistName | None:
@@ -294,21 +333,29 @@ async def _run(job: _Job, *, cancel_asked: bool) -> _Ending:
     request = await take_request(deps.redis, job.run_id)
     if request is None:  # the text expired or never arrived: nothing to run
         return _Ending(StopReason.ERROR)
-    route = tuple(await deps.route(request))
-    if len(route) > ROUTE_LIMIT or any(_known(name) is None for name in route):
-        return _Ending(StopReason.ERROR)
+    decision = await deps.route(request, job.user_id)
+    await job.record_route(decision)
+    if decision.stop is not None:  # the supervisor could not answer: no route, no specialist
+        log.info("agent_route_not_decided", run_id=str(job.run_id), stop_reason=decision.stop.value)
+        return _Ending(decision.stop)
+    # A route the table does not allow is no route at all: the run is unroutable.
+    route = checked_route(decision.route)
+    log.info("agent_route_decided", run_id=str(job.run_id), route=rules.route_text(route))
     async with deps.database.user_tx(job.user_id) as uow:
         await service.set_route(uow, job.run_id, route, deps.clock())
     await job.stream.emit(AgentRoute(route=list(route)))
     if not route:
-        return _Ending(StopReason.UNROUTABLE)
+        return _Ending(StopReason.UNROUTABLE, answer=UNROUTABLE_TEXT)
+    # The chain's answer so far, with the specialist that gave it, and the validated answer the
+    # next specialist is given. Nothing else of an earlier specialist reaches a later one.
     answer: str | None = None
-    cancelled = False
+    answer_from: str | None = None
+    prior: tuple[str, str] | None = None
     for name in route:
         specialist = deps.specialists.get(name)
         if specialist is None:  # a route names a specialist this build does not run
             return _Ending(StopReason.ERROR, route=route)
-        context = SpecialistContext(name=name, request=request, job=job)
+        context = SpecialistContext(name=name, request=request, job=job, prior=prior)
         result = await specialist(context)
         known = _known(name)
         if known is None:
@@ -317,14 +364,37 @@ async def _run(job: _Job, *, cancel_asked: bool) -> _Ending:
             partial = result.partial[: rules.ANSWER_CHARS]
             await job.stream.emit(AgentPartial(specialist=known, text=partial))
         if result.stop is not StopReason.DONE:
-            # A refusal keeps its fixed reason text as the answer the learner reads.
-            return _Ending(result.stop, answer=result.answer, route=route)
-        cancelled = cancelled or result.cancelled
+            # The chain ends here. The learner reads this specialist's fixed text or partial
+            # result when it gave one, else the chain's answer so far, with who gave it.
+            text: str | None
+            source: str | None
+            if result.answer or result.partial:
+                text, source = result.answer or result.partial, name
+            else:
+                text, source = answer, answer_from
+            bounded = text[: rules.ANSWER_CHARS] if text is not None else None
+            return _Ending(
+                result.stop,
+                cancelled=result.cancelled,
+                answer=bounded,
+                answer_from=source if bounded else None,
+                route=route,
+            )
         if result.answer is not None:
             # Bounded here: the event and the row both hold at most ANSWER_CHARS.
             answer = result.answer[: rules.ANSWER_CHARS]
+            answer_from = name
+            prior = (name, answer)
             await job.stream.emit(AgentResult(specialist=known, text=answer))
-    return _Ending(StopReason.DONE, cancelled=cancelled, answer=answer, route=route)
+        if result.cancelled:  # a cancel asked during this specialist ends the chain
+            return _Ending(
+                StopReason.DONE,
+                cancelled=True,
+                answer=answer,
+                answer_from=answer_from,
+                route=route,
+            )
+    return _Ending(StopReason.DONE, answer=answer, answer_from=answer_from, route=route)
 
 
 async def _end(job: _Job, ending: _Ending) -> None:
@@ -338,6 +408,7 @@ async def _end(job: _Job, ending: _Ending) -> None:
             stop=ending.stop,
             cancelled=ending.cancelled,
             answer=ending.answer,
+            answer_specialist=ending.answer_from,
             now=now,
             budget_config=job.deps.budget_config,
         )
@@ -347,10 +418,20 @@ async def _end(job: _Job, ending: _Ending) -> None:
     metrics.add_agent_steps(finished.steps)
     metrics.record_agent_cost(finished.cost_musd)
     await job.stream.emit(
-        AgentStopped(stop_reason=ending.stop, cancelled=ending.cancelled, steps=finished.steps)
+        AgentStopped(
+            stop_reason=ending.stop,
+            cancelled=ending.cancelled,
+            steps=finished.steps,
+            message=ending.answer if ending.stop is StopReason.UNROUTABLE else None,
+        )
     )
     await job.stream.end()
-    log.info("agent_run_stopped", stop_reason=ending.stop.value, cancelled=ending.cancelled)
+    log.info(
+        "agent_run_stopped",
+        run_id=str(job.run_id),
+        stop_reason=ending.stop.value,
+        cancelled=ending.cancelled,
+    )
 
 
 async def _keep_lease(deps: RunDeps, run_id: UUID, user_id: UUID) -> None:

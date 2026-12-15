@@ -229,6 +229,7 @@ async def finish_run(
     now: datetime,
     budget_config: BudgetConfig | None,
     only_expired: bool = False,
+    answer_specialist: str | None = None,
 ) -> Finished | None:
     """End a run and settle its budget: what it spent is recorded and the rest of its hold is
     released. None when it had already ended, or (with `only_expired`) when its lease is still
@@ -239,6 +240,7 @@ async def finish_run(
         stop=stop,
         cancelled=cancelled,
         answer=answer,
+        answer_specialist=answer_specialist,
         now=now,
         only_expired=only_expired,
     )

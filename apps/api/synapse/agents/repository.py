@@ -36,7 +36,8 @@ _COUNT_SINCE: Final = text(
 _GET: Final = text(
     """
     SELECT id, user_id, route, status, stop_reason, cancelled, cancel_requested, answer,
-           steps, cost_micro_usd, reserved_musd, reservation_id, ended_at, lease_until,
+           answer_specialist, steps, cost_micro_usd, reserved_musd, reservation_id, ended_at,
+           lease_until,
            (SELECT p.id FROM study_plans p WHERE p.run_id = agent_runs.id) AS plan_id
     FROM agent_runs WHERE id = :id
     """
@@ -68,6 +69,7 @@ _FINISH: Final = text(
     """
     UPDATE agent_runs
     SET status = 'finished', stop_reason = :stop, cancelled = :cancelled, answer = :answer,
+        answer_specialist = :answer_specialist,
         ended_at = :now, lease_until = NULL, updated_at = :now
     WHERE id = :id AND status IN ('queued', 'running')
       AND (NOT :only_expired OR lease_until < :now)
@@ -113,6 +115,7 @@ class RunRow:
     ended_at: datetime | None
     lease_until: datetime | None
     plan_id: UUID | None = None  # the study plan the run stored, None when it stored none
+    answer_specialist: str | None = None  # the specialist that gave the answer
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,6 +201,7 @@ async def get(session: AsyncSession, run_id: UUID) -> RunRow | None:
         cancelled=row.cancelled,
         cancel_requested=row.cancel_requested,
         answer=row.answer,
+        answer_specialist=row.answer_specialist,
         steps=row.steps,
         cost_musd=row.cost_micro_usd,
         reserved_musd=row.reserved_musd,
@@ -247,6 +251,7 @@ async def finish(
     answer: str | None,
     now: datetime,
     only_expired: bool = False,
+    answer_specialist: str | None = None,
 ) -> Finished | None:
     """End a queued or running run. None when it had already ended (the sweeper or a reset got
     there first), so the caller settles and says nothing. `only_expired` ends it only when its
@@ -256,6 +261,7 @@ async def finish(
         "stop": stop.value,
         "cancelled": cancelled,
         "answer": answer,
+        "answer_specialist": answer_specialist,
         "now": now,
         "only_expired": only_expired,
     }
