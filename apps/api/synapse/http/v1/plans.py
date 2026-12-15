@@ -129,3 +129,19 @@ async def accept_plan(
     changes. Accepting a plan again returns it as it is. 404 `not_found` for a plan that is not
     theirs."""
     return _plan(await service.accept_plan(principal.uow, plan_id, now=datetime.now(UTC)))
+
+
+@router.post(
+    "/plans/{plan_id}/discard",
+    openapi_extra=effects("write") | csrf_header(),
+    response_model=PlanResponse,
+)
+async def discard_plan(
+    plan_id: UUID,
+    _limit: Annotated[Limit, Depends(rate_limited("plan", per_user=True))],
+    principal: CurrentSession,
+) -> PlanResponse:
+    """Discard a proposed plan. It is kept but never offered again; an accepted plan is returned
+    as it is. No concept state or review date changes. 404 `not_found` for a plan that is not
+    theirs."""
+    return _plan(await service.discard_plan(principal.uow, plan_id))

@@ -22,6 +22,7 @@ from synapse.agents.core.events import AgentStopped
 from synapse.agents.core.plan import MAX_DAILY_MINUTES, MIN_DAILY_MINUTES
 from synapse.agents.core.stops import StopReason
 from synapse.agents.stream import RunStream, put_request
+from synapse.errors import NotFoundError
 from synapse.http.client import SIGNED_IN_LIMIT, Limit, rate_limited
 from synapse.http.effects import effects
 from synapse.http.session import CurrentSession, csrf_header
@@ -81,6 +82,16 @@ class RunStarted(BaseModel):
     status: RunStatus
 
 
+class Allowance(BaseModel):
+    """What the learner may still start today. `available` is false for a demo account and on an
+    instance with agents off; the counts are then still shown, and nothing can start."""
+
+    available: bool
+    runs_left: int = Field(ge=0)
+    max_runs: int = Field(ge=1)
+    resets_at: datetime = Field(description="When today's count resets (UTC midnight).")
+
+
 class RunState(BaseModel):
     run_id: UUID
     status: RunStatus
@@ -135,8 +146,10 @@ async def post_run(
     """Start an agent run. It is charged to the learner's budget (its worst case is held, never
     more than what is left). 403 `demo_refused` for the demo account; 402 `budget_exceeded` when
     the month's budget is used up; 503 `breaker_open` when the instance's daily limit is reached;
-    429 `agent_daily_limit` with the time it resets."""
+    429 `agent_daily_limit` with the time it resets; 404 `not_found` when agents are off here."""
     settings: Settings = request.app.state.settings
+    if not settings.flags().agents:
+        raise NotFoundError
     budget_config = request.app.state.budget_config if settings.flags().budgets else None
     started = await service.start(
         principal.uow,
@@ -155,6 +168,44 @@ async def post_run(
             _dispatch, request.app.state.celery, started.run_id, principal.user_id, trace_headers()
         )
     return RunStarted(run_id=started.run_id, status=started.status)
+
+
+@router.get("/agent/allowance", openapi_extra=effects("read"), response_model=Allowance)
+async def get_allowance(
+    request: Request,
+    _limit: Annotated[Limit, Depends(rate_limited("agent_stream", per_user=True))],
+    principal: CurrentSession,
+) -> Allowance:
+    """Whether the learner can start agent runs here, and how many they have left today. The ask
+    box reads it; a demo account or an instance with agents off is `available: false`."""
+    settings: Settings = request.app.state.settings
+    view = await service.allowance(
+        principal.uow,
+        now=datetime.now(UTC),
+        limits=request.app.state.agents_config,
+        agents_on=settings.flags().agents,
+    )
+    return Allowance(
+        available=view.available,
+        runs_left=view.runs_left,
+        max_runs=view.max_runs,
+        resets_at=view.resets_at,
+    )
+
+
+@router.get(
+    "/agent/runs/{run_id}",
+    openapi_extra=effects("read"),
+    response_model=RunState,
+)
+async def get_run(
+    run_id: UUID,
+    _limit: Annotated[Limit, Depends(rate_limited("agent_stream", per_user=True))],
+    principal: CurrentSession,
+) -> RunState:
+    """A run's status, route, stop reason and the plan it stored, for a page that opens after the
+    run started. 404 `not_found` for a run that is not yours."""
+    return _state(await service.state(principal.uow, run_id))
 
 
 @router.get(

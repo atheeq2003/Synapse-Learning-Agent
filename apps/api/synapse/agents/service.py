@@ -401,6 +401,43 @@ async def accept_plan(uow: UnitOfWork, plan_id: UUID, *, now: datetime) -> PlanV
     return await _plan_view(uow, row)
 
 
+async def discard_plan(uow: UnitOfWork, plan_id: UUID) -> PlanView:
+    """Discard a proposed plan. It changes only the plan's status; the plan is kept and never
+    offered again. A plan that is not proposed (accepted or already discarded) is returned as it is.
+    No concept state and no review date is touched."""
+    row = await _plan_row(uow, plan_id)
+    if row.status == "proposed" and await plan_repository.discard(uow.session, plan_id):
+        log.info("agent_plan_discarded")
+    # Read again either way: a concurrent accept may have won; the answer shows the stored status.
+    return await _plan_view(uow, await _plan_row(uow, plan_id))
+
+
+@dataclass(frozen=True, slots=True)
+class Allowance:
+    """What the learner may still start today. `available` is False for a demo account or an
+    instance with agents off; the other numbers are then still true but nothing may start."""
+
+    available: bool
+    runs_left: int
+    max_runs: int
+    resets_at: datetime
+
+
+async def allowance(
+    uow: UnitOfWork, *, now: datetime, limits: AgentLimits, agents_on: bool
+) -> Allowance:
+    """The caller's daily run allowance. Reads only."""
+    day_start = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    started_today = await repository.count_since(uow.session, uow.scope.user_id, day_start)
+    available = agents_on and not await identity.is_demo(uow)
+    return Allowance(
+        available=available,
+        runs_left=max(0, limits.run.max_runs_per_day - started_today),
+        max_runs=limits.run.max_runs_per_day,
+        resets_at=_next_midnight(now),
+    )
+
+
 async def current_plan(uow: UnitOfWork, *, now: datetime) -> CurrentPlan | None:
     """The learner's latest accepted plan and its next day: the earliest day dated today or later.
     Reads only."""

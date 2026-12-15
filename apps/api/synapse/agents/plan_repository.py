@@ -32,6 +32,13 @@ _ACCEPT: Final = text(
     RETURNING id
     """
 )
+_DISCARD: Final = text(
+    """
+    UPDATE study_plans SET status = 'discarded'
+    WHERE id = :id AND status = 'proposed'
+    RETURNING id
+    """
+)
 _CURRENT: Final = text(
     _SELECT_COLUMNS + " WHERE status = 'accepted' ORDER BY accepted_at DESC, id LIMIT 1"
 )
@@ -101,6 +108,12 @@ async def accept(session: AsyncSession, plan_id: UUID, *, now: datetime) -> bool
     """Mark a proposed plan accepted. False when it is not proposed (already accepted, or not the
     learner's: the caller reads the row to tell which)."""
     return (await session.execute(_ACCEPT, {"id": plan_id, "now": now})).first() is not None
+
+
+async def discard(session: AsyncSession, plan_id: UUID) -> bool:
+    """Mark a proposed plan discarded. False when it is not proposed (the caller reads the row to
+    tell which)."""
+    return (await session.execute(_DISCARD, {"id": plan_id})).first() is not None
 
 
 async def current(session: AsyncSession) -> PlanRow | None:
