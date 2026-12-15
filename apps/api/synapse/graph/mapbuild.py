@@ -38,8 +38,7 @@ from synapse.graph.core.events import (
     fields,
     stream_key,
 )
-from synapse.graph.core.policy import POLICY_VERSION
-from synapse.graph.service import ConceptWriter, add_edge, resolve_concept
+from synapse.graph.service import ConceptWriter, resolve_concept, write_base_map
 from synapse.platform.db import ContentDatabase, SchedDatabase
 from synapse.platform.ids import new_id
 from synapse.platform.llm.errors import LlmError
@@ -302,49 +301,25 @@ class MapBuilder:
             if not await builds.hold(uow.session, build_id, token, now):
                 raise LeaseLostError
             resolved = {key: await resolve_concept(uow.session, cid) for key, cid in ids.items()}
-            base_map_id = new_id()
-            await builds.insert_base_map(
-                uow.session,
-                base_map_id=base_map_id,
-                root=resolved[state.root.key],
+            written = await write_base_map(
+                uow,
+                root_id=resolved[state.root.key],
+                nodes=[(resolved[node.key], node.depth) for node in state.nodes.values()],
+                edges=[(resolved[src], resolved[dst]) for src, dst in state.edges],
                 prompt_id=generated.prompt_id,
                 model=generated.model,
-                policy_version=POLICY_VERSION,
                 now=now,
             )
-            stored: set[UUID] = set()
-            for node in state.nodes.values():
-                concept_id = resolved[node.key]
-                if concept_id in stored:  # two names resolved to one concept
-                    continue
-                await builds.insert_node(
-                    uow.session,
-                    base_map_id=base_map_id,
-                    concept_id=concept_id,
-                    depth=node.depth,
-                    position=len(stored),
-                )
-                stored.add(concept_id)
-            dropped = list(state.dropped_edges)
-            added = 0
-            for src, dst in state.edges:
-                outcome = await add_edge(
-                    uow,
-                    src=resolved[src],
-                    dst=resolved[dst],
-                    edge_type="prerequisite_of",
-                    now=now,
-                )
-                if outcome == "dropped_cycle":
-                    dropped.append((src, dst))
-                    generated.drops["cycle"] += 1
-                elif outcome == "dropped_self":  # two names resolved to one concept
-                    generated.drops["self"] += 1
-                elif outcome == "added":
-                    added += 1
-            await builds.mark_done(uow.session, build_id, base_map_id, now)
+            await builds.mark_done(uow.session, build_id, written.base_map_id, now)
+        base_map_id = written.base_map_id
+        dropped = list(state.dropped_edges) + [state.edges[i] for i in written.cycle_drops]
+        # Count only the reasons that happened, so the log lists no zero entries.
+        if written.cycle_drops:
+            generated.drops["cycle"] += len(written.cycle_drops)
+        if written.self_drops:
+            generated.drops["self"] += written.self_drops
         committed = MapCommitted(
-            build_id, base_map_id, resolved[state.root.key], len(stored), added
+            build_id, base_map_id, resolved[state.root.key], written.nodes, written.edges
         )
         await stream.end(
             MapDone(
