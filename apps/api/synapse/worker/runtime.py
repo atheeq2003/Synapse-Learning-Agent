@@ -20,6 +20,7 @@ from sqlalchemy.exc import OperationalError
 
 from synapse.agents import job as agent_job
 from synapse.agents.config import load_agents_config
+from synapse.agents.specialists.map import MapSettings, live_ports, map_specialist
 from synapse.audit import service as audit
 from synapse.budget import service as budget_service
 from synapse.budget.config import load_budget_config
@@ -173,7 +174,8 @@ class Runtime:
                 request_id=request_id,
             )
 
-        builder.on_commit(after_map_commit(content_db, _now, dispatch))
+        map_hook = after_map_commit(content_db, _now, dispatch)
+        builder.on_commit(map_hook)
 
         async def delete(user_id: UUID, now: datetime) -> memory.Outcome:
             return await memory.run_deletion(maint_db, eraser, export_store(), user_id, now=now)
@@ -410,6 +412,15 @@ class Runtime:
             settings, budget=None, keys=learner_keys_for(settings, database, byo_cipher, _now)
         )
         agent_limits = load_agents_config()
+        # The map specialist's model calls are shared content: they go through the worker's gateway,
+        # which has the budget port, so the instance account pays for them.
+        map_ports = live_ports(
+            content_db=content_db,
+            concepts=concepts,
+            gateway=gateway,
+            clock=_now,
+            after_commit=(map_hook,),
+        )
         run_deps = agent_job.RunDeps(
             database=database,
             redis=redis,
@@ -417,8 +428,18 @@ class Runtime:
             limits=agent_limits,
             budget_config=budget_config,
             route=agent_job.no_route,
-            specialists={},
+            specialists={
+                "map": map_specialist(
+                    map_ports,
+                    MapSettings(
+                        max_nodes=settings.map_max_nodes,
+                        max_depth=settings.map_max_depth,
+                        budget_config=budget_config,
+                    ),
+                ),
+            },
             clock=_now,
+            shared_gateway=gateway,
         )
 
         async def run_agent(run_id: UUID, user_id: UUID) -> str:
