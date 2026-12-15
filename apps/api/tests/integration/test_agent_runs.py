@@ -12,6 +12,8 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from opentelemetry import trace
+from opentelemetry.sdk.trace import ReadableSpan
 from redis import Redis
 from redis.asyncio import Redis as AsyncRedis
 
@@ -36,6 +38,7 @@ from tests.integration.conftest import Stack
 from tests.integration.isolation import Harness, User, harness_client
 from tests.integration.test_identity import Api
 from tests.llm import FakeRecorder, gateway, write_prompt
+from tests.telemetry import LogCapture, memory_spans
 
 pytestmark = pytest.mark.integration
 
@@ -317,7 +320,9 @@ def run_deps(stack: Stack, root: Path, steps: list[Any], route: tuple[str, ...])
         return RouteDecision(route=route)
 
     async def tutor(ctx: agent_job.SpecialistContext) -> agent_job.SpecialistResult:
-        outcome = await ctx.loop(prompt_id=PROMPT, tools=tools_by_name(["search_concepts"]))
+        # The real tutor specialist opens this span around its loop; the stub does the same.
+        with trace.get_tracer("synapse.agents").start_as_current_span("agents.specialist.tutor"):
+            outcome = await ctx.loop(prompt_id=PROMPT, tools=tools_by_name(["search_concepts"]))
         return agent_job.SpecialistResult(
             stop=outcome.stop, answer=outcome.answer, cancelled=outcome.cancelled
         )
@@ -417,3 +422,95 @@ def test_a_run_whose_request_text_is_gone_ends_as_error(
             await close(deps)
 
     assert asyncio.run(run_once()) == StopReason.ERROR.value
+
+
+# Obvious fake values: a sentence with an address, a key and a token the run must never write.
+SECRET_REQUEST = "quiz me on transformers, mail learner.private@example.com key sk-test-0123456789"
+SECRET_ANSWER = "It is a model."
+
+
+def test_a_routed_run_is_one_trace_and_its_logs_hold_no_learner_text(
+    api: Api, user: User, celery: FakeCelery, stack: Stack, redis: Redis, tmp_path: Path
+) -> None:
+    spans = memory_spans(api.settings)
+    logs = LogCapture(api.settings)
+    response = api.client.post(
+        "/v1/agent/runs",
+        json={"request": SECRET_REQUEST, "idempotency_key": f"key-{uuid4().hex}"},
+        headers=user.headers(),
+    )
+    assert response.status_code == 202, response.text
+    run_id = str(response.json()["run_id"])
+    steps = [ToolCall("search_concepts", {"query": "transformer"}), FinalAnswer(SECRET_ANSWER)]
+    deps = run_deps(stack, tmp_path, steps, route=("tutor",))
+
+    async def run_once() -> str:
+        try:
+            return await agent_job.run_agent(deps, UUID(run_id), user.id)
+        finally:
+            await close(deps)
+
+    assert asyncio.run(run_once()) == "done"
+
+    started = logs.events("agent_run_started")
+    assert [line["run_id"] for line in started] == [run_id]
+    assert [line["route"] for line in logs.events("agent_route_decided")] == ["tutor"]
+    turns = logs.events("agent_step_done")
+    assert [(t["step"], t["specialist"], t["kind"]) for t in turns] == [
+        (1, "tutor", "tool"),
+        (2, "tutor", "final"),
+    ]
+    assert [t["tool"] for t in turns] == ["search_concepts", None]
+    stopped = logs.events("agent_run_stopped")
+    assert len(stopped) == 1
+    assert (stopped[0]["run_id"], stopped[0]["route"], stopped[0]["stop_reason"]) == (
+        run_id,
+        "tutor",
+        "done",
+    )
+
+    # Nothing the learner typed, nothing the model answered, and no identifier or secret of theirs.
+    for forbidden in (
+        SECRET_REQUEST,
+        "learner.private@example.com",
+        "sk-test-0123456789",
+        SECRET_ANSWER,
+        "transformer",
+        user.email,
+        user.token,
+        str(user.id),
+    ):
+        assert forbidden not in logs.text, forbidden
+
+    # One trace: the run span and every span the run opened belong to one trace. (In production
+    # the worker attaches the starting request's trace first, so the run joins the request's trace;
+    # this test calls the job directly, so the request is a trace of its own.)
+    finished = spans.get_finished_spans()
+    by_id = {span.context.span_id: span for span in finished}
+
+    def parent_name(span: ReadableSpan) -> str | None:
+        parent = span.parent
+        return by_id[parent.span_id].name if parent and parent.span_id in by_id else None
+
+    run_names = {
+        "agents.run",
+        "agents.specialist.tutor",
+        "agents.loop",
+        "agents.step",
+        "agents.tool",
+    }
+    agent_spans = [span for span in finished if span.name in run_names]
+    (run_span,) = [span for span in agent_spans if span.name == "agents.run"]
+    assert {span.context.trace_id for span in agent_spans} == {run_span.context.trace_id}
+    (specialist,) = [span for span in agent_spans if span.name == "agents.specialist.tutor"]
+    assert parent_name(specialist) == "agents.run"
+    (loop,) = [span for span in agent_spans if span.name == "agents.loop"]
+    assert parent_name(loop) == "agents.specialist.tutor"
+    model_turns = [span for span in agent_spans if span.name == "agents.step"]
+    assert len(model_turns) == 2
+    assert all(parent_name(span) == "agents.loop" for span in model_turns)
+    (tool,) = [span for span in agent_spans if span.name == "agents.tool"]
+    assert parent_name(tool) == "agents.loop"
+    # The run's log lines are written inside its span, so they carry its trace id.
+    trace_id = format(run_span.context.trace_id, "032x")
+    assert started[0]["trace_id"] == trace_id
