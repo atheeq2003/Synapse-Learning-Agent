@@ -106,6 +106,20 @@ async def _prerequisite_states(ctx: ToolContext, args: ConceptArguments) -> dict
     }
 
 
+async def _misconceptions(ctx: ToolContext, args: ConceptArguments) -> dict[str, Any]:
+    edges = await graph.direct_edges_of(ctx.uow.session, args.concept_id)
+    ids = edges.prerequisites[:MAX_ITEMS]
+    flags = await learning.open_misconceptions(ctx.uow, ids) if ids else {}
+    names = await graph.concept_names(ctx.uow.session, ids)
+    return {
+        "concepts": [
+            {"id": _id(i), "name": names[i], "open": len(flags[i])}
+            for i in ids
+            if i in names and flags.get(i)
+        ],
+    }
+
+
 async def _search(ctx: ToolContext, args: SearchArguments) -> dict[str, Any]:
     found = await graph.search_concepts(ctx.uow.session, args.query, limit=MAX_ITEMS)
     return {"concepts": [{"id": _id(i), "name": name} for i, name in found]}
@@ -170,6 +184,13 @@ TOOLS: Final[tuple[Tool, ...]] = (
         "The direct prerequisites of a concept, each with the learner's state of it.",
         ConceptArguments,
         _prerequisite_states,
+    ),
+    Tool(
+        "open_misconceptions",
+        "The direct prerequisites of a concept that have an open misconception, with how many"
+        " are open. Ids and names only.",
+        ConceptArguments,
+        _misconceptions,
     ),
     Tool(
         "search_concepts",

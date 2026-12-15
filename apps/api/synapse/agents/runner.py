@@ -132,6 +132,7 @@ async def run_loop(
     request: str,
     tools: Sequence[Tool],
     limits: LoopLimits,
+    context: Sequence[tuple[str, str]] = (),
     uow: UnitOfWork | None = None,
     open_uow: Callable[[], AbstractAsyncContextManager[UnitOfWork]] | None = None,
     user_id: UUID | None = None,
@@ -160,6 +161,8 @@ async def run_loop(
     specs = specs_for(tools)
     offered = {tool.name: tool for tool in tools}
     history: list[Message] = [Message("user", _quoted("request", request))]
+    # More quoted data for the prompt (a concept's level, its notes): data, never instructions.
+    history.extend(Message("user", _quoted(name, text)) for name, text in context)
     state = LoopState()
     answer: str | None = None
     was_cancelled = False

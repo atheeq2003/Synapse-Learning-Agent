@@ -17,8 +17,9 @@ _INSERT_RUN: Final = text(
     """
     INSERT INTO agent_runs
         (id, user_id, route, status, idempotency_key, reservation_id, reserved_musd,
-         lease_until, created_at, updated_at)
-    VALUES (:id, :user_id, 'pending', 'queued', :key, :reservation, :reserved, :lease, :now, :now)
+         lease_until, concept_id, created_at, updated_at)
+    VALUES (:id, :user_id, 'pending', 'queued', :key, :reservation, :reserved, :lease, :concept,
+            :now, :now)
     ON CONFLICT (user_id, idempotency_key) DO NOTHING
     RETURNING id
     """
@@ -43,7 +44,7 @@ _CLAIM: Final = text(
     """
     UPDATE agent_runs SET status = 'running', lease_until = :lease, updated_at = :now
     WHERE id = :id AND status = 'queued'
-    RETURNING reservation_id, reserved_musd, cancel_requested
+    RETURNING reservation_id, reserved_musd, cancel_requested, concept_id
     """
 )
 _RENEW: Final = text(
@@ -116,6 +117,7 @@ class Claim:
     reservation_id: UUID | None
     reserved_musd: int
     cancel_requested: bool
+    concept_id: UUID | None  # the concept the run is for, None when it is not about one
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,6 +138,7 @@ async def insert(
     reservation_id: UUID | None,
     reserved: int,
     lease_until: datetime,
+    concept_id: UUID | None = None,
     now: datetime,
 ) -> bool:
     """Insert a queued run. False when the same learner's key already made one (nothing written)."""
@@ -146,6 +149,7 @@ async def insert(
         "reservation": reservation_id,
         "reserved": reserved,
         "lease": lease_until,
+        "concept": concept_id,
         "now": now,
     }
     return (await session.execute(_INSERT_RUN, params)).first() is not None
@@ -196,7 +200,7 @@ async def claim(
     row = (await session.execute(_CLAIM, {"id": run_id, "lease": lease_until, "now": now})).first()
     if row is None:
         return None
-    return Claim(row.reservation_id, row.reserved_musd, row.cancel_requested)
+    return Claim(row.reservation_id, row.reserved_musd, row.cancel_requested, row.concept_id)
 
 
 async def renew(

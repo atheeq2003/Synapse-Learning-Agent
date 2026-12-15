@@ -51,7 +51,8 @@ STREAM_RESPONSES: Final[dict[int | str, dict[str, Any]]] = {
 
 class RunRequest(BaseModel):
     """The learner's request and a key that makes a retry safe. The same key returns the run it
-    made, and holds nothing new."""
+    made, and holds nothing new. `concept_id` is the concept the run is about (the tutor needs
+    one); an unknown concept is 404."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -59,6 +60,7 @@ class RunRequest(BaseModel):
     idempotency_key: str = Field(
         min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$", description="A client-made key."
     )
+    concept_id: UUID | None = Field(default=None, description="The concept the run is about.")
 
 
 class RunStarted(BaseModel):
@@ -127,6 +129,7 @@ async def post_run(
         now=datetime.now(UTC),
         limits=request.app.state.agents_config,
         budget_config=budget_config,
+        concept_id=body.concept_id,
     )
     if started.created:
         await put_request(request.app.state.redis, started.run_id, body.request)

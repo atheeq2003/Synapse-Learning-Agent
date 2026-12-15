@@ -80,16 +80,27 @@ class SpecialistContext:
     def now(self) -> datetime:
         return self._job.deps.clock()
 
+    @property
+    def concept_id(self) -> UUID | None:
+        """The concept the run is about, or None when it is not about one."""
+        return self._job.concept_id
+
     def unit_of_work(self) -> AbstractAsyncContextManager[UnitOfWork]:
         """A short user-scoped unit of work for this run's learner, for reads a specialist makes
         outside a tool call. The caller commits nothing it did not mean to write."""
         return self._job.deps.database.user_tx(self._job.user_id)
 
     async def loop(
-        self, *, prompt_id: str, tools: Sequence[Tool], shared: bool = False
+        self,
+        *,
+        prompt_id: str,
+        tools: Sequence[Tool],
+        shared: bool = False,
+        context: Sequence[tuple[str, str]] = (),
     ) -> LoopOutcome:
         """Run this specialist's loop. `shared` runs its model calls as shared content, through
-        the shared gateway (the instance account pays for them, not the learner)."""
+        the shared gateway (the instance account pays for them, not the learner). `context` is
+        more quoted data for the prompt (name and text), after the request."""
         job = self._job
         gateway = job.deps.gateway
         if shared:
@@ -102,6 +113,7 @@ class SpecialistContext:
             clock=time.monotonic,
             prompt_id=prompt_id,
             request=self.request,
+            context=context,
             tools=tools,
             limits=replace(loop_limits(job.deps.limits, self.name), max_cost_musd=job.held_musd),
             open_uow=lambda: job.deps.database.user_tx(job.user_id),
@@ -150,6 +162,7 @@ class _Job:
     stream: RunStream
     # What the run holds: its cost cap is this amount, so no step spends past what was reserved.
     held_musd: int
+    concept_id: UUID | None = None
     steps: int = 0
 
     async def stop_requested(self) -> bool:
@@ -224,6 +237,7 @@ async def run_agent(deps: RunDeps, run_id: UUID, user_id: UUID) -> Outcome:
         user_id=user_id,
         stream=RunStream(deps.redis, run_id),
         held_musd=claimed.reserved_musd,
+        concept_id=claimed.concept_id,
     )
     log.info("agent_run_started", run_id=str(run_id))
     with tracer.start_as_current_span("agents.run"):
