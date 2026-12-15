@@ -62,6 +62,9 @@ class LoopOutcome:
     tool_calls: int
     cost_musd: int
     cancelled: bool = False
+    # The prompt and model of the last model turn that answered (None when no turn did).
+    prompt_id: str | None = None
+    model: str | None = None
 
 
 @dataclass(frozen=True)
@@ -77,6 +80,8 @@ class LoopStep:
     cost_musd: int
     input_tokens: int
     output_tokens: int
+    # True when the model call was shared content, charged to the instance account, not the learner.
+    shared: bool = False
 
 
 Observer = Callable[[LoopStep], Awaitable[None]]
@@ -133,6 +138,7 @@ async def run_loop(
     observe: Observer | None = None,
     cancelled: Cancelled | None = None,
     role: Role | None = None,
+    shared: bool = False,
 ) -> LoopOutcome:
     """Run one specialist's loop until a stop reason. `clock` returns monotonic seconds; `now` is
     the time the tools read as the present.
@@ -141,6 +147,8 @@ async def run_loop(
     call by `open_uow` (the job does this, so no transaction is held across a model call). The
     learner is `user_id`, or the scope of `uow`. `observe` sees each model turn after it ends;
     `cancelled` is asked before each turn and a true answer stops the loop as `done`.
+    `shared` makes each model call shared content: the gateway charges the instance account (the
+    caller passes a gateway that has the budget port), and no learner is named on the call.
 
     Provider and budget failures end the run with a stop reason. Any other exception (a database
     error, a bug) propagates: the caller records the run as `error` and does not retry it."""
@@ -156,6 +164,7 @@ async def run_loop(
     answer: str | None = None
     was_cancelled = False
     started = clock()
+    served: tuple[str, str] | None = None  # the prompt and model of the last answered turn
 
     with tracer.start_as_current_span("agents.loop"):
         while True:
@@ -174,7 +183,8 @@ async def run_loop(
                         tools=specs,
                         messages=history,
                         role=role,
-                        user_id=learner,
+                        user_id=None if shared else learner,
+                        shared=shared,
                     )
                 except BreakerOpenError:
                     state = stop_with(state, StopReason.BREAKER_OPEN)
@@ -186,12 +196,13 @@ async def run_loop(
                     state = stop_with(state, StopReason.ERROR)
                     break
             state = spend(state, turn.result.cost_micro_usd)
+            served = (turn.result.prompt_id, turn.result.model)
             outcome = turn.outcome
             tokens = (turn.result.usage.input_tokens, turn.result.usage.output_tokens)
             if isinstance(outcome, FinalAnswer):
                 state = finish(state)
                 answer = outcome.text
-                await _observed(observe, state, "final", None, None, None, turn, tokens)
+                await _observed(observe, state, "final", None, None, None, turn, tokens, shared)
                 break
             history.append(Message("assistant", outcome_text(outcome)))
             key = call_key(outcome.name, outcome.arguments)
@@ -199,18 +210,24 @@ async def run_loop(
             if tool is None:
                 state = refuse(state, key)
                 history.append(Message("user", REFUSED_NOTE))
-                await _observed(observe, state, "refused", outcome.name, key, None, turn, tokens)
+                await _observed(
+                    observe, state, "refused", outcome.name, key, None, turn, tokens, shared
+                )
                 continue
             try:
                 args = parse_arguments(tool, outcome.arguments)
             except ValidationError:
                 state = refuse(state, key)
                 history.append(Message("user", REFUSED_NOTE))
-                await _observed(observe, state, "refused", tool.name, key, None, turn, tokens)
+                await _observed(
+                    observe, state, "refused", tool.name, key, None, turn, tokens, shared
+                )
                 continue
             state = request_tool(state, key, limits)
             if state.stopped:
-                await _observed(observe, state, "refused", tool.name, key, None, turn, tokens)
+                await _observed(
+                    observe, state, "refused", tool.name, key, None, turn, tokens, shared
+                )
                 break
             with tracer.start_as_current_span("agents.tool"):
                 try:
@@ -225,12 +242,12 @@ async def run_loop(
                     state = tool_failed(state)
                     history.append(Message("user", TOOL_FAILED_NOTE))
                     await _observed(
-                        observe, state, "tool_failed", tool.name, key, None, turn, tokens
+                        observe, state, "tool_failed", tool.name, key, None, turn, tokens, shared
                     )
                     continue
             state = tool_succeeded(state)
             history.append(Message("user", _quoted("tool_result", text)))
-            await _observed(observe, state, "tool", tool.name, key, text, turn, tokens)
+            await _observed(observe, state, "tool", tool.name, key, text, turn, tokens, shared)
 
     stop = state.stop or StopReason.ERROR
     log.info(
@@ -248,6 +265,8 @@ async def run_loop(
         tool_calls=state.tool_calls,
         cost_musd=state.cost_musd,
         cancelled=was_cancelled,
+        prompt_id=served[0] if served else None,
+        model=served[1] if served else None,
     )
 
 
@@ -260,6 +279,7 @@ async def _observed(
     result: str | None,
     turn: StepResult,
     tokens: tuple[int, int],
+    shared: bool,
 ) -> None:
     if observe is None:
         return
@@ -273,6 +293,7 @@ async def _observed(
             cost_musd=turn.result.cost_micro_usd,
             input_tokens=tokens[0],
             output_tokens=tokens[1],
+            shared=shared,
         )
     )
 

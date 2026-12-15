@@ -13,6 +13,7 @@ import asyncio
 import hashlib
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Final, cast
@@ -39,7 +40,7 @@ from synapse.agents.runner import LoopOutcome, LoopStep, loop_limits, run_loop
 from synapse.agents.stream import RunStream, take_request
 from synapse.agents.tools import Tool
 from synapse.budget.service import BudgetConfig
-from synapse.platform.db import Database, SchedDatabase
+from synapse.platform.db import Database, SchedDatabase, UnitOfWork
 from synapse.platform.llm.gateway import LlmGateway
 from synapse.platform.telemetry import metrics
 from synapse.platform.telemetry.errors import report_exception
@@ -75,10 +76,28 @@ class SpecialistContext:
         self.request = request
         self._job = job
 
-    async def loop(self, *, prompt_id: str, tools: Sequence[Tool]) -> LoopOutcome:
+    @property
+    def now(self) -> datetime:
+        return self._job.deps.clock()
+
+    def unit_of_work(self) -> AbstractAsyncContextManager[UnitOfWork]:
+        """A short user-scoped unit of work for this run's learner, for reads a specialist makes
+        outside a tool call. The caller commits nothing it did not mean to write."""
+        return self._job.deps.database.user_tx(self._job.user_id)
+
+    async def loop(
+        self, *, prompt_id: str, tools: Sequence[Tool], shared: bool = False
+    ) -> LoopOutcome:
+        """Run this specialist's loop. `shared` runs its model calls as shared content, through
+        the shared gateway (the instance account pays for them, not the learner)."""
         job = self._job
+        gateway = job.deps.gateway
+        if shared:
+            if job.deps.shared_gateway is None:
+                raise RuntimeError("shared model calls need a shared gateway")
+            gateway = job.deps.shared_gateway
         return await run_loop(
-            gateway=job.deps.gateway,
+            gateway=gateway,
             now=job.deps.clock(),
             clock=time.monotonic,
             prompt_id=prompt_id,
@@ -89,6 +108,7 @@ class SpecialistContext:
             user_id=job.user_id,
             observe=lambda step: job.observe(self.name, step),
             cancelled=job.stop_requested,
+            shared=shared,
         )
 
 
@@ -109,6 +129,9 @@ class RunDeps:
     route: Router
     specialists: Mapping[str, Specialist]
     clock: Callable[[], datetime]
+    # The gateway for shared content (the instance account pays). Only a specialist that asks for
+    # shared calls uses it; it must be built with the budget port.
+    shared_gateway: LlmGateway | None = None
 
 
 @dataclass
@@ -141,6 +164,9 @@ class _Job:
         argument_digest = _digest(step.arguments) if step.arguments is not None else None
         result_digest = _digest(step.result) if step.result is not None else None
         result_chars = len(step.result) if step.result is not None else 0
+        # Shared content is paid by the instance account (the gateway charged it), so the run's
+        # hold to the learner is not charged for it.
+        billed = 0 if step.shared else step.cost_musd
         async with self.deps.database.user_tx(self.user_id) as uow:
             await service.record_step(
                 uow,
@@ -153,15 +179,13 @@ class _Job:
                 result_chars=result_chars,
                 input_tokens=step.input_tokens,
                 output_tokens=step.output_tokens,
-                cost_musd=step.cost_musd,
+                cost_musd=billed,
                 now=now,
             )
         known = _known(specialist)
         if known is None:
             return
-        await self.stream.emit(
-            AgentStep(specialist=known, step=self.steps, cost_musd=step.cost_musd)
-        )
+        await self.stream.emit(AgentStep(specialist=known, step=self.steps, cost_musd=billed))
         if tool is not None:
             await self.stream.emit(
                 AgentTool(specialist=known, step=self.steps, tool=tool, result_chars=result_chars)
@@ -246,7 +270,8 @@ async def _run(job: _Job, *, cancel_asked: bool) -> _Ending:
             partial = result.partial[: rules.ANSWER_CHARS]
             await job.stream.emit(AgentPartial(specialist=known, text=partial))
         if result.stop is not StopReason.DONE:
-            return _Ending(result.stop, route=route)
+            # A refusal keeps its fixed reason text as the answer the learner reads.
+            return _Ending(result.stop, answer=result.answer, route=route)
         cancelled = cancelled or result.cancelled
         if result.answer is not None:
             # Bounded here: the event and the row both hold at most ANSWER_CHARS.
