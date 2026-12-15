@@ -15,6 +15,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from redis.asyncio import Redis
 
 from synapse.agents.config import load_agents_config
+from synapse.agents.core.events import EVENT_MODELS as AGENT_EVENT_MODELS
+from synapse.agents.stream import AgentStreamer
 from synapse.budget.config import load_budget_config
 from synapse.budget.service import Budgeter
 from synapse.byo_keys.cipher import cipher_from_settings
@@ -26,7 +28,7 @@ from synapse.graph.service import ConceptWriter
 from synapse.http import health, v1
 from synapse.http.middleware import NoStoreMiddleware, RequestContextMiddleware
 from synapse.http.problems import PROBLEM_MEDIA_TYPE, install_problem_handlers
-from synapse.http.v1 import map_stream, threads
+from synapse.http.v1 import agent_runs, map_stream, threads
 from synapse.platform.db import ContentDatabase, Database, migrations_head
 from synapse.platform.email import Mailer, ResendMailer
 from synapse.platform.embedder import FastEmbedder
@@ -98,6 +100,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.redis = redis
     app.state.map_streamer = MapStreamer(database, stream_redis, max_depth=settings.map_max_depth)
     app.state.extension_streamer = ExtensionStreamer(database, stream_redis)
+    app.state.agent_streamer = AgentStreamer(database, stream_redis)
+    app.state.agents_config = agents_config
     app.state.celery = build_celery(settings)  # sends the map-build message (AD-14)
     app.state.mailer = mailer  # tests put a FakeMailer here
     app.state.limiter = RateLimiter(redis, limits)
@@ -187,6 +191,23 @@ def _with_stream_events(schema: dict[str, Any]) -> dict[str, Any]:
         body = tutor_model.model_json_schema(ref_template=template)
         components.update(body.pop("$defs", {}))
         components[tutor_model.__name__] = body
+    agent_template = "#/components/schemas/{model}"
+    for agent_model in AGENT_EVENT_MODELS:
+        body = agent_model.model_json_schema(ref_template=agent_template)
+        components.update(body.pop("$defs", {}))
+        components[agent_model.__name__] = body
+    components[agent_runs.EVENT_SCHEMA] = {
+        "title": "AgentEvent",
+        "description": "The JSON of one `data:` line of an agent run stream; `type` says which.",
+        "oneOf": [{"$ref": agent_template.format(model=m.__name__)} for m in AGENT_EVENT_MODELS],
+        "discriminator": {
+            "propertyName": "type",
+            "mapping": {
+                m.model_fields["type"].default: agent_template.format(model=m.__name__)
+                for m in AGENT_EVENT_MODELS
+            },
+        },
+    }
     components[threads.EVENT_SCHEMA] = {
         "title": "TutorStreamEvent",
         "description": "The JSON of one `data:` line of a tutor reply stream; `type` says which.",
