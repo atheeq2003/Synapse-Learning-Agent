@@ -44,10 +44,8 @@ SWEEP_BATCH: Final = 100
 
 
 class CommittedMap(Protocol):
-    """What the hook needs of a new base map (the graph module's `MapCommitted` fits)."""
-
-    @property
-    def build_id(self) -> UUID: ...
+    """What the hook needs of a new base map: its id. The graph module's `MapCommitted` and
+    `WrittenMap` both fit."""
 
     @property
     def base_map_id(self) -> UUID: ...
@@ -303,7 +301,9 @@ def after_map_commit(
         )
         for fill_id in created:
             await dispatch(fill_id, traceparent, request_id)
-        log.info("question_fills_created", build_id=str(committed.build_id), fills=len(created))
+        log.info(
+            "question_fills_created", base_map_id=str(committed.base_map_id), fills=len(created)
+        )
 
     return hook
 

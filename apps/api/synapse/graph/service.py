@@ -661,13 +661,18 @@ async def save_calibration(
     return depth
 
 
-async def _check_policy(text: str, gateway: LlmGateway, user_id: UUID) -> None:
+async def _check_policy(text: str, gateway: LlmGateway, user_id: UUID | None) -> None:
+    """Refuse a denylisted or classified-out topic. A call without a learner is shared content."""
     if hits_denylist(text):
         log.info("topic_refused", reason="denylist", policy_version=POLICY_VERSION)
         raise TopicRefusedError
     try:
         verdict = await gateway.structured(
-            PolicyVerdict, POLICY_PROMPT, {"topic": text}, user_id=user_id
+            PolicyVerdict,
+            POLICY_PROMPT,
+            {"topic": text},
+            user_id=user_id,
+            shared=user_id is None,
         )
     except LlmError as error:
         log.warning("topic_policy_failed", error=type(error).__name__)
@@ -690,6 +695,184 @@ async def _name_senses(text: str, gateway: LlmGateway, user_id: UUID) -> Structu
     except LlmError as error:
         log.warning("topic_normalise_failed", error=type(error).__name__)
         raise TopicUnavailableError from None
+
+
+async def topic_policy_verdict(
+    text: str, gateway: LlmGateway
+) -> Literal["ok", "refused", "unavailable"]:
+    """The topic policy for a topic an agent wants a map of. The model call is shared content.
+    Returns a verdict, never the text or the reason, so a caller cannot log the topic."""
+    try:
+        await _check_policy(normalise_text(text), gateway, None)
+    except TopicRefusedError:
+        return "refused"
+    except TopicUnavailableError:
+        return "unavailable"
+    return "ok"
+
+
+@dataclass(frozen=True, slots=True)
+class WrittenMap:
+    """A base map as written: its id, its root, its node count, the prerequisite links added,
+    the indexes of links dropped as loops, and how many were dropped as self links."""
+
+    base_map_id: UUID
+    root_concept_id: UUID
+    nodes: int
+    edges: int
+    cycle_drops: tuple[int, ...]
+    self_drops: int
+
+
+async def write_base_map(
+    uow: ContentUnitOfWork,
+    *,
+    root_id: UUID,
+    nodes: Sequence[tuple[UUID, int]],
+    edges: Sequence[tuple[UUID, UUID]],
+    prompt_id: str,
+    model: str,
+    now: datetime,
+) -> WrittenMap:
+    """Store one base map: its row, its nodes (a concept once, at its first position) and its
+    prerequisite edges (a link that would close a loop is dropped and listed by index).
+
+    The one write both the map build worker and the map agent use. The caller holds the transaction
+    and the graph-write lock, and checks any lease or proposal first; this function never commits.
+    """
+    base_map_id = new_id()
+    await builds.insert_base_map(
+        uow.session,
+        base_map_id=base_map_id,
+        root=root_id,
+        prompt_id=prompt_id,
+        model=model,
+        policy_version=POLICY_VERSION,
+        now=now,
+    )
+    stored: set[UUID] = set()
+    for concept_id, depth in nodes:
+        if concept_id in stored:  # two names resolved to one concept
+            continue
+        await builds.insert_node(
+            uow.session,
+            base_map_id=base_map_id,
+            concept_id=concept_id,
+            depth=depth,
+            position=len(stored),
+        )
+        stored.add(concept_id)
+    added = self_drops = 0
+    cycle_drops: list[int] = []
+    for index, (src, dst) in enumerate(edges):
+        outcome = await add_edge(uow, src=src, dst=dst, edge_type="prerequisite_of", now=now)
+        if outcome == "dropped_cycle":
+            cycle_drops.append(index)
+        elif outcome == "dropped_self":
+            self_drops += 1
+        elif outcome == "added":
+            added += 1
+    return WrittenMap(
+        base_map_id=base_map_id,
+        root_concept_id=root_id,
+        nodes=len(stored),
+        edges=added,
+        cycle_drops=tuple(cycle_drops),
+        self_drops=self_drops,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class StoredProposal:
+    """What storing a checked proposal did: the written map, or the one reason it was not stored.
+    `stored` means another run stored this topic's map first, so the stored one stands."""
+
+    written: WrittenMap | None
+    refused: Literal["duplicate", "cycle", "stored"] | None
+
+
+class _WriteRefusedError(Exception):
+    """Raised inside the write transaction to roll it back: nothing of the proposal is kept."""
+
+    def __init__(self, reason: Literal["duplicate", "cycle", "stored"]) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+async def store_proposed_map(
+    *,
+    content_db: ContentDatabase,
+    concepts: ConceptWriter,
+    root_name: str,
+    nodes: Sequence[tuple[str, str, int]],
+    links: Sequence[tuple[int, int]],
+    prompt_id: str,
+    model: str,
+    clock: Callable[[], datetime],
+) -> StoredProposal:
+    """Store a proposal the agent checked. `nodes` is (name, description, depth) with the topic
+    first, and `links` are (prerequisite, dependent) indexes into it. Each concept is found or made
+    through `concepts` (shared content); the map is written in one transaction under the graph-write
+    lock. Two names that resolve to one concept, or a link found to close a loop when written, roll
+    the whole write back and report the reason.
+    """
+    if not nodes or nodes[0][0] != root_name:
+        raise ValueError("the topic must be the first node of a proposal")
+    refs = [
+        await concepts.ensure_concept(name, description, prompt_id=prompt_id, model=model)
+        for name, description, _ in nodes
+    ]
+    now = clock()
+    try:
+        async with content_db.content_tx() as uow:
+            await uow.lock_graph()
+            resolved = [await resolve_concept(uow.session, ref.id) for ref in refs]
+            # Under the lock: a concurrent run may have stored this topic's map after the check.
+            if await builds.find_base_map(uow.session, resolved[0]) is not None:
+                raise _WriteRefusedError("stored")
+            if len(set(resolved)) != len(resolved):
+                raise _WriteRefusedError("duplicate")
+            written = await write_base_map(
+                uow,
+                root_id=resolved[0],
+                nodes=[(resolved[i], depth) for i, (_, _, depth) in enumerate(nodes)],
+                edges=[(resolved[p], resolved[d]) for p, d in links],
+                prompt_id=prompt_id,
+                model=model,
+                now=now,
+            )
+            if written.cycle_drops or written.self_drops:
+                raise _WriteRefusedError("cycle")
+    except _WriteRefusedError as rejected:
+        log.info("proposed_map_refused", reason=rejected.reason)
+        return StoredProposal(None, rejected.reason)
+    log.info("proposed_map_stored", base_map_id=str(written.base_map_id), nodes=written.nodes)
+    return StoredProposal(written, None)
+
+
+@dataclass(frozen=True, slots=True)
+class CachedMap:
+    """A topic's stored base map: its id and its concept names, in map order (capped)."""
+
+    base_map_id: UUID
+    concept_names: tuple[str, ...]
+
+
+CACHED_NAMES_SHOWN: Final = 60
+
+
+async def cached_map_for(uow: UnitOfWork, topic: str) -> CachedMap | None:
+    """The stored base map of the concept this topic name goes by, or None. Reads only."""
+    found = await repository.find_id_by_key(uow.session, name_key(topic))
+    if found is None:
+        return None
+    concept_id = await resolve_concept(uow.session, found)
+    base_map_id = await builds.find_base_map(uow.session, concept_id)
+    if base_map_id is None:
+        return None
+    ids = (await builds.map_concept_ids(uow.session, [base_map_id])).get(base_map_id, [])
+    names = await concept_names(uow.session, ids[:CACHED_NAMES_SHOWN])
+    return CachedMap(base_map_id, tuple(names[i] for i in ids[:CACHED_NAMES_SHOWN] if i in names))
 
 
 @dataclass(frozen=True, slots=True)
