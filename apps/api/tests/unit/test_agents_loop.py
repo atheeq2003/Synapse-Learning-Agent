@@ -4,7 +4,7 @@ Pure, so no database and no model: the tests advance a `LoopState` with the rule
 `agents/core/loop.py` and check the state and the stop reason at each step.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import pytest
 from hypothesis import given
@@ -19,6 +19,7 @@ from synapse.agents.core.loop import (
     call_key,
     clip_result,
     finish,
+    left_for_next_loop,
     refuse,
     request_tool,
     spend,
@@ -336,3 +337,58 @@ def test_a_clipped_result_fits_and_keeps_its_start(text: str, limit: int) -> Non
     else:
         assert clipped.startswith(text[: limit - len(TRUNCATED_MARK)])
         assert clipped.endswith(TRUNCATED_MARK)
+
+
+def _run_limits() -> LoopLimits:
+    return LoopLimits(
+        max_steps=6,
+        max_tool_calls=8,
+        max_result_chars=4000,
+        max_cost_musd=100,
+        deadline_seconds=60,
+    )
+
+
+def test_a_first_loop_keeps_the_caps_and_rounds_the_seconds_up() -> None:
+    limits = _run_limits()
+    left = left_for_next_loop(limits, steps_spent=0, cost_left_musd=100, seconds_elapsed=0.25)
+    assert left == replace(limits, deadline_seconds=60)
+
+
+def test_a_later_loop_gets_only_the_steps_seconds_and_cost_that_are_left() -> None:
+    left = left_for_next_loop(_run_limits(), steps_spent=4, cost_left_musd=30, seconds_elapsed=20.5)
+    assert left == replace(_run_limits(), max_steps=2, max_cost_musd=30, deadline_seconds=40)
+
+
+def test_a_spent_cap_is_the_stop_reason_in_the_order_of_begin_turn() -> None:
+    limits = _run_limits()
+    assert left_for_next_loop(limits, steps_spent=6, cost_left_musd=50, seconds_elapsed=1) is (
+        StopReason.MAX_STEPS
+    )
+    assert left_for_next_loop(limits, steps_spent=0, cost_left_musd=0, seconds_elapsed=1) is (
+        StopReason.BUDGET
+    )
+    assert left_for_next_loop(limits, steps_spent=0, cost_left_musd=50, seconds_elapsed=60) is (
+        StopReason.DEADLINE
+    )
+    assert left_for_next_loop(limits, steps_spent=6, cost_left_musd=0, seconds_elapsed=60) is (
+        StopReason.DEADLINE
+    )
+
+
+@given(
+    st.integers(min_value=0, max_value=5),
+    st.integers(min_value=1, max_value=100),
+    st.floats(min_value=0.0, max_value=59.9),
+)
+def test_a_later_loop_never_gets_more_than_the_caps_left(
+    steps_spent: int, cost_left: int, elapsed: float
+) -> None:
+    limits = _run_limits()
+    left = left_for_next_loop(
+        limits, steps_spent=steps_spent, cost_left_musd=cost_left, seconds_elapsed=elapsed
+    )
+    assert isinstance(left, LoopLimits)
+    assert left.max_steps == 6 - steps_spent
+    assert left.max_cost_musd == cost_left
+    assert 1 <= left.deadline_seconds <= limits.deadline_seconds
