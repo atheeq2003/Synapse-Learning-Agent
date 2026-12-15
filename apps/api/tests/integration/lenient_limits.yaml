@@ -57,6 +57,9 @@ export:
 memory_reset:
   ip: { limit: 100000, window_seconds: 60 }
   user: { limit: 100000, window_seconds: 60 }
+plan:
+  ip: { limit: 120, window_seconds: 60 }
+  user: { limit: 60, window_seconds: 60 }
 account_deletion:
   ip: { limit: 100000, window_seconds: 60 }
   user: { limit: 100000, window_seconds: 60 }

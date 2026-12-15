@@ -7,18 +7,19 @@ The budget hold of a run is made, settled and released here, through the budget 
 """
 
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Final
 from uuid import UUID
 
 import structlog
 from opentelemetry import trace
 
-from synapse.agents import repository
+from synapse.agents import plan_repository, repository
+from synapse.agents.core import plan as plan_rules
 from synapse.agents.core import run as rules
 from synapse.agents.core.limits import AgentLimits
 from synapse.agents.core.stops import StopReason
-from synapse.agents.errors import AgentDailyLimitError, DemoRefusedError
+from synapse.agents.errors import AgentDailyLimitError, DemoRefusedError, PlanDeadlineError
 from synapse.budget import service as budget
 from synapse.budget.service import BudgetConfig, BudgetExceededError
 from synapse.errors import NotFoundError
@@ -48,6 +49,7 @@ class Started:
 RunRow = repository.RunRow
 Claim = repository.Claim
 Finished = repository.Finished
+RunPlanInput = repository.PlanInput
 
 
 def _next_midnight(now: datetime) -> datetime:
@@ -63,6 +65,7 @@ async def start(
     limits: AgentLimits,
     budget_config: BudgetConfig | None,
     concept_id: UUID | None = None,
+    plan: RunPlanInput | None = None,
 ) -> Started:
     """Start a run for the caller. The same key returns the run it made, with nothing new held.
     `concept_id` names the concept the run is about (the tutor needs one); it is checked to exist
@@ -84,6 +87,8 @@ async def start(
         existing = await repository.by_key(session, user_id, key)
         if existing is not None:
             return Started(existing[0], existing[1], created=False)
+        if plan is not None and plan.due_on < now.astimezone(UTC).date():
+            raise PlanDeadlineError
         if concept_id is not None:
             concept_id = await graph.resolve_existing_concept(session, concept_id)
         day_start = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -115,6 +120,7 @@ async def start(
             reserved=reserved,
             lease_until=rules.lease_until(now),
             concept_id=concept_id,
+            plan=plan,
             now=now,
         )
         if not inserted:  # the same key arrived in the same moment: give the hold back
@@ -275,3 +281,133 @@ __all__ = [
     "state",
     "stop_requested",
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class PlanItemView:
+    concept_id: UUID
+    name: str
+    kind: str
+    minutes: int
+
+
+@dataclass(frozen=True, slots=True)
+class PlanDayView:
+    day: int
+    on: date | None
+    items: tuple[PlanItemView, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class PlanView:
+    id: UUID
+    run_id: UUID | None
+    status: str
+    goal: str
+    due_on: date | None
+    daily_minutes: int | None
+    start_on: date | None
+    accepted_at: datetime | None
+    days: tuple[PlanDayView, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class CurrentPlan:
+    """The learner's latest accepted plan, with the day to show now (None when it has none)."""
+
+    plan: PlanView
+    next_day: PlanDayView | None
+
+
+async def store_plan(
+    uow: UnitOfWork,
+    *,
+    run_id: UUID,
+    goal: str,
+    plan: RunPlanInput,
+    start_on: date,
+    proposal: plan_rules.PlanProposal,
+    now: datetime,
+) -> UUID:
+    """Store a checked plan as `proposed` for the run's learner. Only the planner calls this, after
+    the plan's checks passed; the content is written once and never edited."""
+    plan_id = new_id()
+    await plan_repository.insert(
+        uow.session,
+        id=plan_id,
+        user_id=uow.scope.user_id,
+        run_id=run_id,
+        goal=goal[: plan_rules.GOAL_CHARS],
+        due_on=plan.due_on,
+        daily_minutes=plan.daily_minutes,
+        start_on=start_on,
+        plan=proposal.model_dump_json(),
+        now=now,
+    )
+    return plan_id
+
+
+async def _plan_view(uow: UnitOfWork, row: plan_repository.PlanRow) -> PlanView:
+    proposal = plan_rules.PlanProposal.model_validate(row.plan)
+    ids = [item.concept_id for day in proposal.days for item in day.items]
+    names = await graph.concept_names(uow.session, ids)
+    days = tuple(
+        PlanDayView(
+            day=day.day,
+            on=None if row.start_on is None else row.start_on + timedelta(days=day.day - 1),
+            items=tuple(
+                PlanItemView(
+                    item.concept_id, names.get(item.concept_id, ""), item.kind, item.minutes
+                )
+                for item in day.items
+            ),
+        )
+        for day in proposal.days
+    )
+    return PlanView(
+        id=row.id,
+        run_id=row.run_id,
+        status=row.status,
+        goal=row.goal,
+        due_on=row.due_on,
+        daily_minutes=row.daily_minutes,
+        start_on=row.start_on,
+        accepted_at=row.accepted_at,
+        days=days,
+    )
+
+
+async def _plan_row(uow: UnitOfWork, plan_id: UUID) -> plan_repository.PlanRow:
+    row = await plan_repository.get(uow.session, plan_id)
+    if row is None:  # another learner's plan is invisible under their row level security
+        raise NotFoundError
+    return row
+
+
+async def get_plan(uow: UnitOfWork, plan_id: UUID) -> PlanView:
+    """One of the caller's plans. NotFoundError for a plan that is not theirs."""
+    return await _plan_view(uow, await _plan_row(uow, plan_id))
+
+
+async def accept_plan(uow: UnitOfWork, plan_id: UUID, *, now: datetime) -> PlanView:
+    """Accept a proposed plan. It changes only the plan's status: no concept state and no review
+    date is touched. Accepting an accepted plan returns it as it is."""
+    row = await _plan_row(uow, plan_id)
+    if row.status == "proposed" and await plan_repository.accept(uow.session, plan_id, now=now):
+        row = await _plan_row(uow, plan_id)
+        log.info("agent_plan_accepted")
+    return await _plan_view(uow, row)
+
+
+async def current_plan(uow: UnitOfWork, *, now: datetime) -> CurrentPlan | None:
+    """The learner's latest accepted plan and its next day: the earliest day dated today or later.
+    Reads only."""
+    row = await plan_repository.current(uow.session)
+    if row is None:
+        return None
+    view = await _plan_view(uow, row)
+    today = now.astimezone(UTC).date()
+    dated = [(day.day, day.on) for day in view.days if day.on is not None]
+    number = plan_rules.next_day(dated, today)
+    next_day = next((day for day in view.days if day.day == number), None)
+    return CurrentPlan(plan=view, next_day=next_day)

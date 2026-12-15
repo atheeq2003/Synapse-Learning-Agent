@@ -846,6 +846,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/plans/current": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Current Plan
+         * @description The learner's latest accepted plan, with its next day (today, or the first day after it).
+         *     Null when no plan has been accepted.
+         */
+        get: operations["get_current_plan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plans/{plan_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Plan
+         * @description One of the learner's study plans. 404 `not_found` for a plan that is not theirs.
+         */
+        get: operations["get_plan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plans/{plan_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept Plan
+         * @description Accept a proposed plan. It changes only the plan's status; no concept state or review date
+         *     changes. Accepting a plan again returns it as it is. 404 `not_found` for a plan that is not
+         *     theirs.
+         */
+        post: operations["accept_plan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/probes/{probe_id}": {
         parameters: {
             query?: never;
@@ -1645,6 +1708,15 @@ export interface components {
             /** Token */
             token: string;
         };
+        /**
+         * CurrentPlanResponse
+         * @description The accepted plan and the day to show now (`next_day` is null once the plan has no day from
+         *     today on).
+         */
+        CurrentPlanResponse: {
+            next_day: components["schemas"]["DayResponse"] | null;
+            plan: components["schemas"]["PlanResponse"];
+        };
         /** DashboardOut */
         DashboardOut: {
             /** Due Reviews */
@@ -1659,6 +1731,15 @@ export interface components {
             pending_grades: components["schemas"]["PendingGradeOut"][];
             /** Topics */
             topics: components["schemas"]["TopicListItem"][];
+        };
+        /** DayResponse */
+        DayResponse: {
+            /** Day */
+            day: number;
+            /** Items */
+            items: components["schemas"]["ItemResponse"][];
+            /** On */
+            on: string | null;
         };
         /** DeletionRequest */
         DeletionRequest: {
@@ -1914,6 +1995,20 @@ export interface components {
             reminders: boolean;
             /** Require Email Confirmation */
             require_email_confirmation: boolean;
+        };
+        /** ItemResponse */
+        ItemResponse: {
+            /**
+             * Concept Id
+             * Format: uuid
+             */
+            concept_id: string;
+            /** Kind */
+            kind: string;
+            /** Minutes */
+            minutes: number;
+            /** Name */
+            name: string;
         };
         /**
          * KeyOut
@@ -2496,6 +2591,47 @@ export interface components {
             topic_id: string | null;
         };
         /**
+         * PlanRequest
+         * @description A planning run's deadline (the last day to plan for, counted from today) and daily time.
+         */
+        PlanRequest: {
+            /**
+             * Daily Minutes
+             * @description Minutes a day to study.
+             */
+            daily_minutes: number;
+            /**
+             * Due On
+             * Format: date
+             * @description The deadline. Today or later.
+             */
+            due_on: string;
+        };
+        /** PlanResponse */
+        PlanResponse: {
+            /** Accepted At */
+            accepted_at: string | null;
+            /** Daily Minutes */
+            daily_minutes: number | null;
+            /** Days */
+            days: components["schemas"]["DayResponse"][];
+            /** Due On */
+            due_on: string | null;
+            /** Goal */
+            goal: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Run Id */
+            run_id: string | null;
+            /** Start On */
+            start_on: string | null;
+            /** Status */
+            status: string;
+        };
+        /**
          * ProbeItemOut
          * @description One probed concept, in the order to ask. `pending` items carry their `question`. After
          *     `passed`, `inferred_concept_ids` are the prerequisites now Known; after `failed`,
@@ -3004,7 +3140,7 @@ export interface components {
          * RunRequest
          * @description The learner's request and a key that makes a retry safe. The same key returns the run it
          *     made, and holds nothing new. `concept_id` is the concept the run is about (the tutor needs
-         *     one); an unknown concept is 404.
+         *     one); an unknown concept is 404. `plan` gives a planning run its deadline and daily time.
          */
         RunRequest: {
             /**
@@ -3017,6 +3153,8 @@ export interface components {
              * @description A client-made key.
              */
             idempotency_key: string;
+            /** @description The deadline and daily time. */
+            plan?: components["schemas"]["PlanRequest"] | null;
             /** Request */
             request: string;
         };
@@ -3037,6 +3175,11 @@ export interface components {
         RunState: {
             /** Cancelled */
             cancelled: boolean;
+            /**
+             * Plan Id
+             * @description The study plan the run stored.
+             */
+            plan_id?: string | null;
             /** Route */
             route: string[];
             /**
@@ -4720,6 +4863,100 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_current_plan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CurrentPlanResponse"] | null;
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_plan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanResponse"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    accept_plan: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The value of the `synapse_csrf` cookie. */
+                "X-Synapse-CSRF": string;
+            };
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanResponse"];
+                };
             };
             /** @description Problem (RFC 9457 problem+json) */
             default: {

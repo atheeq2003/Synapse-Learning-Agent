@@ -10,6 +10,7 @@ something that cannot run (`refuse`), or answers in text (`finish`). A tool that
 """
 
 import json
+import math
 from dataclasses import dataclass, replace
 from typing import Any, Final
 
@@ -94,6 +95,29 @@ def begin_turn(state: LoopState, limits: LoopLimits, *, elapsed_seconds: float) 
     if state.steps >= limits.max_steps:
         return _stopped(state, StopReason.MAX_STEPS)
     return replace(state, steps=state.steps + 1)
+
+
+def left_for_next_loop(
+    limits: LoopLimits, *, steps_spent: int, cost_left_musd: int, seconds_elapsed: float
+) -> LoopLimits | StopReason:
+    """The caps a further loop of the same run may use. `steps_spent` counts the model turns the
+    specialist already took in this run, `seconds_elapsed` the seconds the run has used, and
+    `cost_left_musd` what the run's hold has left. A cap already spent is the stop reason,
+    checked in the same order as `begin_turn`; otherwise the loop gets the caps that are left."""
+    seconds = limits.deadline_seconds - seconds_elapsed
+    if seconds <= 0:
+        return StopReason.DEADLINE
+    if cost_left_musd <= 0:
+        return StopReason.BUDGET
+    steps = limits.max_steps - steps_spent
+    if steps <= 0:
+        return StopReason.MAX_STEPS
+    return replace(
+        limits,
+        max_steps=steps,
+        max_cost_musd=cost_left_musd,
+        deadline_seconds=math.ceil(seconds),
+    )
 
 
 def spend(state: LoopState, musd: int) -> LoopState:

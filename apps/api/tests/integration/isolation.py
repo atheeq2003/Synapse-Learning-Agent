@@ -198,6 +198,20 @@ def _agent_run_of_a(api: Api, a: User) -> dict[str, Any]:
     return {"run_id": str(run_id)}
 
 
+def _plan_of_a(api: Api, a: User) -> dict[str, Any]:
+    """A's study plan, stored by the owner role as the planner stores it (a proposal, no run)."""
+    plan_id = uuid4()
+    api.owner(
+        "INSERT INTO study_plans (id, user_id, goal, daily_minutes, status, start_on, plan,"
+        " created_at) VALUES (:id, :u, 'isolation goal', 60, 'proposed', CURRENT_DATE,"
+        " CAST(:p AS jsonb), now())",
+        id=plan_id,
+        u=a.id,
+        p='{"days": [{"day": 1, "items": []}]}',
+    )
+    return {"plan_id": str(plan_id)}
+
+
 def _extension_of_a(api: Api, a: User) -> dict[str, Any]:
     """A's extension under a stored base map of A's topic, written by the owner role: A's row
     exists, so B asking for it must get 404, not a stream."""
@@ -755,6 +769,9 @@ REGISTRY: Final[dict[Key, Kind]] = {
     ),
     ("GET", "/v1/agent/runs/{run_id}/stream"): Owned(_agent_run_of_a),
     ("POST", "/v1/agent/runs/{run_id}/cancel"): Owned(_agent_run_of_a),
+    ("GET", "/v1/plans/current"): OwnOnly(200),
+    ("GET", "/v1/plans/{plan_id}"): Owned(_plan_of_a),
+    ("POST", "/v1/plans/{plan_id}/accept"): Owned(_plan_of_a),
     ("GET", "/v1/topics/{topic_id}/probe"): Owned(_probe_ready_topic_of_a),
     ("POST", "/v1/topics/{topic_id}/probe"): Owned(
         _probe_ready_topic_of_a, {"idempotency_key": "isolation-probe-key"}

@@ -20,6 +20,13 @@ class DemoRefusedError(DomainError):
     detail = "The demo account cannot start agent runs. Sign in with your own account."
 
 
+class PlanDeadlineError(DomainError):
+    """A planning run's deadline is before today, so there are no days to plan."""
+
+    code = "plan_deadline_passed"
+    detail = "The deadline has passed. Choose a date from today on."
+
+
 class AgentDailyLimitError(RateLimitedError):
     """The learner has started all the runs they may start today. The words say when it resets."""
 

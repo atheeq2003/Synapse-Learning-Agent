@@ -1,4 +1,4 @@
-"""One event loop and one set of connections per worker process (AD-14).
+"""One event loop and one set of connections per worker process.
 
 Celery runs a task as a plain function, so each task calls `runtime.run(...)`, which drives the
 process's single loop. Engines and Redis are created inside that loop on first use, so they are
@@ -21,6 +21,7 @@ from sqlalchemy.exc import OperationalError
 from synapse.agents import job as agent_job
 from synapse.agents.config import load_agents_config
 from synapse.agents.specialists.map import MapSettings, live_ports, map_specialist
+from synapse.agents.specialists.planner import planner_specialist
 from synapse.agents.specialists.tutor import tutor_specialist
 from synapse.audit import service as audit
 from synapse.budget import service as budget_service
@@ -440,6 +441,8 @@ class Runtime:
                 ),
                 # The tutor's model calls are the learner's, so they use the run's gateway.
                 "tutor": tutor_specialist(),
+                # The planner reads the learner's map and dues, and its calls are the learner's too.
+                "planner": planner_specialist(),
             },
             clock=_now,
             shared_gateway=gateway,

@@ -6,7 +6,7 @@ and falls back to a snapshot from the row. Every run is the caller's; another le
 404 on all three routes.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated, Any, Final, Literal
 from uuid import UUID
 
@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from synapse.agents import service
 from synapse.agents.core import run as rules
 from synapse.agents.core.events import AgentStopped
+from synapse.agents.core.plan import MAX_DAILY_MINUTES, MIN_DAILY_MINUTES
 from synapse.agents.core.stops import StopReason
 from synapse.agents.stream import RunStream, put_request
 from synapse.http.client import SIGNED_IN_LIMIT, Limit, rate_limited
@@ -49,10 +50,21 @@ STREAM_RESPONSES: Final[dict[int | str, dict[str, Any]]] = {
 }
 
 
+class PlanRequest(BaseModel):
+    """A planning run's deadline (the last day to plan for, counted from today) and daily time."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    due_on: date = Field(description="The deadline. Today or later.")
+    daily_minutes: int = Field(
+        ge=MIN_DAILY_MINUTES, le=MAX_DAILY_MINUTES, description="Minutes a day to study."
+    )
+
+
 class RunRequest(BaseModel):
     """The learner's request and a key that makes a retry safe. The same key returns the run it
     made, and holds nothing new. `concept_id` is the concept the run is about (the tutor needs
-    one); an unknown concept is 404."""
+    one); an unknown concept is 404. `plan` gives a planning run its deadline and daily time."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -61,6 +73,7 @@ class RunRequest(BaseModel):
         min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$", description="A client-made key."
     )
     concept_id: UUID | None = Field(default=None, description="The concept the run is about.")
+    plan: PlanRequest | None = Field(default=None, description="The deadline and daily time.")
 
 
 class RunStarted(BaseModel):
@@ -74,6 +87,7 @@ class RunState(BaseModel):
     route: list[str]
     stop_reason: str | None
     cancelled: bool
+    plan_id: UUID | None = Field(default=None, description="The study plan the run stored.")
 
 
 def _state(row: service.RunRow) -> RunState:
@@ -83,6 +97,7 @@ def _state(row: service.RunRow) -> RunState:
         route=list(rules.route_from_text(row.route)),
         stop_reason=row.stop_reason,
         cancelled=row.cancelled,
+        plan_id=row.plan_id,
     )
 
 
@@ -130,6 +145,9 @@ async def post_run(
         limits=request.app.state.agents_config,
         budget_config=budget_config,
         concept_id=body.concept_id,
+        plan=None
+        if body.plan is None
+        else service.RunPlanInput(body.plan.due_on, body.plan.daily_minutes),
     )
     if started.created:
         await put_request(request.app.state.redis, started.run_id, body.request)

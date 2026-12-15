@@ -20,6 +20,7 @@ from synapse.http.v1 import (
     me,
     memory,
     oauth,
+    plans,
     probes,
     quick_checks,
     reminders,
@@ -56,6 +57,7 @@ router.include_router(audit.router)
 router.include_router(status.router)
 router.include_router(map_stream.router)
 router.include_router(agent_runs.router)
+router.include_router(plans.router)
 router.include_router(extensions.router)
 router.include_router(topics.router)
 router.include_router(answers.router)

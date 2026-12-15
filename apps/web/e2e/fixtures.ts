@@ -106,6 +106,7 @@ const GET_DEFAULTS: [string, unknown][] = [
     },
   ],
   ["/streak*", { days: 0 }],
+  ["/plans/current", null],
   ["/reminders", { enabled: true, hour: 8, timezone: "UTC" }],
 ];
 

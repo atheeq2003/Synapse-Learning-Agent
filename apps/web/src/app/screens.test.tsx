@@ -19,6 +19,7 @@ const fake = vi.hoisted(() => ({
   reviewSummary: vi.fn(),
   dashboard: vi.fn(),
   streak: vi.fn(),
+  currentPlan: vi.fn(),
   me: vi.fn(),
   signIn: vi.fn(),
   signUp: vi.fn(),
@@ -67,6 +68,7 @@ beforeEach(() => {
   // The app rail asks for the review count on every page.
   fake.reviewSummary.mockResolvedValue({ ok: true, data: { due: 0, next_due_at: null } });
   fake.streak.mockResolvedValue({ ok: true, data: { days: 0 } });
+  fake.currentPlan.mockResolvedValue({ ok: true, data: null });
   // The home page has a topic, so it shows the dashboard rather than the first-visit prompt.
   fake.dashboard.mockResolvedValue({
     ok: true,
