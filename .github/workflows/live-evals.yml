@@ -14,7 +14,9 @@ on:
       - "apps/api/synapse/prompts/**"
       - "config/llm.yaml"
       - "config/relate.yaml"
+      - "config/agents.yaml"
       - "evals/relate/**"
+      - "evals/agents/**"
   schedule:
     # Nightly, 03:17 UTC.
     - cron: "17 3 * * *"
@@ -74,11 +76,20 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/live-eval"
           uv run python -m tests.evals.relate_eval --live --out "$RUNNER_TEMP/live-eval/relate-eval-report.md"
+      - name: Run the live agent routing eval and compare it with the stored baseline
+        # Runs even when an eval before it failed, so each eval's report is produced.
+        if: always() && env.HAS_MODEL_KEY == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/live-eval"
+          uv run python -m tests.evals.agent_eval --live --out "$RUNNER_TEMP/live-eval/agent-eval-report.md"
       - name: Show the report
         if: always() && env.HAS_MODEL_KEY == 'true'
         run: |
           cat "$RUNNER_TEMP/live-eval/live-eval-report.md" >> "$GITHUB_STEP_SUMMARY" || true
           cat "$RUNNER_TEMP/live-eval/relate-eval-report.md" >> "$GITHUB_STEP_SUMMARY" || true
+          cat "$RUNNER_TEMP/live-eval/agent-eval-report.md" >> "$GITHUB_STEP_SUMMARY" || true
       - name: Keep the report as an artifact
         if: always()
         uses: actions/upload-artifact@v7
