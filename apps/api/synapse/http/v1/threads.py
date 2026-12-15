@@ -92,6 +92,16 @@ class RelateOut(BaseModel):
     topic_name: str | None
 
 
+class QuestionOut(BaseModel):
+    """A checked multiple-choice question a reply asks. Answer it at `POST /questions/{id}/answers`
+    with `selected_index`; the key is never sent."""
+
+    id: UUID
+    level: Literal["recall", "apply", "transfer"]
+    stem: str
+    options: list[str]
+
+
 class MessageOut(BaseModel):
     """`failed` replies keep the text that arrived; `error_code` says why they stopped."""
 
@@ -102,6 +112,7 @@ class MessageOut(BaseModel):
     error_code: str | None
     created_at: datetime
     relate: RelateOut | None = None
+    question: QuestionOut | None = None
 
 
 class ThreadOut(BaseModel):
@@ -130,6 +141,14 @@ def _out(view: service.ThreadView) -> ThreadOut:
                     message_id=m.relate.message_id,
                     topic_id=m.relate.topic_id,
                     topic_name=m.relate.topic_name,
+                ),
+                question=None
+                if m.question is None
+                else QuestionOut(
+                    id=m.question.id,
+                    level=m.question.level,
+                    stem=m.question.stem,
+                    options=list(m.question.options),
                 ),
             )
             for m in view.messages

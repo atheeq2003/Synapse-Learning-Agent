@@ -66,6 +66,7 @@ STATUS_BY_CODE: Final[Mapping[str, int]] = {
     "export_not_ready": 409,
     "export_expired": 410,
     "unknown_block": 422,
+    "question_not_checked": 422,
     "map_build_busy": 503,
     "map_not_ready": 409,
     "invalid_extension_depth": 422,

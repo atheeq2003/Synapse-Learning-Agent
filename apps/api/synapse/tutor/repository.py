@@ -53,7 +53,7 @@ _TURNS_BETWEEN: Final = text(
 _MESSAGES: Final = text(
     """
     SELECT id, role, content, status, error_code, reply_to_id, created_at,
-        relate_concept_id, relate_message_id FROM messages
+        relate_concept_id, relate_message_id, question_id FROM messages
     WHERE thread_id = :thread_id AND user_id = :user_id ORDER BY seq
     """
 )
@@ -143,6 +143,7 @@ class MessageRow:
     created_at: datetime
     relate_concept_id: UUID | None  # the familiar concept the reply callout names, if any
     relate_message_id: UUID | None  # the learner's message it was learned in
+    question_id: UUID | None  # the checked question an agent reply asks, if any
 
 
 async def find_thread(
@@ -285,6 +286,47 @@ async def insert_message(
             "content": content,
             "status": status,
             "reply_to_id": reply_to_id,
+            "now": now,
+        },
+    )
+
+
+_INSERT_AGENT_REPLY: Final = text(
+    """
+    INSERT INTO messages
+        (id, thread_id, user_id, role, content, status, reply_to_id, question_id, prompt_id,
+         model, created_at, updated_at)
+    VALUES (:id, :thread_id, :user_id, 'assistant', :content, 'complete', :reply_to_id,
+            :question_id, :prompt_id, :model, :now, :now)
+    """
+)
+
+
+async def insert_agent_reply(
+    session: AsyncSession,
+    *,
+    message_id: UUID,
+    thread_id: UUID,
+    user_id: UUID,
+    content: str,
+    reply_to_id: UUID,
+    question_id: UUID | None,
+    prompt_id: str,
+    model: str,
+    now: datetime,
+) -> None:
+    """A finished tutor reply written by the agent: complete at once, with the question it asks."""
+    await session.execute(
+        _INSERT_AGENT_REPLY,
+        {
+            "id": message_id,
+            "thread_id": thread_id,
+            "user_id": user_id,
+            "content": content,
+            "reply_to_id": reply_to_id,
+            "question_id": question_id,
+            "prompt_id": prompt_id,
+            "model": model,
             "now": now,
         },
     )
