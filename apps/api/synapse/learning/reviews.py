@@ -116,6 +116,15 @@ async def due_concepts(uow: UnitOfWork, *, now: datetime, limit: int) -> list[UU
         return [concept_id for _, concept_id in due[:limit]]
 
 
+async def due_times(uow: UnitOfWork) -> dict[UUID, datetime]:
+    """When each of the learner's current review cards falls due (read only). A concept with no card
+    yet is not in the result."""
+    with tracer.start_as_current_span("learning.review_due_times"):
+        await identity.require_active(uow)
+        cards = await _current_cards(uow)
+        return {concept_id: card.due_at for concept_id, card in cards.items()}
+
+
 async def session(uow: UnitOfWork, *, now: datetime, capacity: Capacity) -> Session:
     """The session now: the most overdue due reviews that have a question to serve, at most the
     cap. Each item holds one checked question, chosen so it is not the question of the last

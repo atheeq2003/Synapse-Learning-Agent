@@ -603,6 +603,13 @@ async def due_concepts(uow: UnitOfWork, *, now: datetime, limit: int) -> list[UU
     return await reviews.due_concepts(uow, now=now, limit=limit)
 
 
+async def review_due_times(uow: UnitOfWork) -> dict[UUID, datetime]:
+    """When each of the learner's review cards falls due (read only)."""
+    from synapse.learning import reviews  # imported here: `reviews` imports this module
+
+    return await reviews.due_times(uow)
+
+
 @dataclass(frozen=True, slots=True)
 class CheckedQuestionRef:
     """One checked question, by id and level only: its stem and key stay where they are."""
