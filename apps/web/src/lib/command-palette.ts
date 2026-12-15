@@ -23,6 +23,7 @@ export type PaletteItem = {
 export const ACTION_ITEMS: readonly PaletteItem[] = [
   { id: "action:new-topic", group: "Actions", label: "New topic", hint: "start add", target: { kind: "new-topic" } },
   { id: "action:reviews", group: "Actions", label: "Start reviews", hint: "review due", target: { kind: "href", href: "/review" } },
+  { id: "action:ask", group: "Actions", label: "Ask Synapse", hint: "ask agent learn explain plan", target: { kind: "href", href: "/#ask" } },
   { id: "action:shortcuts", group: "Actions", label: "Keyboard shortcuts", hint: "help keys", target: { kind: "shortcuts" } },
   { id: "go:dashboard", group: "Go to", label: "Dashboard", hint: "home", target: { kind: "href", href: "/" } },
   { id: "go:memory", group: "Go to", label: "Memory", hint: "notes", target: { kind: "href", href: "/memory" } },

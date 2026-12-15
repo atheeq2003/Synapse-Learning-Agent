@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 
+import Link from "next/link";
+
 import { type CurrentPlan, api } from "@/lib/api";
 
 /**
@@ -34,7 +36,10 @@ export function PlanCard() {
         Today in your plan
       </h2>
       <p className="text-muted-foreground">
-        Day {day.day} of {current.plan.days.length}, about {total} min
+        Day {day.day} of {current.plan.days.length}, about {total} min{" "}
+        <Link href={`/plans/${current.plan.id}`} className="underline">
+          Open plan
+        </Link>
       </p>
       <ul className="space-y-2">
         {day.items.map((item) => (

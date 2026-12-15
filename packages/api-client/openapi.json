@@ -288,6 +288,39 @@
         "title": "AgentTool",
         "type": "object"
       },
+      "Allowance": {
+        "description": "What the learner may still start today. `available` is false for a demo account and on an\ninstance with agents off; the counts are then still shown, and nothing can start.",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "max_runs": {
+            "minimum": 1.0,
+            "title": "Max Runs",
+            "type": "integer"
+          },
+          "resets_at": {
+            "description": "When today's count resets (UTC midnight).",
+            "format": "date-time",
+            "title": "Resets At",
+            "type": "string"
+          },
+          "runs_left": {
+            "minimum": 0.0,
+            "title": "Runs Left",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "available",
+          "runs_left",
+          "max_runs",
+          "resets_at"
+        ],
+        "title": "Allowance",
+        "type": "object"
+      },
       "AnswerRequest": {
         "description": "Send `selected_index` for a multiple-choice question, `text` for a free-text one. The\n`idempotency_key` makes a retry safe: the same key returns the first result.",
         "properties": {
@@ -1083,6 +1116,10 @@
       "InstanceFlags": {
         "description": "What this instance offers, derived from `INSTANCE_MODE` and `FEATURE_*` overrides.",
         "properties": {
+          "agents": {
+            "title": "Agents",
+            "type": "boolean"
+          },
           "billing": {
             "title": "Billing",
             "type": "boolean"
@@ -1118,6 +1155,7 @@
         },
         "required": [
           "budgets",
+          "agents",
           "demo",
           "byo_keys",
           "email",
@@ -4445,9 +4483,46 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/v1/agent/allowance": {
+      "get": {
+        "description": "Whether the learner can start agent runs here, and how many they have left today. The ask\nbox reads it; a demo account or an instance with agents off is `available: false`.",
+        "operationId": "get_allowance",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Allowance"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Allowance",
+        "x-synapse-effects": [
+          "read"
+        ]
+      }
+    },
     "/v1/agent/runs": {
       "post": {
-        "description": "Start an agent run. It is charged to the learner's budget (its worst case is held, never\nmore than what is left). 403 `demo_refused` for the demo account; 402 `budget_exceeded` when\nthe month's budget is used up; 503 `breaker_open` when the instance's daily limit is reached;\n429 `agent_daily_limit` with the time it resets.",
+        "description": "Start an agent run. It is charged to the learner's budget (its worst case is held, never\nmore than what is left). 403 `demo_refused` for the demo account; 402 `budget_exceeded` when\nthe month's budget is used up; 503 `breaker_open` when the instance's daily limit is reached;\n429 `agent_daily_limit` with the time it resets; 404 `not_found` when agents are off here.",
         "operationId": "post_run",
         "parameters": [
           {
@@ -4501,6 +4576,55 @@
         "x-synapse-effects": [
           "llm",
           "write"
+        ]
+      }
+    },
+    "/v1/agent/runs/{run_id}": {
+      "get": {
+        "description": "A run's status, route, stop reason and the plan it stored, for a page that opens after the\nrun started. 404 `not_found` for a run that is not yours.",
+        "operationId": "get_run",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Run",
+        "x-synapse-effects": [
+          "read"
         ]
       }
     },
@@ -6686,6 +6810,64 @@
           }
         ],
         "summary": "Accept Plan",
+        "x-synapse-effects": [
+          "write"
+        ]
+      }
+    },
+    "/v1/plans/{plan_id}/discard": {
+      "post": {
+        "description": "Discard a proposed plan. It is kept but never offered again; an accepted plan is returned\nas it is. No concept state or review date changes. 404 `not_found` for a plan that is not\ntheirs.",
+        "operationId": "discard_plan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plan Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The value of the `synapse_csrf` cookie.",
+            "in": "header",
+            "name": "X-Synapse-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Discard Plan",
         "x-synapse-effects": [
           "write"
         ]

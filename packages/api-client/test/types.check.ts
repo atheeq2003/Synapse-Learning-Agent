@@ -24,6 +24,7 @@ export async function instanceIsTyped(): Promise<void> {
 
 type FlagName =
   | "budgets"
+  | "agents"
   | "demo"
   | "byo_keys"
   | "email"

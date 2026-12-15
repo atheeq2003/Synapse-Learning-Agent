@@ -7,6 +7,7 @@ import type { Dashboard, GraphCluster, Result, TopicList, TopicListItem } from "
 const fake = vi.hoisted(() => ({
   topics: vi.fn(),
   dashboard: vi.fn(),
+  agentAllowance: vi.fn(),
 }));
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
@@ -39,13 +40,31 @@ const search = () => screen.getByRole("combobox", { name: "Search topics, concep
 beforeEach(() => {
   fake.topics.mockReset();
   fake.dashboard.mockReset();
+  fake.agentAllowance.mockReset();
   fake.topics.mockResolvedValue(ok({ items: [topic("t1", "RNN")] } as TopicList));
   fake.dashboard.mockResolvedValue(
     ok({ graph: [cluster("t1", "Neural nets", [{ concept_id: "c1", name: "Backprop" }])] } as Dashboard),
   );
+  fake.agentAllowance.mockResolvedValue(
+    ok({ available: false, runs_left: 10, max_runs: 10, resets_at: "2027-01-01T00:00:00Z" }),
+  );
 });
 
 describe("command palette", () => {
+  test("lists Ask Synapse only where the ask box is shown", async () => {
+    renderPalette();
+    await screen.findByText("Backprop");
+    expect(screen.queryByRole("option", { name: /Ask Synapse/ })).toBeNull();
+  });
+
+  test("lists Ask Synapse for a learner who may start runs", async () => {
+    fake.agentAllowance.mockResolvedValue(
+      ok({ available: true, runs_left: 3, max_runs: 10, resets_at: "2027-01-01T00:00:00Z" }),
+    );
+    renderPalette();
+    expect(await screen.findByRole("option", { name: /Ask Synapse/ })).toBeInTheDocument();
+  });
+
   test("lists the actions, then the topics and concepts once they load", async () => {
     renderPalette();
     expect(screen.getByRole("option", { name: /New topic/ })).toBeInTheDocument();

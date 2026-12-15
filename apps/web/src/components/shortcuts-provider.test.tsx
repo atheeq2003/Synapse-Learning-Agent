@@ -7,6 +7,7 @@ import type { Dashboard, Result, TopicList } from "@/lib/api";
 const fake = vi.hoisted(() => ({
   topics: vi.fn(),
   dashboard: vi.fn(),
+  agentAllowance: vi.fn(() => new Promise(() => {})),
   push: vi.fn(),
   openNewTopic: vi.fn(),
 }));

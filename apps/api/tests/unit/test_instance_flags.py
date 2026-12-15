@@ -10,6 +10,8 @@ from tests.unit.conftest import EMAIL_ENV
 
 FLAGS = list(InstanceFlags.model_fields)
 EMAIL_FOLLOWERS = {"require_email_confirmation", "reminders"}
+# The agent layer is on in both modes unless its override turns it off.
+ALWAYS_ON = {"agents"}
 
 
 @pytest.fixture(autouse=True)
@@ -26,9 +28,14 @@ def flags(env: pytest.MonkeyPatch, mode: str, **overrides: str) -> dict[str, boo
     return load_settings().flags().model_dump()
 
 
-def test_there_are_eight_flags() -> None:
+def default_of(mode: str, name: str) -> bool:
+    return name in ALWAYS_ON or mode == "hosted"
+
+
+def test_there_are_nine_flags() -> None:
     assert FLAGS == [
         "budgets",
+        "agents",
         "demo",
         "byo_keys",
         "email",
@@ -43,8 +50,8 @@ def test_matrix_hosted_defaults_are_all_on(env: pytest.MonkeyPatch) -> None:
     assert flags(env, "hosted") == dict.fromkeys(FLAGS, True)
 
 
-def test_self_host_defaults_are_all_off(env: pytest.MonkeyPatch) -> None:
-    assert flags(env, "self_host") == dict.fromkeys(FLAGS, False)
+def test_self_host_defaults_are_all_off_but_agents(env: pytest.MonkeyPatch) -> None:
+    assert flags(env, "self_host") == {name: name in ALWAYS_ON for name in FLAGS}
 
 
 @pytest.mark.parametrize("mode", ["hosted", "self_host"])
@@ -52,14 +59,13 @@ def test_self_host_defaults_are_all_off(env: pytest.MonkeyPatch) -> None:
 def test_each_independent_flag_can_be_overridden(
     env: pytest.MonkeyPatch, mode: str, name: str
 ) -> None:
-    default = mode == "hosted"
-    expected = dict.fromkeys(FLAGS, default)
-    expected[name] = not default
-    assert flags(env, mode, **{name: str(not default).lower()}) == expected
+    expected = {flag: default_of(mode, flag) for flag in FLAGS}
+    expected[name] = not expected[name]
+    assert flags(env, mode, **{name: str(expected[name]).lower()}) == expected
 
 
 def test_matrix_self_host_email_turns_on_its_followers(env: pytest.MonkeyPatch) -> None:
-    on = {"email", *EMAIL_FOLLOWERS}
+    on = {"email", *EMAIL_FOLLOWERS} | ALWAYS_ON
     assert flags(env, "self_host", email="true") == {name: name in on for name in FLAGS}
 
 

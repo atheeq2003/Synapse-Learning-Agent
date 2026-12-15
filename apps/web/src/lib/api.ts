@@ -54,6 +54,10 @@ export type Dashboard = components["schemas"]["DashboardOut"];
 export type NextStep = Dashboard["next_steps"][number];
 export type Streak = components["schemas"]["StreakOut"];
 export type CurrentPlan = components["schemas"]["CurrentPlanResponse"];
+export type StudyPlan = components["schemas"]["PlanResponse"];
+export type AgentAllowance = components["schemas"]["Allowance"];
+export type AgentRunStarted = components["schemas"]["RunStarted"];
+export type AgentRunState = components["schemas"]["RunState"];
 export type GraphCluster = Dashboard["graph"][number];
 export type GraphNode = GraphCluster["concepts"][number];
 export type PendingGrade = Dashboard["pending_grades"][number];
@@ -572,6 +576,58 @@ export function createWebApi(options: WebApiOptions = {}) {
       toResult<Streak>(client.GET("/v1/streak", { params: { query: { tz: zone } } })),
     /** The accepted study plan and its day to show now; null when no plan has been accepted. */
     currentPlan: () => toResult<CurrentPlan | null>(client.GET("/v1/plans/current")),
+    /** One study plan of the learner's own, whatever its status. */
+    plan: (planId: string) =>
+      toResult<StudyPlan>(client.GET("/v1/plans/{plan_id}", { params: { path: { plan_id: planId } } })),
+    /** Accept a proposed plan. It changes only the plan's status. */
+    acceptPlan: (planId: string) =>
+      toResult<StudyPlan>(
+        client.POST("/v1/plans/{plan_id}/accept", {
+          params: {
+            path: { plan_id: planId },
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
+        }),
+      ),
+    /** Discard a proposed plan. It is kept, and never offered again. */
+    discardPlan: (planId: string) =>
+      toResult<StudyPlan>(
+        client.POST("/v1/plans/{plan_id}/discard", {
+          params: {
+            path: { plan_id: planId },
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
+        }),
+      ),
+    /** What the learner may still start today; `available` is false for demo accounts and off. */
+    agentAllowance: () => toResult<AgentAllowance>(client.GET("/v1/agent/allowance")),
+    /** Start an agent run. The key makes a retry safe; `plan` gives a planning run its dates. */
+    startAgentRun: (
+      request: string,
+      idempotencyKey: string,
+      plan?: { due_on: string; daily_minutes: number },
+    ) =>
+      toResult<AgentRunStarted>(
+        client.POST("/v1/agent/runs", {
+          body: { request, idempotency_key: idempotencyKey, plan: plan ?? null },
+          params: { header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" } },
+        }),
+      ),
+    /** A run's status, route and the plan it stored, for a run the page already knows. */
+    agentRun: (runId: string) =>
+      toResult<AgentRunState>(
+        client.GET("/v1/agent/runs/{run_id}", { params: { path: { run_id: runId } } }),
+      ),
+    /** Stop a run at its next step. What it spent is kept and the rest is released. */
+    cancelAgentRun: (runId: string) =>
+      toResult<AgentRunState>(
+        client.POST("/v1/agent/runs/{run_id}/cancel", {
+          params: {
+            path: { run_id: runId },
+            header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
+          },
+        }),
+      ),
     /** One page of the Memory list, newest activity first; `q` searches concept names. */
     memory: (query: { q?: string; cursor?: string; limit?: number } = {}) =>
       toResult<MemoryList>(client.GET("/v1/memory", { params: { query } })),

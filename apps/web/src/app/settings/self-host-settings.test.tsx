@@ -24,11 +24,13 @@ import { SettingsScreen } from "./settings-screen";
 
 const ok = <T,>(data: T): Result<T> => ({ ok: true, data });
 
-// What a self-hosted instance with no email provider reports: every optional feature off.
+// What a self-hosted instance with no email provider reports: every optional feature off, but the
+// agent layer, which is on in both modes unless its setting turns it off.
 const SELF_HOST: Instance = {
   mode: "self_host",
   oauth_providers: [],
   flags: {
+    agents: true,
     billing: false,
     budgets: false,
     byo_keys: false,
