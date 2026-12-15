@@ -60,3 +60,12 @@ memory_reset:
 account_deletion:
   ip: { limit: 100000, window_seconds: 60 }
   user: { limit: 100000, window_seconds: 60 }
+agent_run:
+  ip: { limit: 100000, window_seconds: 60 }
+  user: { limit: 100000, window_seconds: 60 }
+agent_stream:
+  ip: { limit: 100000, window_seconds: 60 }
+  user: { limit: 100000, window_seconds: 60 }
+agent_cancel:
+  ip: { limit: 100000, window_seconds: 60 }
+  user: { limit: 100000, window_seconds: 60 }

@@ -180,6 +180,24 @@ def _extendable_topic_of_a(api: Api, a: User) -> dict[str, Any]:
     return {"topic_id": topic["topic_id"], "base_map": base_map}
 
 
+def _agent_run_of_a(api: Api, a: User) -> dict[str, Any]:
+    """A's agent run, ended by the owner role so A's own stream is a snapshot (no waiting). The
+    start goes through the API as A, so the row is A's, with a key of its own."""
+    response = api.client.post(
+        "/v1/agent/runs",
+        json={"request": "quiz me on transformers", "idempotency_key": f"isolation-{uuid4().hex}"},
+        headers=a.headers(),
+    )
+    assert response.status_code == 202, response.text
+    run_id = UUID(response.json()["run_id"])
+    api.owner(
+        "UPDATE agent_runs SET status = 'finished', stop_reason = 'done', ended_at = now(),"
+        " updated_at = now() WHERE id = :id",
+        id=run_id,
+    )
+    return {"run_id": str(run_id)}
+
+
 def _extension_of_a(api: Api, a: User) -> dict[str, Any]:
     """A's extension under a stored base map of A's topic, written by the owner role: A's row
     exists, so B asking for it must get 404, not a stream."""
@@ -732,6 +750,11 @@ REGISTRY: Final[dict[Key, Kind]] = {
         _extendable_topic_of_a, {"concept_id": str(EXTENDABLE_CONCEPT), "depth": 1}
     ),
     ("GET", "/v1/topics/{topic_id}/extensions/{extension_id}/stream"): Owned(_extension_of_a),
+    ("POST", "/v1/agent/runs"): OwnOnly(
+        202, {"request": "quiz me on transformers", "idempotency_key": "isolation-agent-key"}
+    ),
+    ("GET", "/v1/agent/runs/{run_id}/stream"): Owned(_agent_run_of_a),
+    ("POST", "/v1/agent/runs/{run_id}/cancel"): Owned(_agent_run_of_a),
     ("GET", "/v1/topics/{topic_id}/probe"): Owned(_probe_ready_topic_of_a),
     ("POST", "/v1/topics/{topic_id}/probe"): Owned(
         _probe_ready_topic_of_a, {"idempotency_key": "isolation-probe-key"}
