@@ -2229,6 +2229,7 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            question?: components["schemas"]["QuestionOut"] | null;
             relate?: components["schemas"]["RelateOut"] | null;
             /**
              * Role
@@ -2604,6 +2605,27 @@ export interface components {
             title: string;
             /** Type */
             type: string;
+        };
+        /**
+         * QuestionOut
+         * @description A checked multiple-choice question a reply asks. Answer it at `POST /questions/{id}/answers`
+         *     with `selected_index`; the key is never sent.
+         */
+        QuestionOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "recall" | "apply" | "transfer";
+            /** Options */
+            options: string[];
+            /** Stem */
+            stem: string;
         };
         /** QuickCheckAnswer */
         QuickCheckAnswer: {
@@ -2981,9 +3003,15 @@ export interface components {
         /**
          * RunRequest
          * @description The learner's request and a key that makes a retry safe. The same key returns the run it
-         *     made, and holds nothing new.
+         *     made, and holds nothing new. `concept_id` is the concept the run is about (the tutor needs
+         *     one); an unknown concept is 404.
          */
         RunRequest: {
+            /**
+             * Concept Id
+             * @description The concept the run is about.
+             */
+            concept_id?: string | null;
             /**
              * Idempotency Key
              * @description A client-made key.
