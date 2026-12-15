@@ -46,9 +46,16 @@ function PaletteBody({ onRun }: { onRun: (item: PaletteItem) => void }) {
   // Topics and concepts arrive from the API; until then only the actions are listed.
   const [content, setContent] = useState<PaletteItem[]>([]);
   const [failed, setFailed] = useState(false);
+  // The ask action is listed only where the ask box is shown (not for demo accounts or agents off).
+  const [askAvailable, setAskAvailable] = useState(false);
 
   useEffect(() => {
     let live = true;
+    void api()
+      .agentAllowance()
+      .then((allowance) => {
+        if (live && allowance.ok) setAskAvailable(allowance.data.available);
+      });
     void Promise.all([api().topics(), api().dashboard()]).then(([topics, dashboard]) => {
       if (!live) return;
       if (!topics.ok && !dashboard.ok) {
@@ -69,8 +76,12 @@ function PaletteBody({ onRun }: { onRun: (item: PaletteItem) => void }) {
   }, []);
 
   const items = useMemo(
-    () => filterItems([...ACTION_ITEMS, ...content], query),
-    [content, query],
+    () =>
+      filterItems(
+        [...ACTION_ITEMS.filter((item) => askAvailable || item.id !== "action:ask"), ...content],
+        query,
+      ),
+    [askAvailable, content, query],
   );
   const index = items.length === 0 ? 0 : Math.min(active, items.length - 1);
 

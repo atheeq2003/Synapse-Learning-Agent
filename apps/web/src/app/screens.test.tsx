@@ -20,6 +20,8 @@ const fake = vi.hoisted(() => ({
   dashboard: vi.fn(),
   streak: vi.fn(),
   currentPlan: vi.fn(),
+  // The ask box stays hidden here: the learner may not start runs in these screens.
+  agentAllowance: vi.fn(() => new Promise(() => {})),
   me: vi.fn(),
   signIn: vi.fn(),
   signUp: vi.fn(),
@@ -42,6 +44,7 @@ import { SignInScreen } from "./sign-in/sign-in-screen";
 import { SignUpScreen } from "./sign-up/sign-up-screen";
 
 const FLAGS = {
+  agents: true,
   budgets: false,
   demo: false,
   byo_keys: false,

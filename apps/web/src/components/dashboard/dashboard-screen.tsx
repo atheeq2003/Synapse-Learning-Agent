@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import { AskBox } from "@/components/agents/ask-box";
 import { FirstVisit } from "@/components/dashboard/first-visit";
 import { GraphPanel } from "@/components/dashboard/graph-panel";
 import { NextSteps, PendingGrades, TopicProgress } from "@/components/dashboard/dashboard-parts";
@@ -76,6 +77,7 @@ export function DashboardScreen() {
       </div>
       <div className="grid gap-8 lg:grid-cols-2">
         <div className="space-y-8">
+          <AskBox />
           <PlanCard />
           <NextSteps
             steps={data.next_steps}

@@ -4,7 +4,13 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 
 import type { Dashboard, Result } from "@/lib/api";
 
-const fake = vi.hoisted(() => ({ dashboard: vi.fn(), streak: vi.fn(), currentPlan: vi.fn() }));
+const fake = vi.hoisted(() => ({
+  dashboard: vi.fn(),
+  streak: vi.fn(),
+  currentPlan: vi.fn(),
+  // The ask box stays hidden here: its allowance never answers in these tests.
+  agentAllowance: vi.fn(() => new Promise(() => {})),
+}));
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
   api: () => fake,
