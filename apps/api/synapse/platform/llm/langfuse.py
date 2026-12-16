@@ -6,6 +6,7 @@ a learner's request. Text arrives only when the gateway decided it may be stored
 """
 
 import asyncio
+import json
 import re
 from dataclasses import dataclass
 from datetime import datetime
@@ -297,3 +298,83 @@ def build_eraser(settings: Settings) -> TraceEraser:
             tracer_provider=TracerProvider(resource=Resource.create({"service.name": SERVICE})),
         )
     )
+
+
+# Cost reads (the monthly cost report).
+
+MUSD_PER_USD: Final = 1_000_000
+COST_KEY: Final = "totalCost_sum"
+
+
+class CostReadError(Exception):
+    """Langfuse could not be asked or answered in the expected shape. Only the class name is kept
+    (an SDK error may quote the query, which names a `user_ref`)."""
+
+
+class CostReader(Protocol):
+    async def traced_musd(self, user_ref: str, start: datetime, end: datetime) -> int:
+        """The cost Langfuse recorded for this `user_ref` in `[start, end)`, in micro-USD."""
+        ...
+
+
+def cost_query(user_ref: str, environment: str, start: datetime, end: datetime) -> str:
+    """The metrics query as JSON text. Timestamps are ISO 8601 with a zone."""
+    return json.dumps(
+        {
+            "view": "observations",
+            "metrics": [{"measure": "totalCost", "aggregation": "sum"}],
+            "filters": [
+                {"column": "userId", "operator": "=", "value": user_ref, "type": "string"},
+                {"column": "environment", "operator": "=", "value": environment, "type": "string"},
+            ],
+            "fromTimestamp": start.isoformat(),
+            "toTimestamp": end.isoformat(),
+            "config": {"row_limit": 1},
+        }
+    )
+
+
+def musd_from_response(data: list[dict[str, Any]]) -> int:
+    """Read the summed cost from the response rows: none means nothing was recorded (0)."""
+    if not data:
+        return 0
+    value = data[0].get(COST_KEY)
+    if value is None:
+        raise CostReadError("missing total")
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise CostReadError("total is not a number")
+    return round(float(value) * MUSD_PER_USD)
+
+
+class LangfuseCosts:
+    def __init__(self, client: Langfuse, environment: str) -> None:
+        self._api: Any = client.api
+        self._environment = environment
+
+    async def traced_musd(self, user_ref: str, start: datetime, end: datetime) -> int:
+        try:
+            return await asyncio.to_thread(self._total, user_ref, start, end)
+        except CostReadError:
+            raise
+        except Exception as error:
+            raise CostReadError(type(error).__name__) from None
+
+    def _total(self, user_ref: str, start: datetime, end: datetime) -> int:
+        query = cost_query(user_ref, self._environment, start, end)
+        response = self._api.metrics.metrics(query=query)
+        rows: list[dict[str, Any]] = list(response.data or [])
+        return musd_from_response(rows)
+
+
+def build_cost_reader(settings: Settings) -> LangfuseCosts | None:
+    """A reader when both Langfuse keys are set, otherwise None (the report cannot run)."""
+    if settings.langfuse_public_key is None or settings.langfuse_secret_key is None:
+        return None
+    client = Langfuse(
+        public_key=settings.langfuse_public_key,
+        secret_key=settings.langfuse_secret_key.get_secret_value(),
+        host=settings.langfuse_host,
+        release=settings.release,
+        tracer_provider=TracerProvider(resource=Resource.create({"service.name": SERVICE})),
+    )
+    return LangfuseCosts(client, settings.langfuse_environment)
