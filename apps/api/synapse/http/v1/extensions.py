@@ -131,7 +131,7 @@ async def get_extension_stream(
         principal.uow, topic_id=topic_id, extension_id=extension_id, last_event_id=last_event_id
     )
     return StreamingResponse(
-        streamer.frames(plan, started=started),
+        streamer.frames(plan, started=started, signed_in=principal.signed_in),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
     )

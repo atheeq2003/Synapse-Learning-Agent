@@ -39,6 +39,7 @@ from synapse.agents.core.events import (
 from synapse.agents.core.stops import StopReason
 from synapse.agents.repository import RunRow
 from synapse.platform.db import Database, UnitOfWork
+from synapse.platform.signed_in import SignedInCheck
 
 log = structlog.get_logger("synapse.agents")
 tracer = trace.get_tracer("synapse.agents")
@@ -153,8 +154,9 @@ class AgentStreamer:
             kind = "drain" if ended else "live"
             return Plan(kind, run_id, cursor, user_id, row, resumed=last is not None)
 
-    async def frames(self, plan: Plan) -> AsyncIterator[str]:
-        """The response body. The first line out is a comment, before any read."""
+    async def frames(self, plan: Plan, *, signed_in: SignedInCheck) -> AsyncIterator[str]:
+        """The response body. The first line out is a comment, before any read. A live stream ends
+        when the caller's session stops working, not only when the run does."""
         yield comment("connected")
         if plan.kind == "snapshot":
             for event in snapshot_events(plan.row):
@@ -172,6 +174,9 @@ class AgentStreamer:
                         yield frame(event.type, encode(event))
             return
         while True:
+            if not await signed_in():
+                log.info("agent_stream_closed", reason="signed_out")
+                return
             batch, cursor = await self._read(
                 plan.run_id, cursor, block_ms=max(1, int(self._ping * 1000))
             )

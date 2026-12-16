@@ -34,6 +34,7 @@ from synapse.graph.core.sse import FIRST_ENTRY, comment, frame, parse_last_event
 from synapse.graph.errors import TopicNotResolvedError
 from synapse.graph.service import resolve_concept
 from synapse.platform.db import Database, UnitOfWork
+from synapse.platform.signed_in import SignedInCheck
 
 log = structlog.get_logger("synapse.graph")
 tracer = trace.get_tracer("synapse.graph")
@@ -95,16 +96,21 @@ class ExtensionStreamer:
             last = parse_last_event_id(last_event_id)
             return Plan(uow.scope.user_id, extension_id, last or FIRST_ENTRY)
 
-    async def frames(self, plan: Plan, *, started: float) -> AsyncIterator[str]:
+    async def frames(
+        self, plan: Plan, *, started: float, signed_in: SignedInCheck
+    ) -> AsyncIterator[str]:
         """The response body. The first thing out is a comment, before any lookup."""
         yield comment("connected")
-        async for chunk in self._run(plan):
+        async for chunk in self._run(plan, signed_in):
             yield chunk
 
-    async def _run(self, plan: Plan) -> AsyncIterator[str]:
+    async def _run(self, plan: Plan, signed_in: SignedInCheck) -> AsyncIterator[str]:
         key = extension_stream_key(plan.extension_id)
         cursor = plan.cursor
         while True:
+            if not await signed_in():
+                log.info("extension_stream_closed", reason="signed_out")
+                return
             batch, cursor = await self._read(key, cursor, block_ms=max(1, int(self._ping * 1000)))
             if batch:
                 for entry_id, event in batch:

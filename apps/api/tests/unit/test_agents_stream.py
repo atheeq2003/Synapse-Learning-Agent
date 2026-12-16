@@ -81,8 +81,12 @@ def events_of(frames: list[str]) -> list[tuple[str | None, str]]:
     return out
 
 
+async def _still_signed_in() -> bool:
+    return True
+
+
 async def collect(streamer: AgentStreamer, plan: Plan) -> list[str]:
-    return [chunk async for chunk in streamer.frames(plan)]
+    return [chunk async for chunk in streamer.frames(plan, signed_in=_still_signed_in)]
 
 
 def streamer(redis: FakeRedis) -> AgentStreamer:
@@ -191,3 +195,43 @@ def test_the_snapshot_names_the_specialist_that_gave_the_answer() -> None:
     events = snapshot_events(row(route="map,tutor", answer="Map done.", answer_specialist="map"))
     results = [event for event in events if isinstance(event, AgentResult)]
     assert [(event.specialist, event.text) for event in results] == [("map", "Map done.")]
+
+
+def stream_of_a_running_run() -> list[tuple[str, Any]]:
+    return [
+        (entry_id(1), AgentStep(specialist="tutor", step=1, cost_musd=40)),
+        (entry_id(2), AgentStep(specialist="tutor", step=2, cost_musd=40)),
+    ]
+
+
+async def test_a_live_stream_ends_when_the_session_stops_working() -> None:
+    # The run is still going and two steps are in the stream. The caller is signed in for the
+    # first read, then the session is revoked: nothing after that is sent.
+    answers = iter([True, False])
+
+    async def signed_in() -> bool:
+        return next(answers, False)
+
+    plan = Plan("live", RUN, "0-0", OWNER, row(status="running", stop_reason=None), resumed=False)
+    frames = [
+        chunk
+        async for chunk in streamer(FakeRedis(stream_of_a_running_run())).frames(
+            plan, signed_in=signed_in
+        )
+    ]
+    assert frames[0] == ": connected\n\n"
+    assert [name for _, name in events_of(frames)] == ["agent.step", "agent.step"]
+
+
+async def test_a_live_stream_of_a_signed_out_caller_reads_nothing() -> None:
+    async def signed_out() -> bool:
+        return False
+
+    plan = Plan("live", RUN, "0-0", OWNER, row(status="running", stop_reason=None), resumed=False)
+    frames = [
+        chunk
+        async for chunk in streamer(FakeRedis(stream_of_a_running_run())).frames(
+            plan, signed_in=signed_out
+        )
+    ]
+    assert frames == [": connected\n\n"]

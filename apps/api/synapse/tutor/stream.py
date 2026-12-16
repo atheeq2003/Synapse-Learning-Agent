@@ -15,7 +15,7 @@ final write then stores nothing and the client is told with `msg.error`, never `
 
 import asyncio
 import time
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import aclosing, suppress
 from datetime import UTC, datetime
 from typing import Final
@@ -27,6 +27,7 @@ from synapse.budget.service import BreakerOpenError, BudgetExceededError
 from synapse.platform.db import Database
 from synapse.platform.llm.errors import LlmOutputInvalid, LlmProviderError
 from synapse.platform.llm.gateway import LlmGateway, LlmResult, StreamPiece
+from synapse.platform.signed_in import SignedInCheck
 from synapse.platform.telemetry.metrics import record_first_token
 from synapse.tutor import service
 from synapse.tutor.core.events import MsgDelta, MsgDone, MsgError, MsgRelate, MsgStart, frame
@@ -36,6 +37,14 @@ log = structlog.get_logger("synapse.tutor")
 # Only these mean "the tutor cannot answer right now": the learner is refused with a problem.
 REFUSALS: Final = (BudgetExceededError, BreakerOpenError)
 HEARTBEAT_SECONDS: Final = 60.0  # well inside the 5 minutes after which a reply is stale
+# How often a streaming reply asks whether its caller is still signed in: at each piece of text, and
+# while the model is silent (the wait for a piece is cut at this interval).
+SIGNED_IN_CHECK_SECONDS: Final = 5.0
+
+
+class SignedOutError(Exception):
+    """The caller's session was revoked or went idle while the reply streamed: the reply stops
+    and is kept as cancelled."""
 
 
 class _LeaseLost(Exception):  # noqa: N818 - internal; the sweeper or a retry took the row
@@ -45,7 +54,7 @@ class _LeaseLost(Exception):  # noqa: N818 - internal; the sweeper or a retry to
 def _code(error: BaseException) -> str:
     if isinstance(error, LlmProviderError | LlmOutputInvalid):
         return "provider_error"
-    if isinstance(error, asyncio.CancelledError | GeneratorExit):
+    if isinstance(error, asyncio.CancelledError | GeneratorExit | SignedOutError):
         return "cancelled"
     return "tutor_failed"
 
@@ -59,12 +68,15 @@ class ReplyStream:
         reply: service.Reply,
         *,
         started: float,
+        signed_in: SignedInCheck,
     ) -> None:
         self._database = database
         self._gateway = gateway
         self._user_id = user_id
         self._reply = reply
         self._started = started
+        self._signed_in = signed_in
+        self._signed_in_checked_at = time.monotonic()
         self._pieces: AsyncGenerator[StreamPiece] | None = None
         self._first: StreamPiece | None = None
         self._error: BaseException | None = None
@@ -164,8 +176,10 @@ class ReplyStream:
                 )
             if self._error is None and self._pieces is not None:
                 try:
-                    async with aclosing(self._pieces):
-                        async for piece in self._all():
+                    async with aclosing(self._pieces), aclosing(self._all()) as pieces:
+                        async for piece in pieces:
+                            if await self._caller_left():
+                                raise SignedOutError
                             if piece.done is not None:
                                 result = piece.done
                                 continue
@@ -196,9 +210,39 @@ class ReplyStream:
             if self._write is None:  # the client left, or the task was cancelled
                 await self._store("cancelled")
 
-    async def _all(self) -> AsyncIterator[StreamPiece]:
+    async def _caller_left(self) -> bool:
+        """True when the caller's session has stopped working. Asked at most every
+        `SIGNED_IN_CHECK_SECONDS`, so a streaming reply is not a database read per token."""
+        if time.monotonic() - self._signed_in_checked_at < SIGNED_IN_CHECK_SECONDS:
+            return False
+        self._signed_in_checked_at = time.monotonic()
+        if await self._signed_in():
+            return False
+        log.info("reply_closed", reason="signed_out")
+        return True
+
+    async def _all(self) -> AsyncGenerator[StreamPiece]:
+        """The pieces of the model call. While none arrives, the caller's session is asked every
+        `SIGNED_IN_CHECK_SECONDS`, so a revoked session ends a stalled reply too. The pending read
+        is one task kept across those checks; it is ended before the model stream is closed."""
         assert self._pieces is not None  # noqa: S101 - `prime` ran first
         if self._first is not None:
             yield self._first
-        async for piece in self._pieces:
-            yield piece
+        pieces = self._pieces
+        waiting = asyncio.ensure_future(anext(pieces, None))
+        try:
+            while True:
+                done, _ = await asyncio.wait({waiting}, timeout=SIGNED_IN_CHECK_SECONDS)
+                if not done:
+                    if await self._caller_left():
+                        raise SignedOutError
+                    continue
+                piece = waiting.result()
+                if piece is None:
+                    return
+                waiting = asyncio.ensure_future(anext(pieces, None))
+                yield piece
+        finally:
+            # Let the cancelled read end before the model stream is closed under it.
+            waiting.cancel()
+            await asyncio.wait({waiting})
