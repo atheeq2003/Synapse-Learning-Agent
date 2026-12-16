@@ -1,0 +1,278 @@
+name: Release
+
+# A vMAJOR.MINOR.PATCH tag builds the API and web images as ghcr.io/<owner>/synapse-api:<semver> and
+# synapse-web:<semver>, writes the changelog from the Conventional Commits, the offline eval report
+# and one CycloneDX SBOM per image, and attaches those four files to a GitHub release.
+# The release stops when Trivy finds a critical vulnerability with a fix in an image, when CodeQL
+# has an open critical alert on the tagged commit, or when an asset is missing.
+#
+# To rehearse on a test tag, run this workflow by hand on that tag with dry_run left on: the images
+# are built and scanned and the assets are checked, but nothing is pushed and no release is made.
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Rehearse: build, scan and check, but push no image and publish no release"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  # Never cancel a release that is part way through a push.
+  cancel-in-progress: false
+
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  prepare:
+    name: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+      image_owner: ${{ steps.tag.outputs.image_owner }}
+      publish: ${{ steps.tag.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The changelog reads every commit and every earlier tag.
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Check the tag and decide whether this run publishes
+        id: tag
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT: ${{ github.event_name }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          if [ "$REF_TYPE" != "tag" ]; then
+            echo "The release runs on a vMAJOR.MINOR.PATCH tag, not on a branch."
+            exit 1
+          fi
+          if ! [[ "$REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "The tag $REF_NAME is not vMAJOR.MINOR.PATCH."
+            exit 1
+          fi
+          publish=true
+          if [ "$EVENT" = "workflow_dispatch" ] && [ "$DRY_RUN" != "false" ]; then
+            publish=false
+          fi
+          # Image names must be lower case, whatever case the owner's name is in.
+          owner=$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')
+          {
+            echo "tag=$REF_NAME"
+            echo "version=${REF_NAME#v}"
+            echo "image_owner=$owner"
+            echo "publish=$publish"
+          } >> "$GITHUB_OUTPUT"
+          echo "Release ${REF_NAME#v} (publish: $publish)"
+
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Write the changelog
+        working-directory: apps/api
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          uv sync --locked
+          mkdir -p "$RUNNER_TEMP/assets"
+          uv run synapse release changelog --tag "$TAG" --out "$RUNNER_TEMP/assets/changelog.md"
+
+      - name: Run the offline evals and write the eval report
+        # The same evals the pull-request checks run, on the tagged commit: recorded replies, no
+        # network and no model key. Any failing eval fails the release.
+        working-directory: apps/api
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/eval"
+          uv run python -m tests.evals.map_eval --out "$RUNNER_TEMP/eval/map.md"
+          uv run python -m tests.evals.grading_eval --out "$RUNNER_TEMP/eval/grading.md"
+          uv run python -m tests.evals.quiz_eval --out "$RUNNER_TEMP/eval/quiz.md"
+          uv run python -m tests.evals.relate_eval --out "$RUNNER_TEMP/eval/relate.md"
+          uv run python -m tests.evals.agent_eval --out "$RUNNER_TEMP/eval/agent.md"
+          report="$RUNNER_TEMP/assets/eval-report.md"
+          {
+            echo "# Synapse $VERSION eval report"
+            echo
+            echo "Offline evals on the tagged commit: recorded replies, no live model. The live"
+            echo "evals run separately (live-evals workflow) and are not part of this report."
+            echo
+            for name in map grading quiz relate agent; do
+              cat "$RUNNER_TEMP/eval/$name.md"
+              echo
+            done
+          } > "$report"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: asset-changelog.md
+          path: ${{ runner.temp }}/assets/changelog.md
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: asset-eval-report.md
+          path: ${{ runner.temp }}/assets/eval-report.md
+          if-no-files-found: error
+
+  codeql:
+    # The release waits for CodeQL to have analysed the tagged commit in every language, and fails
+    # on an open critical alert on the tag. codeql.yml runs on the tag push.
+    name: codeql gate
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      security-events: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REF: refs/tags/${{ needs.prepare.outputs.tag }}
+      SHA: ${{ github.sha }}
+    steps:
+      - name: Wait until CodeQL has analysed the tagged commit in all three languages
+        run: |
+          for _ in $(seq 1 60); do
+            categories=$(gh api --paginate "repos/$GITHUB_REPOSITORY/code-scanning/analyses?ref=$REF&per_page=100" \
+              --jq '.[] | select(.commit_sha == env.SHA) | .category' | sort -u)
+            missing=""
+            for language in python javascript-typescript actions; do
+              grep -q "language:$language" <<< "$categories" || missing="$missing $language"
+            done
+            if [ -z "$missing" ]; then
+              echo "CodeQL has analysed $SHA in every language."
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "CodeQL has no analysis of $SHA for:$missing"
+          exit 1
+      - name: Fail on an open critical CodeQL alert
+        run: |
+          critical=$(gh api --paginate "repos/$GITHUB_REPOSITORY/code-scanning/alerts?ref=$REF&state=open&per_page=100" \
+            --jq '.[] | select(.rule.security_severity_level == "critical") | .number')
+          if [ -n "$critical" ]; then
+            echo "Open critical CodeQL alerts on $REF: $(echo $critical)"
+            exit 1
+          fi
+          echo "No open critical CodeQL alert on $REF."
+
+  images:
+    name: image (${{ matrix.image }})
+    needs: [prepare, codeql]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - image: synapse-api
+            dockerfile: apps/api/Dockerfile
+            sbom: sbom-api.cdx.json
+          - image: synapse-web
+            dockerfile: apps/web/Dockerfile
+            sbom: sbom-web.cdx.json
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      IMAGE: ghcr.io/${{ needs.prepare.outputs.image_owner }}/${{ matrix.image }}
+      # The web app's API address is fixed when its image is built. Set the repository variable to
+      # the public address of the hosted instance; otherwise the placeholder is used.
+      WEB_API_BASE_URL: ${{ vars.RELEASE_API_BASE_URL || 'http://localhost:8000' }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Refuse to publish a web image without the hosted API address
+        # A published web image bakes in its API address; the placeholder is only for rehearsals.
+        if: needs.prepare.outputs.publish == 'true' && matrix.image == 'synapse-web' && vars.RELEASE_API_BASE_URL == ''
+        run: |
+          echo "Set the repository variable RELEASE_API_BASE_URL to the hosted API's address before tagging."
+          exit 1
+      - name: Create the asset folder
+        # A fresh runner: the folder the prepare job wrote to does not exist here.
+        run: mkdir -p "$RUNNER_TEMP/assets"
+      - name: Build the image under its version
+        run: |
+          docker build -f "${{ matrix.dockerfile }}" \
+            --build-arg NEXT_PUBLIC_API_BASE_URL="$WEB_API_BASE_URL" \
+            -t "$IMAGE:$VERSION" .
+      - name: Fail on a critical vulnerability with a fix
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}:${{ env.VERSION }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          vuln-type: os,library
+      - name: Write the CycloneDX SBOM
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}:${{ env.VERSION }}
+          format: cyclonedx
+          output: ${{ runner.temp }}/assets/${{ matrix.sbom }}
+          exit-code: "0"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: asset-${{ matrix.sbom }}
+          path: ${{ runner.temp }}/assets/${{ matrix.sbom }}
+          if-no-files-found: error
+      - name: Log in to GitHub Container Registry
+        if: needs.prepare.outputs.publish == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Push the image
+        if: needs.prepare.outputs.publish == 'true'
+        run: docker push "$IMAGE:$VERSION"
+
+  release:
+    name: release
+    needs: [prepare, images, codeql]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Collect the four assets
+        uses: actions/download-artifact@v7
+        with:
+          pattern: asset-*
+          path: ${{ runner.temp }}/release-assets
+          merge-multiple: true
+      - name: Fail unless all four assets are present and valid
+        working-directory: apps/api
+        run: |
+          uv sync --locked
+          uv run synapse release check --dir "$RUNNER_TEMP/release-assets"
+      - name: Publish the GitHub release with the four assets
+        if: needs.prepare.outputs.publish == 'true'
+        env:
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$TAG" "$RUNNER_TEMP/release-assets"/* \
+            --title "Synapse $VERSION" \
+            --notes-file "$RUNNER_TEMP/release-assets/changelog.md" \
+            --verify-tag
+      - name: Keep the rehearsal's assets (no release was made)
+        if: needs.prepare.outputs.publish != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-rehearsal
+          path: ${{ runner.temp }}/release-assets
+          if-no-files-found: error
