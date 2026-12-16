@@ -252,6 +252,13 @@ async def open_thread(
     return _out(view)
 
 
+@router.get("/concepts/{concept_id}/thread", openapi_extra=effects("read"))
+async def get_concept_thread(concept_id: UUID, principal: CurrentSession) -> ThreadOut:
+    """The learner's thread on this concept, if it has one, with its messages. Nothing is
+    created: 404 when there is none yet (open it with the POST, which a visitor cannot use)."""
+    return _out(await service.existing_thread(principal.uow, concept_id))
+
+
 @router.get("/threads/{thread_id}", openapi_extra=effects("read"))
 async def get_thread(thread_id: UUID, principal: CurrentSession) -> ThreadOut:
     """The thread and its messages. 404 for an id that is not yours."""
