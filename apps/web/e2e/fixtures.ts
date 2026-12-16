@@ -105,6 +105,7 @@ const GET_DEFAULTS: [string, unknown][] = [
       topics: [],
       graph: [],
       pending_grades: [],
+      guided: [],
     },
   ],
   ["/streak*", { days: 0 }],

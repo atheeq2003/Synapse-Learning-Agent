@@ -207,12 +207,17 @@ async def store_agent_exchange(
     prompt_id: str,
     model: str,
     now: datetime,
+    relate: tuple[UUID, UUID] | None = None,
 ) -> UUID:
     """Store the learner's request and the agent's reply as two normal messages in the concept's
     thread (the thread is opened if it does not exist). The reply may ask one checked question of
     this concept; any other question is refused and nothing is stored. Returns the reply's id.
     Raises `StreamInProgressError` while a reply in the thread still streams (a stream that died is
-    failed first, as a send does). Only messages are written: no evidence, no state."""
+    failed first, as a send does). Only messages are written: no evidence, no state.
+
+    `relate` is the reply's relate callout: the familiar concept and the earlier reply it points to.
+    Only the demo seed passes it, with pre-written replies; a model reply sets its callout from the
+    relate planner."""
     with tracer.start_as_current_span("tutor.store_agent_exchange"):
         await identity.require_active(uow)
         if (
@@ -254,6 +259,14 @@ async def store_agent_exchange(
             model=model,
             now=now,
         )
+        if relate is not None:
+            await repository.set_relate(
+                session,
+                user_id,
+                reply_id,
+                concept_id=relate[0],
+                source_message_id=relate[1],
+            )
         headers = trace_headers()
         await repository.touch_thread(
             session,

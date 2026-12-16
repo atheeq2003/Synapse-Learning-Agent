@@ -52,6 +52,7 @@ export type RefreshOffer = components["schemas"]["RefreshOfferOut"];
 export type RefreshReview = components["schemas"]["RefreshReviewOut"];
 export type Dashboard = components["schemas"]["DashboardOut"];
 export type NextStep = Dashboard["next_steps"][number];
+export type GuidedStep = Dashboard["guided"][number];
 export type Streak = components["schemas"]["StreakOut"];
 export type CurrentPlan = components["schemas"]["CurrentPlanResponse"];
 export type StudyPlan = components["schemas"]["PlanResponse"];

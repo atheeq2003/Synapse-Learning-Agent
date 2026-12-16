@@ -24,6 +24,7 @@ const WITH_TOPIC = {
   ],
   graph: [],
   pending_grades: [],
+  guided: [],
 };
 
 const TODAY = new Date().toISOString().slice(0, 10);

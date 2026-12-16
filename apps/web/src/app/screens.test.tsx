@@ -91,6 +91,7 @@ beforeEach(() => {
       ],
       graph: [],
       pending_grades: [],
+      guided: [],
     },
   });
   nav.params = new URLSearchParams();

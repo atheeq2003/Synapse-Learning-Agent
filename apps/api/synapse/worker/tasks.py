@@ -16,6 +16,7 @@ from synapse.platform.jobs import (
     AGENT_RUN_TASK,
     AUDIT_PURGE_TASK,
     DELETION_TASK,
+    DEMO_SEED_TASK,
     EXPORT_TASK,
     EXTRACTION_TASK,
     MAP_BUILD_TASK,
@@ -202,6 +203,19 @@ def register(app: Celery) -> None:
             return await handlers.handle_agent_run(
                 resources.run_agent, UUID(run_id), UUID(user_id), headers
             )
+
+        return runtime.run(work())
+
+    # Daily, from Beat (where the demo is on). No retry: the next day rebuilds the same history, and
+    # a failed run leaves the previous history in place (one transaction).
+    @app.task(shared=False, name=DEMO_SEED_TASK)
+    def seed_demo() -> str:
+        runtime = get_runtime()
+
+        async def work() -> str:
+            resources = await runtime.resources()
+            report = await resources.seed_demo(datetime.now(UTC))
+            return "skipped" if report is None else "done"
 
         return runtime.run(work())
 

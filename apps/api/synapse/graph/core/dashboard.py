@@ -16,6 +16,14 @@ Action = Literal["review", "start", "continue"]
 
 MAX_CARDS: Final = 10
 
+# The demo account's guided cards on the home page: the kind of card and the concept it opens, by
+# that concept's name in the demo fixture. The first shows a weak prerequisite being refreshed, the
+# second a relate explanation and the earlier thread it links back to.
+DEMO_TOUR: Final[tuple[tuple[str, str], ...]] = (
+    ("refresh", "Transformers"),
+    ("relate", "RNN"),
+)
+
 
 @dataclass(frozen=True, slots=True)
 class TopicPath:

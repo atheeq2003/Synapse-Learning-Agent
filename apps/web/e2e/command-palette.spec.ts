@@ -26,6 +26,7 @@ const DASHBOARD = {
   next_review_at: null,
   next_steps: [],
   pending_grades: [],
+  guided: [],
   topics: [],
   graph: [
     {

@@ -17,7 +17,9 @@ from opentelemetry import trace
 from synapse.graph import service as graph
 from synapse.graph import topiclist
 from synapse.graph.core import dashboard as rules
+from synapse.graph.core.dashboard import DEMO_TOUR
 from synapse.graph.service import TopicMap
+from synapse.identity import service as identity
 from synapse.learning import service as learning
 from synapse.learning.service import EffectiveState, ReviewDue
 from synapse.platform.db import UnitOfWork
@@ -53,12 +55,24 @@ class GradeView:
 
 
 @dataclass(frozen=True, slots=True)
+class GuidedView:
+    """One guided card of the demo account: the kind, the topic whose map holds the concept, and the
+    concept it opens."""
+
+    kind: str
+    topic_id: UUID
+    concept_id: UUID
+    concept_name: str
+
+
+@dataclass(frozen=True, slots=True)
 class Dashboard:
     due: ReviewDue
     cards: list[rules.Card]
     topics: list[topiclist.TopicProgress]
     clusters: list[ClusterView]
     grades: list[GradeView]
+    guided: list[GuidedView]
 
 
 async def dashboard(uow: UnitOfWork, *, now: datetime, max_depth: int) -> Dashboard:
@@ -134,4 +148,28 @@ async def dashboard(uow: UnitOfWork, *, now: datetime, max_depth: int) -> Dashbo
         clusters=len(clusters),
         grades=len(grades),
     )
-    return Dashboard(due=due, cards=cards, topics=found, clusters=clusters, grades=grades)
+    guided = await _guided(uow)
+    return Dashboard(
+        due=due,
+        cards=cards,
+        topics=found,
+        clusters=clusters,
+        grades=grades,
+        guided=guided,
+    )
+
+
+async def _guided(uow: UnitOfWork) -> list[GuidedView]:
+    """The demo account's guided cards: one per entry of `DEMO_TOUR` whose concept is on one of its
+    maps. Nothing for any other learner. Read only."""
+    if not await identity.is_demo(uow):
+        return []
+    cards: list[GuidedView] = []
+    for kind, name in DEMO_TOUR:
+        concept_id = await graph.concept_named(uow.session, name)
+        if concept_id is None:
+            continue
+        holding = (await graph.topics_holding(uow, [concept_id])).get(concept_id, [])
+        if holding:
+            cards.append(GuidedView(kind, holding[0].topic_id, concept_id, name))
+    return cards

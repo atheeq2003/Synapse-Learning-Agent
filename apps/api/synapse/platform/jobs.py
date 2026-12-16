@@ -35,10 +35,12 @@ PURGE_TRACES_TASK: Final = "synapse.llm.purge_traces"
 AUDIT_PURGE_TASK: Final = "synapse.audit.purge"
 REMINDER_TASK: Final = "synapse.reminders.send"
 AGENT_RUN_TASK: Final = "synapse.agents.run_agent"
+DEMO_SEED_TASK: Final = "synapse.demo.seed"
 SWEEP_EVERY_SECONDS: Final = 30.0
 PURGE_SCHEDULE: Final = crontab(hour=3, minute=20)  # UTC, once a night
 AUDIT_PURGE_SCHEDULE: Final = crontab(hour=3, minute=40)  # UTC, once a night, after the traces
 REMINDER_SCHEDULE: Final = crontab(minute=0)  # UTC, every hour on the hour
+DEMO_SEED_SCHEDULE: Final = crontab(hour=4, minute=10)  # UTC, once a day, after the nightly purges
 TRACEPARENT: Final = "traceparent"
 REQUEST_ID: Final = "request_id"
 
@@ -71,6 +73,13 @@ def build_celery(settings: Settings, include: list[str] | None = None) -> Celery
         "schedule": AUDIT_PURGE_SCHEDULE,
         "options": {"queue": DEFAULT_QUEUE},
     }
+    # Daily, where the demo account exists: its history is rebuilt from the committed fixture.
+    if settings.flags().demo:
+        beat_schedule["seed-demo"] = {
+            "task": DEMO_SEED_TASK,
+            "schedule": DEMO_SEED_SCHEDULE,
+            "options": {"queue": DEFAULT_QUEUE},
+        }
     # Only where the LLM debug-text purge is on (hosted, or self-host with LLM_TRACE_CONTENT).
     if purge_enabled(settings):
         beat_schedule["purge-llm-traces"] = {

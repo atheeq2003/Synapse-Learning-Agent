@@ -8,6 +8,7 @@ const DEMO_INSTANCE = { ...INSTANCE, flags: { ...INSTANCE.flags, demo: true } };
 const SIGNED_OUT = { code: "not_authenticated", title: "Sign in to continue.", status: 401 };
 const TOPIC = "11111111-1111-4111-8111-111111111111";
 const CONCEPT = "33333333-3333-4333-8333-333333333333";
+const RNN = "44444444-4444-4444-8444-444444444444";
 // One topic, so the dashboard is not the first-visit screen and the ask box is on it.
 const DASHBOARD_WITH_TOPIC = {
   due_reviews: 0,
@@ -25,6 +26,21 @@ const DASHBOARD_WITH_TOPIC = {
   ],
   graph: [],
   pending_grades: [],
+  guided: [],
+};
+
+/** The same dashboard with the demo's two guided cards, as the API sends them to the demo account. */
+const DASHBOARD_WITH_TOUR = {
+  ...DASHBOARD_WITH_TOPIC,
+  guided: [
+    {
+      kind: "refresh",
+      topic_id: TOPIC,
+      concept_id: CONCEPT,
+      concept_name: "Transformers",
+    },
+    { kind: "relate", topic_id: TOPIC, concept_id: RNN, concept_name: "RNN" },
+  ],
 };
 
 /** A visitor: signed out until `POST /v1/auth/demo`, then signed in to the demo account. */
@@ -91,4 +107,23 @@ test("the landing page has no demo button when the instance does not offer the d
   await page.goto("/");
   await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Try the demo" })).toHaveCount(0);
+});
+
+test("a visitor sees the two guided cards, each opening its concept on the map", async ({
+  page,
+  api,
+}) => {
+  await api.json("/instance", DEMO_INSTANCE);
+  await stubVisit(api, DASHBOARD_WITH_TOUR);
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Try the demo" }).click();
+  const refresh = page.getByRole("link", {
+    name: "See a weak-prerequisite refresh (Transformers)",
+  });
+  const relate = page.getByRole("link", {
+    name: "See a relate explanation (RNN → earlier thread)",
+  });
+  await expect(refresh).toHaveAttribute("href", `/topics/${TOPIC}?concept=${CONCEPT}`);
+  await expect(relate).toHaveAttribute("href", `/topics/${TOPIC}?concept=${RNN}`);
 });

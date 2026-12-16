@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { AskBox } from "@/components/agents/ask-box";
 import { FirstVisit } from "@/components/dashboard/first-visit";
 import { GraphPanel } from "@/components/dashboard/graph-panel";
+import { DemoTour } from "@/components/dashboard/demo-tour";
 import { NextSteps, PendingGrades, TopicProgress } from "@/components/dashboard/dashboard-parts";
 import { PlanCard } from "@/components/dashboard/plan-card";
 import { StreakCounter } from "@/components/dashboard/streak-counter";
@@ -84,6 +85,7 @@ export function DashboardScreen() {
             topics={data.topics}
             nextReviewAt={data.next_review_at}
           />
+          <DemoTour steps={data.guided} />
           <PendingGrades grades={data.pending_grades} />
           <TopicProgress topics={data.topics} />
           <div className="md:hidden">
