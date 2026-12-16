@@ -37,7 +37,8 @@ ENTRIES: Final[tuple[Entry, ...]] = (
     Entry("study_plans", "user_id", 6, "study_plans", reset_clears=True),
     # One model call of an agent run: it points at its run, so it goes before the run. Kept by a
     # reset, like the budget ledger: it holds no learner text, and the daily run cap counts runs.
-    Entry("agent_steps", "user_id", 7, None),
+    # Exported as counts and cost only (no digests, no text).
+    Entry("agent_steps", "user_id", 7, "agent_steps"),
     # Relate plans name messages (their source reply) and concepts: they go before the messages.
     # Derived from memory and tutor replies, so a reset clears them too.
     Entry("relate_plans", "user_id", 8, None, reset_clears=True),

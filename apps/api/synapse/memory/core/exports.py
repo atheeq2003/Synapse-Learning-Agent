@@ -21,6 +21,7 @@ ARCHIVE_SECTIONS: Final[tuple[str, ...]] = (
     "tutor_threads",
     "misconception_flags",
     "agent_runs",
+    "agent_steps",
     "study_plans",
 )
 # An archive is kept for 24 hours after it is ready, then the sweep deletes it.

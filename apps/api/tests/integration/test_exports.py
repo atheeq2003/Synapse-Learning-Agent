@@ -322,3 +322,65 @@ def rows_of_export(stack: Stack, export_id: str) -> list[Any]:
         "SELECT status, storage_key, attempts FROM exports WHERE id = :id",
         id=UUID(export_id),
     )
+
+
+def test_the_archive_holds_the_runs_steps_and_plans_of_the_learner(stack: Stack) -> None:
+    user, run = uuid4(), uuid4()
+    owner(
+        stack,
+        "INSERT INTO users (id, email, password_hash, status) VALUES (:id, :e, 'x', 'active')",
+        id=user,
+        e=f"{user.hex}@example.test",
+    )
+    owner(
+        stack,
+        "INSERT INTO agent_runs (id, user_id, route, status, stop_reason, answer, cost_micro_usd,"
+        " idempotency_key, reserved_musd, created_at, updated_at, ended_at)"
+        " VALUES (:id, :u, 'tutor', 'finished', 'done', 'Try the chain rule.', 120, :k, 0,"
+        " now(), now(), now())",
+        id=run,
+        u=user,
+        k=f"exp-{run.hex}",
+    )
+    owner(
+        stack,
+        "INSERT INTO agent_steps (id, run_id, user_id, step_no, specialist, tool_name,"
+        " result_chars, input_tokens, output_tokens, cost_micro_usd, created_at)"
+        " VALUES (:id, :r, :u, 1, 'tutor', 'prerequisite_states', 42, 300, 80, 55, now())",
+        id=uuid4(),
+        r=run,
+        u=user,
+    )
+    owner(
+        stack,
+        "INSERT INTO study_plans (id, user_id, run_id, goal, due_on, daily_minutes, status,"
+        " start_on, accepted_at, plan, created_at)"
+        " VALUES (:id, :u, :r, 'Learn backpropagation', CURRENT_DATE + 7, 30, 'accepted',"
+        " CURRENT_DATE, now(), '{\"days\": []}'::jsonb, now())",
+        id=uuid4(),
+        u=user,
+        r=run,
+    )
+
+    async def collect(database: Database, sched: SchedDatabase) -> dict[str, Any]:
+        async with database.user_tx(user) as uow:
+            return await export_archive.collect(uow, now=datetime.now(UTC))
+
+    sections: dict[str, Any] = run_async(with_databases(stack, collect))
+    (archived_run,) = sections["agent_runs"]
+    assert archived_run["answer"] == "Try the chain rule."
+    assert archived_run["cost_micro_usd"] == 120
+    (step,) = sections["agent_steps"]
+    assert step["run_id"] == str(run)
+    assert (step["tool"], step["input_tokens"], step["cost_micro_usd"]) == (
+        "prerequisite_states",
+        300,
+        55,
+    )
+    assert "argument_digest" not in step and "result_digest" not in step
+    (plan,) = sections["study_plans"]
+    assert (plan["status"], plan["daily_minutes"], plan["accepted_at"] is not None) == (
+        "accepted",
+        30,
+        True,
+    )

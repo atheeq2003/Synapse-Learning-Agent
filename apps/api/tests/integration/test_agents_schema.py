@@ -143,7 +143,7 @@ async def test_the_app_role_cannot_delete_runs_or_steps(stack: Stack, database: 
     assert len(await as_owner(stack, "SELECT id FROM agent_runs WHERE id = :r", r=run)) == 1
 
 
-async def test_the_archive_lists_runs_and_plans_and_never_the_steps(
+async def test_the_archive_lists_runs_steps_and_plans_without_digests(
     stack: Stack, database: Database
 ) -> None:
     user = await new_user(stack)
@@ -164,12 +164,28 @@ async def test_the_archive_lists_runs_and_plans_and_never_the_steps(
 
     assert set(sections) == set(rules.ARCHIVE_SECTIONS)
     assert [_without_times(row) for row in sections["agent_runs"]] == [
-        {"route": "planner", "status": "finished", "stop_reason": "done", "cost_micro_usd": 42}
+        {
+            "route": "planner",
+            "status": "finished",
+            "stop_reason": "done",
+            "answer": None,
+            "cost_micro_usd": 42,
+        }
     ]
+    # Counts, tokens and cost only: the argument and result digests stay out of the archive.
+    (step,) = sections["agent_steps"]
+    assert step["run_id"] == str(run)
+    assert "argument_digest" not in step and "result_digest" not in step
     assert [_without_times(row) for row in sections["study_plans"]] == [
-        {"goal": "Learn RNNs", "due_on": "2027-01-31", "plan": {"days": 3}}
+        {
+            "goal": "Learn RNNs",
+            "due_on": "2027-01-31",
+            "daily_minutes": None,
+            "status": "proposed",
+            "start_on": None,
+            "plan": {"days": 3},
+        }
     ]
-    assert "agent_steps" not in sections
 
 
 def _without_times(row: dict[str, Any]) -> dict[str, Any]:
