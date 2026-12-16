@@ -160,6 +160,9 @@ class Settings(BaseSettings):
     # `fixture` answers every LLM role from the recorded replies in config/llm-fixtures: no key and
     # no network. Blank: the providers in config/llm.yaml. Refused on the hosted instance.
     llm_provider: Literal["fixture"] | None = None
+    # Each fixture reply waits this many milliseconds first (0 to 10000), so a load test sees model
+    # latency. Read only with LLM_PROVIDER=fixture.
+    llm_fixture_latency_ms: int = Field(default=0, ge=0, le=10000)
     # Encrypts learners' own provider keys (AES-256-GCM). 32 random bytes, base64 encoded. Needed
     # only where `byo_keys` is on; the key-saving routes answer 503 without it.
     key_encryption_key: SecretStr | None = None

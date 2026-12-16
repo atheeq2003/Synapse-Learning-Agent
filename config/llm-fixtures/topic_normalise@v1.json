@@ -1,0 +1,16 @@
+{
+  "marker": "Topic:",
+  "replies": {
+    "gradient descent": {
+      "senses": [
+        {
+          "name": "Gradient Descent",
+          "description": "An iterative method that moves model parameters step by step against the slope of a loss function."
+        }
+      ]
+    }
+  },
+  "echo": {
+    "senses": [{ "name": "$value", "description": "A study topic named by the learner." }]
+  }
+}

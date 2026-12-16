@@ -665,3 +665,19 @@ def test_unknown_llm_provider_is_rejected(env: pytest.MonkeyPatch) -> None:
     with pytest.raises(SettingsError) as caught:
         load_settings()
     assert "LLM_PROVIDER" in str(caught.value)
+
+
+def test_fixture_latency_defaults_to_no_wait(env: pytest.MonkeyPatch) -> None:
+    assert load_settings().llm_fixture_latency_ms == 0
+
+
+def test_fixture_latency_is_read_in_milliseconds(env: pytest.MonkeyPatch) -> None:
+    env.setenv("LLM_FIXTURE_LATENCY_MS", "800")
+    assert load_settings().llm_fixture_latency_ms == 800
+
+
+def test_fixture_latency_above_ten_seconds_is_rejected(env: pytest.MonkeyPatch) -> None:
+    env.setenv("LLM_FIXTURE_LATENCY_MS", "10001")
+    with pytest.raises(SettingsError) as caught:
+        load_settings()
+    assert "LLM_FIXTURE_LATENCY_MS" in str(caught.value)

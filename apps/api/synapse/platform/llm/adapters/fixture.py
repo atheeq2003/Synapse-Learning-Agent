@@ -4,11 +4,14 @@ A reply is looked up by prompt id, in this order:
 1. the mapping given to the adapter;
 2. `<prompt id>.txt`: the whole reply;
 3. `<prompt id>.json`: replies keyed by the quoted value that follows a marker in the prompt.
-   The file holds `marker`, `replies` (value to reply) and an optional `default`. The value is
-   the first line after the marker that is not blank and not a `<data ...>` tag, so a prompt that
-   names one concept per call can get that concept's reply.
+   The file holds `marker`, `replies` (value to reply), an optional `echo` and an optional
+   `default`. The value is the first line after the marker that is not blank and not a `<data ...>`
+   tag, so a prompt that names one concept per call can get that concept's reply. A value with no
+   listed reply gets the `echo` reply, with every "$value" in it replaced by the value (so a load
+   test can name topics it has never seen), and then the `default`.
 """
 
+import asyncio
 import json
 from collections.abc import AsyncGenerator, Mapping, Sequence
 from pathlib import Path
@@ -60,12 +63,15 @@ class KeyedReplies(BaseModel):
 
     marker: str = Field(min_length=1)
     replies: dict[str, Any]
+    echo: Any | None = None
     default: Any | None = None
 
     def reply_for(self, text: str) -> str:
         key = _quoted_after(self.marker, text)
         if key is not None and key in self.replies:
             value = self.replies[key]
+        elif key is not None and self.echo is not None:
+            value = _fill(self.echo, key)
         elif self.default is not None:
             value = self.default
         else:
@@ -89,9 +95,12 @@ class FixtureAdapter:
         responses: Mapping[str, str] | None = None,
         directory: Path | None = None,
         steps: Mapping[str, Sequence[StepOutcome]] | None = None,
+        latency_seconds: float = 0.0,
     ) -> None:
         self._responses = dict(responses or {})
         self._directory = directory
+        # Each reply waits this long before it starts, to stand in for a model's first-token time.
+        self._latency = latency_seconds
         self._steps: dict[str, tuple[StepOutcome, ...]] = {
             prompt_id: tuple(sequence) for prompt_id, sequence in (steps or {}).items()
         }
@@ -147,16 +156,23 @@ class FixtureAdapter:
         self._positions[prompt_id] = position + 1
         return queue[position]
 
+    async def _wait(self) -> None:
+        if self._latency > 0:
+            await asyncio.sleep(self._latency)
+
     async def complete(self, request: LlmRequest) -> Completion:
+        await self._wait()
         text = self._reply(request)
         return Completion(text=text, usage=self._usage(request, text))
 
     async def complete_step(self, request: LlmRequest) -> StepCompletion:
+        await self._wait()
         outcome = self._next_step(request.prompt_id)
         produced = outcome_text(outcome)
         return StepCompletion(outcome=outcome, usage=self._usage(request, produced))
 
     async def stream(self, request: LlmRequest) -> AsyncGenerator[Chunk]:
+        await self._wait()
         text = self._reply(request)
         for start in range(0, len(text), CHUNK_SIZE):
             yield Chunk(text=text[start : start + CHUNK_SIZE])
@@ -172,6 +188,17 @@ def _quoted_after(marker: str, text: str) -> str | None:
         if stripped and not stripped.startswith("<"):
             return stripped
     return None
+
+
+def _fill(template: Any, value: str) -> Any:
+    """The template with every "$value" in its strings replaced by the value."""
+    if isinstance(template, str):
+        return template.replace("$value", value)
+    if isinstance(template, list):
+        return [_fill(item, value) for item in template]
+    if isinstance(template, dict):
+        return {key: _fill(item, value) for key, item in template.items()}
+    return template
 
 
 def _tokens(characters: int) -> int:

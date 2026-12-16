@@ -2,11 +2,13 @@
 
 import graphlib
 import json
+import time
 from pathlib import Path
 
 import pytest
 
 from synapse.graph.core.build import Prerequisites
+from synapse.graph.core.senses import TopicSenses
 from synapse.platform.llm.adapters.base import LlmRequest, Message
 from synapse.platform.llm.adapters.fixture import FixtureAdapter, KeyedReplies
 from synapse.platform.llm.config import (
@@ -87,7 +89,11 @@ def shipped_outputs() -> list[tuple[str, str]]:
 
 @pytest.mark.parametrize(("prompt_id", "text"), shipped_outputs())
 def test_every_shipped_text_reply_parses_into_its_prompt_schema(prompt_id: str, text: str) -> None:
-    PromptStore().get(prompt_id).output_model().model_validate_json(text)
+    prompt = PromptStore().get(prompt_id)
+    if prompt.meta.output_schema is None:  # a prose reply, such as the tutor's
+        assert text.strip(), "a prose reply is not empty"
+        return
+    prompt.output_model().model_validate_json(text)
 
 
 def test_the_shipped_map_replies_form_an_acyclic_closed_map() -> None:
@@ -122,3 +128,43 @@ async def test_fixture_gateway_answers_the_map_prompt_from_the_shipped_replies(
     )
     parsed = Prerequisites.model_validate_json(result.text)
     assert [item.name for item in parsed.prerequisites] == ["Function"]
+
+
+def test_echo_names_a_topic_the_fixture_has_never_seen() -> None:
+    keyed = KeyedReplies(
+        marker="Topic:",
+        replies={},
+        echo={"senses": [{"name": "$value", "description": "A study topic."}]},
+    )
+    text = keyed.reply_for('Topic:\n<data name="topic">\nLoad Topic 7\n</data>')
+    senses = TopicSenses.model_validate_json(text)
+    assert [sense.name for sense in senses.senses] == ["Load Topic 7"]
+
+
+def test_shipped_topic_replies_parse_for_the_known_and_an_unknown_topic() -> None:
+    raw = (FIXTURE_REPLIES_DIR / "topic_normalise@v1.json").read_text(encoding="utf-8")
+    keyed = KeyedReplies.model_validate_json(raw)
+    known = TopicSenses.model_validate_json(
+        keyed.reply_for('Topic:\n<data name="topic">\ngradient descent\n</data>')
+    )
+    assert known.senses[0].name == "Gradient Descent"
+    unknown = TopicSenses.model_validate_json(
+        keyed.reply_for('Topic:\n<data name="topic">\nLoad Topic 8\n</data>')
+    )
+    assert unknown.senses[0].name == "Load Topic 8"
+
+
+async def test_latency_delays_each_reply(tmp_path: Path) -> None:
+    (tmp_path / "plain@v1.txt").write_text("hello", encoding="utf-8")
+    adapter = FixtureAdapter(directory=tmp_path, latency_seconds=0.2)
+    started = time.monotonic()
+    completion = await adapter.complete(request("plain@v1", "hi"))
+    assert completion.text == "hello"
+    assert time.monotonic() - started >= 0.18
+
+
+async def test_no_latency_by_default(tmp_path: Path) -> None:
+    (tmp_path / "plain@v1.txt").write_text("hello", encoding="utf-8")
+    started = time.monotonic()
+    await FixtureAdapter(directory=tmp_path).complete(request("plain@v1", "hi"))
+    assert time.monotonic() - started < 0.1
