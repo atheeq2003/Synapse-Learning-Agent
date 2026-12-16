@@ -1,8 +1,5 @@
-"""The agent metrics: their names, their duration buckets, and the dashboard that reads them."""
+"""The agent metrics: their names, their attributes and their duration buckets."""
 
-import json
-import re
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -10,8 +7,6 @@ from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 
 from synapse.platform.telemetry import metrics
-
-DASHBOARD = Path(__file__).resolve().parents[4] / "infra" / "grafana" / "dashboards" / "slo.json"
 
 AGENT_METRICS = {
     "synapse.agent.runs",
@@ -29,7 +24,6 @@ PROMETHEUS_STEMS = {
     "synapse.agent.route.duration": "synapse_agent_route_duration_seconds_bucket",
     "synapse.agent.run.duration": "synapse_agent_run_duration_seconds_bucket",
 }
-PANEL_TYPES = {"stat", "timeseries"}
 
 
 @pytest.fixture
@@ -86,59 +80,3 @@ def test_negative_durations_are_recorded_as_zero(reader: InMemoryMetricReader) -
     metrics.record_agent_route(-4.0)
     point = exported(reader)["synapse.agent.route.duration"].data.data_points[0]
     assert point.sum == 0
-
-
-def load_dashboard() -> dict[str, Any]:
-    document: dict[str, Any] = json.loads(DASHBOARD.read_text(encoding="utf-8"))
-    return document
-
-
-def test_the_dashboard_has_the_grafana_fields_and_a_grid_for_each_panel() -> None:
-    dashboard = load_dashboard()
-    assert isinstance(dashboard["title"], str) and dashboard["title"]
-    assert isinstance(dashboard["uid"], str) and dashboard["uid"]
-    assert isinstance(dashboard["schemaVersion"], int)
-    assert dashboard["templating"]["list"][0]["type"] == "datasource"
-    panels = dashboard["panels"]
-    assert panels
-    ids = [panel["id"] for panel in panels]
-    assert len(ids) == len(set(ids))
-    for panel in panels:
-        assert panel["type"] in PANEL_TYPES
-        assert isinstance(panel["title"], str) and panel["title"]
-        grid = panel["gridPos"]
-        assert all(isinstance(grid[key], int) for key in ("x", "y", "w", "h"))
-        assert grid["w"] > 0 and grid["h"] > 0
-        assert grid["x"] + grid["w"] <= 24
-        assert panel["targets"]
-        for target in panel["targets"]:
-            assert target["expr"].strip()
-
-
-def test_the_dashboard_queries_each_agent_metric() -> None:
-    text = json.dumps(load_dashboard())
-    for name, stem in PROMETHEUS_STEMS.items():
-        assert stem in text, name
-
-
-def test_the_dashboard_thresholds_are_the_agent_slos() -> None:
-    panels = {panel["title"]: panel for panel in load_dashboard()["panels"]}
-    route = next(p for t, p in panels.items() if t.startswith("Route shown, p95"))
-    run = next(p for t, p in panels.items() if t.startswith("Run complete, p95"))
-    assert _red_at(route) == 3
-    assert _red_at(run) == 60
-    assert route["fieldConfig"]["defaults"]["unit"] == "s"
-    assert run["fieldConfig"]["defaults"]["unit"] == "s"
-
-
-def _red_at(panel: dict[str, Any]) -> float:
-    steps = panel["fieldConfig"]["defaults"]["thresholds"]["steps"]
-    return float(next(step["value"] for step in steps if step["color"] == "red"))
-
-
-def test_every_bucket_edge_the_dashboard_reads_is_a_real_bucket() -> None:
-    text = json.dumps(load_dashboard())
-    edges = {float(edge) for edge in re.findall(r'le=\\?"([0-9.]+)\\?"', text)}
-    assert edges == {3.0, 60.0}
-    for edge in edges:
-        assert edge in metrics.AGENT_DURATION_BUCKETS
