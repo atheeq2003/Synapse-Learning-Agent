@@ -482,9 +482,10 @@ def test_only_byo_keys_is_deleted_by_the_app_role(stack: Stack) -> None:
         finally:
             await engine.dispose()
 
-    # The learner's own key row is the one user table the app role deletes: the DELETE route
-    # removes it under row-level security. Every other user table goes through the maintenance role.
-    assert asyncio.run(app_may()) == {"byo_keys"}
+    # The learner's own key row is deleted by the app role: the DELETE route removes it under
+    # row-level security. So is the learner's own provider link, when a password reset unlinks an
+    # address that was never proven. Every other user table goes through the maintenance role.
+    assert asyncio.run(app_may()) == {"byo_keys", "oauth_accounts"}
     assert deletable  # the maintenance role holds them
 
 

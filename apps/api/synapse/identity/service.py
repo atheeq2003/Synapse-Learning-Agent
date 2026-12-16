@@ -197,6 +197,13 @@ async def reset_password(
         row = await _usable_token(uow, token, "reset_password", now)
         password_hash = await hash_password(new_password)
         await _use(uow, row, now)
+        user = await repository.get_user(uow.session, uow.scope.user_id)
+        # A provider account linked while the address was still unproven (an unverified provider
+        # email) was never the owner's. Following the emailed link proves the inbox, so those links
+        # go now; otherwise the provider could sign in again after the reset.
+        if user is not None and user.email_confirmed_at is None:
+            unlinked = await repository.delete_oauth_links(uow.session, uow.scope.user_id)
+            log.info("oauth_links_removed", reason="unproven_address", count=unlinked)
         await repository.set_password(uow.session, uow.scope.user_id, password_hash, now)
         # Following the emailed link proves control of the inbox, as a confirmation link does.
         await repository.confirm_email(uow.session, uow.scope.user_id, now)
@@ -403,6 +410,15 @@ async def authenticate(uow: UnitOfWork, *, token: str, now: datetime) -> UUID | 
                 if session_rules.needs_touch(row.last_seen_at, now):
                     await repository.touch_session(uow.session, row.id, now)
                 return row.id
+
+
+async def session_working(uow: UnitOfWork, *, session_id: UUID, now: datetime) -> bool:
+    """Whether a session the caller opened still works (not revoked, not idle). Read only: a
+    stream asks this between reads and never records a use."""
+    with tracer.start_as_current_span("identity.session_working"):
+        return await repository.session_working(
+            uow.session, session_id, idle_after=now - session_rules.IDLE_LIMIT
+        )
 
 
 async def sign_out(
