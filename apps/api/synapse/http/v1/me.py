@@ -28,20 +28,24 @@ class Me(BaseModel):
     email_confirmed: bool
     created_at: datetime
 
+    # True for a visitor of the demo account: the web shows the banner and disables writes.
+    is_demo: bool = False
+
     @classmethod
-    def of(cls, account: service.Account) -> Self:
+    def of(cls, account: service.Account, *, is_demo: bool = False) -> Self:
         return cls(
             id=account.id,
             email=account.email,
             email_confirmed=account.email_confirmed,
             created_at=account.created_at,
+            is_demo=is_demo,
         )
 
 
 @router.get("/me", openapi_extra=effects("read"))
 async def get_me(principal: CurrentSession) -> Me:
     """The account of the session's user. 401 `not_authenticated` without a working session."""
-    return Me.of(await service.me(principal.uow))
+    return Me.of(await service.me(principal.uow), is_demo=principal.is_demo)
 
 
 class DeletionRequest(BaseModel):

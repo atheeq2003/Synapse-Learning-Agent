@@ -1,6 +1,7 @@
 // Microcopy (EXPERIENCE.md, Voice and Tone): short, direct, no exclamation marks, no emoji.
 // Screens branch on a problem's `code`, never on its title or detail.
 import type { Result } from "@/lib/api";
+import { DEMO_WRITE_TOOLTIP } from "@/lib/demo";
 
 export const SIGNED_OUT_MESSAGE = "You were signed out from another session.";
 /** Shown on the landing page after a deletion request, and on sign-in during the window. */
@@ -33,6 +34,8 @@ const BY_CODE: Record<string, string> = {
   session_is_current: "This is the session you are using. Sign out instead.",
   network_error: "Can't reach Synapse. Check your connection and try again.",
   breaker_open: "Synapse has reached its spending limit for today. Cached maps still work.",
+  demo_read_only: DEMO_WRITE_TOOLTIP,
+  demo_unavailable: "The demo is not available right now. Try again later.",
   map_allowance_exceeded: "You have used today's new maps. Maps already built still open.",
   budget_exceeded: "This month's budget would be exceeded.",
   probe_not_ready: "The check is not ready yet. Try again in a moment.",

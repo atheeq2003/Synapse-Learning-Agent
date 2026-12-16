@@ -198,6 +198,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/demo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Demo
+         * @description Open the demo account as a visitor, with no form: sets the cookies, and the visitor can
+         *     only read. The session lasts two hours, is kept in Redis and is never listed or audited.
+         *     404 when this instance has no demo; 503 `demo_unavailable` until the demo account is seeded.
+         */
+        post: operations["start_demo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/oauth/{provider}/callback": {
         parameters: {
             query?: never;
@@ -326,7 +348,8 @@ export interface paths {
         put?: never;
         /**
          * Sign Out
-         * @description End this session and clear its cookies. Needs the `X-Synapse-CSRF` header.
+         * @description End this session and clear its cookies. Needs the `X-Synapse-CSRF` header. A visitor of
+         *     the demo account ends its Redis session; nothing is written.
          */
         post: operations["sign_out"];
         delete?: never;
@@ -517,7 +540,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Get Concept Thread
+         * @description The learner's thread on this concept, if it has one, with its messages. Nothing is
+         *     created: 404 when there is none yet (open it with the POST, which a visitor cannot use).
+         */
+        get: operations["get_concept_thread"];
         put?: never;
         /**
          * Open Thread
@@ -2317,6 +2345,11 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /**
+             * Is Demo
+             * @default false
+             */
+            is_demo: boolean;
         };
         /**
          * MemoryItem
@@ -3947,6 +3980,35 @@ export interface operations {
             };
         };
     };
+    start_demo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     oauth_callback: {
         parameters: {
             query?: {
@@ -4397,6 +4459,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScoreExplanation"];
+                };
+            };
+            /** @description Problem (RFC 9457 problem+json) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_concept_thread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                concept_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadOut"];
                 };
             };
             /** @description Problem (RFC 9457 problem+json) */

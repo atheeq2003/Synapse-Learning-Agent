@@ -40,6 +40,8 @@ STATUS_BY_CODE: Final[Mapping[str, int]] = {
     "email_not_confirmed": 403,
     "budget_exceeded": 402,
     "demo_refused": 403,
+    "demo_read_only": 403,
+    "demo_unavailable": 503,
     "plan_deadline_passed": 422,
     "agent_daily_limit": 429,
     "map_allowance_exceeded": 429,

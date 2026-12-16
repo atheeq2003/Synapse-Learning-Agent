@@ -2,7 +2,9 @@
 
 import { type KeyboardEvent, useState } from "react";
 
+import { useIsDemo } from "@/components/demo-context";
 import { Button } from "@/components/ui/button";
+import { DEMO_WRITE_TOOLTIP } from "@/lib/demo";
 
 /** The message box. Enter sends, Shift+Enter adds a line; nothing is sent while a reply streams. */
 export function Composer({
@@ -20,7 +22,8 @@ export function Composer({
   draft?: { text: string; seq: number } | null;
 }) {
   const [text, setText] = useState("");
-  const blocked = disabled || waiting;
+  const demo = useIsDemo();
+  const blocked = disabled || waiting || demo;
 
   // A new draft replaces the text once (adjusting state while rendering, not in an effect).
   const [applied, setApplied] = useState<number | null>(null);
@@ -57,14 +60,19 @@ export function Composer({
         id="tutor-composer"
         rows={2}
         value={text}
-        disabled={disabled}
+        disabled={disabled || demo}
+        title={demo ? DEMO_WRITE_TOOLTIP : undefined}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={onKeyDown}
-        placeholder="Ask the tutor"
+        placeholder={demo ? DEMO_WRITE_TOOLTIP : "Ask the tutor"}
         maxLength={4000}
         className="min-h-14 flex-1 resize-none rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-60"
       />
-      <Button type="submit" disabled={blocked || text.trim() === ""}>
+      <Button
+        type="submit"
+        disabled={blocked || text.trim() === ""}
+        title={demo ? DEMO_WRITE_TOOLTIP : undefined}
+      >
         Send
       </Button>
     </form>

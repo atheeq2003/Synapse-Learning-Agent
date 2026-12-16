@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import (
 MIGRATIONS = Path(__file__).resolve().parents[2] / "migrations"
 
 _SCOPE_TO_USER = text("SELECT set_config('app.user_id', :user_id, true)")
+_READ_ONLY = text("SET TRANSACTION READ ONLY")
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,10 +37,14 @@ class UserScope:
 
 @dataclass(frozen=True, slots=True)
 class UnitOfWork:
-    """One transaction for one user. Services use the session; only `user_tx` commits."""
+    """One transaction for one user. Services use the session; only `user_tx` commits.
+
+    `read_only` is True for a transaction the database runs `READ ONLY` (a demo visitor's): it
+    can take no lock that writes and makes no write."""
 
     session: AsyncSession
     scope: UserScope
+    read_only: bool = False
 
 
 # One fixed key: every writer of the shared graph takes this lock, so two builds never close a cycle
@@ -151,13 +156,17 @@ class Database:
         self._sessions = async_sessionmaker(self.engine, expire_on_commit=False)
 
     @asynccontextmanager
-    async def user_tx(self, user_id: UUID) -> AsyncIterator[UnitOfWork]:
-        """Commit when the body succeeds, roll back and re-raise when it fails."""
+    async def user_tx(self, user_id: UUID, *, read_only: bool = False) -> AsyncIterator[UnitOfWork]:
+        """Commit when the body succeeds, roll back and re-raise when it fails. `read_only` makes
+        the whole transaction `READ ONLY` (the demo account's visitors), so a write is refused by
+        the database even if a route forgot the demo guard."""
         if not isinstance(user_id, UUID):
             raise TypeError("user_tx needs a UUID")
         async with self._sessions() as session, session.begin():
+            if read_only:
+                await session.execute(_READ_ONLY)  # must be the transaction's first statement
             await session.execute(_SCOPE_TO_USER, {"user_id": str(user_id)})
-            yield UnitOfWork(session=session, scope=UserScope(user_id=user_id))
+            yield UnitOfWork(session=session, scope=UserScope(user_id=user_id), read_only=read_only)
 
     async def lookup(self, statement: Executable, params: Mapping[str, Any]) -> Any:
         """One read with no user scope, rolled back at the end.

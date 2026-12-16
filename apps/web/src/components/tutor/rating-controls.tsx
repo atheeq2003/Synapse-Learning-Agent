@@ -2,6 +2,8 @@
 
 import { ThumbsDown, ThumbsUp } from "lucide-react";
 
+import { useIsDemo } from "@/components/demo-context";
+import { DEMO_WRITE_TOOLTIP } from "@/lib/demo";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { type RatingValue, useRating } from "@/lib/tutor/use-rating";
@@ -35,6 +37,7 @@ export function RatingControls({
   scope: keyof typeof REVEAL;
 }) {
   const rating = useRating(messageId, blockId);
+  const demo = useIsDemo();
   const subject = blockId === null ? "explanation" : "analogy";
   const shown = rating.phase !== "idle";
   return (
@@ -55,7 +58,8 @@ export function RatingControls({
             size="sm"
             variant="ghost"
             aria-pressed={rating.value === value}
-            disabled={rating.phase === "saving"}
+            disabled={rating.phase === "saving" || demo}
+            title={demo ? DEMO_WRITE_TOOLTIP : undefined}
             onClick={() => void rating.choose(value)}
             className={cn("h-8 gap-1 px-2 text-xs pointer-coarse:h-11", rating.value === value && "bg-muted")}
           >

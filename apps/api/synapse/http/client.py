@@ -21,7 +21,7 @@ from uuid import UUID
 
 from fastapi import Depends, Request
 
-from synapse.http.session import CurrentSession
+from synapse.http.session import CurrentSession, SessionForExit
 from synapse.platform.net import client_ip, keyed_hash, split_forwarded
 from synapse.platform.ratelimit import RateLimiter
 from synapse.platform.settings import Settings
@@ -96,7 +96,9 @@ class RateSpec:
 RATE_SPECS: Final[dict[Callable[..., Awaitable[Limit]], RateSpec]] = {}
 
 
-def _build(route_for: Callable[[Request], str], spec: RateSpec) -> Callable[..., Awaitable[Limit]]:
+def _build(
+    route_for: Callable[[Request], str], spec: RateSpec, *, exit_session: bool = False
+) -> Callable[..., Awaitable[Limit]]:
     async def by_ip(request: Request) -> Limit:
         route = route_for(request)
         limiter: RateLimiter = request.app.state.limiter
@@ -114,14 +116,26 @@ def _build(route_for: Callable[[Request], str], spec: RateSpec) -> Callable[...,
             await limit.for_user(principal.user_id)
             return limit
 
-        dependency = by_user
+        async def by_user_exit(
+            limit: Annotated[Limit, Depends(by_ip)], principal: SessionForExit
+        ) -> Limit:
+            # Sign-out only: a visitor of the demo may end its visit, which the guard would refuse.
+            await limit.for_user(principal.user_id)
+            return limit
+
+        dependency = by_user_exit if exit_session else by_user
     RATE_SPECS[dependency] = spec
     return dependency
 
 
-def rate_limited(route: str, *, per_user: bool = False) -> Callable[..., Awaitable[Limit]]:
-    """The limit for one named route in `config/limits.yaml`; see the module docstring."""
-    return _build(lambda _request: route, RateSpec(frozenset({route}), per_user))
+def rate_limited(
+    route: str, *, per_user: bool = False, exit_session: bool = False
+) -> Callable[..., Awaitable[Limit]]:
+    """The limit for one named route in `config/limits.yaml`; see the module docstring.
+    `exit_session` is for sign-out alone: its per-user count reads the session without the guard."""
+    return _build(
+        lambda _request: route, RateSpec(frozenset({route}), per_user), exit_session=exit_session
+    )
 
 
 def limited_by_method() -> Callable[..., Awaitable[Limit]]:

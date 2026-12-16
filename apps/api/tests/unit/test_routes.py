@@ -18,7 +18,13 @@ from synapse.errors import DomainError
 from synapse.http.app import build_app, create_app
 from synapse.http.effects import ALL_EFFECTS, EFFECTS_KEY, effects
 from synapse.http.problems import STATUS_BY_CODE
-from synapse.http.session import CSRF_HEADER, SESSION_COOKIE, UNSAFE_METHODS, current_session
+from synapse.http.session import (
+    CSRF_HEADER,
+    SESSION_COOKIE,
+    UNSAFE_METHODS,
+    current_session,
+    current_session_for_exit,
+)
 
 REPO = Path(__file__).resolve().parents[4]
 CLIENT_SCHEMA = REPO / "packages" / "api-client" / "openapi.json"
@@ -138,7 +144,7 @@ def session_routes(app: FastAPI) -> list[tuple[str, set[str], list[Dependant]]]:
         uses = [
             dependency
             for dependency in route.original_route.dependant.dependencies
-            if dependency.call is current_session
+            if dependency.call in (current_session, current_session_for_exit)
         ]
         if uses:
             found.append((str(route.path), set(route.original_route.methods or ()), uses))

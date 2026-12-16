@@ -1,5 +1,7 @@
 "use client";
 
+import { useIsDemo } from "@/components/demo-context";
+import { DEMO_WRITE_TOOLTIP } from "@/lib/demo";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
@@ -20,6 +22,7 @@ export function TopicsScreen() {
 }
 
 export function TopicsList() {
+  const isDemo = useIsDemo();
   const [items, setItems] = useState<TopicListItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -69,7 +72,9 @@ export function TopicsList() {
           <p className="text-muted-foreground">
             No topics yet. Start with one you want to learn.
           </p>
-          <Button onClick={openNewTopic}>New topic</Button>
+          <Button onClick={openNewTopic} disabled={isDemo} title={isDemo ? DEMO_WRITE_TOOLTIP : undefined}>
+            New topic
+          </Button>
         </div>
       ) : (
         <ul className="space-y-3">

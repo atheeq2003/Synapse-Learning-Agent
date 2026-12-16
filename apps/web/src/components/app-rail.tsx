@@ -1,5 +1,7 @@
 "use client";
 
+import { useIsDemo } from "@/components/demo-context";
+import { DEMO_WRITE_TOOLTIP } from "@/lib/demo";
 import {
   Brain,
   LayoutDashboard,
@@ -74,13 +76,15 @@ function NavItems({
 
 function NewTopicButton() {
   const { openNewTopic } = useNewTopic();
+  const demo = useIsDemo();
   return (
     <button
       type="button"
-      title="New topic (N)"
+      title={demo ? DEMO_WRITE_TOOLTIP : "New topic (N)"}
       aria-label="New topic"
+      disabled={demo}
       onClick={openNewTopic}
-      className="flex size-10 items-center justify-center rounded-md bg-primary text-primary-foreground hover:bg-primary/90"
+      className="flex size-10 items-center justify-center rounded-md bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
     >
       <Plus className="size-5" aria-hidden />
     </button>

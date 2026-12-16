@@ -19,8 +19,9 @@ from uuid import UUID
 from fastapi import Depends, Request, Response
 from fastapi.security import APIKeyCookie
 
-from synapse.identity import service
-from synapse.identity.errors import CsrfFailedError, NotAuthenticatedError
+from synapse.http.effects import declared_effects
+from synapse.identity import demo_sessions, service
+from synapse.identity.errors import CsrfFailedError, DemoReadOnlyError, NotAuthenticatedError
 from synapse.identity.tokens import csrf_value
 from synapse.platform.db import Database, UnitOfWork
 from synapse.platform.settings import Settings
@@ -63,11 +64,15 @@ def csrf_header() -> dict[str, Any]:
 
 @dataclass(frozen=True, slots=True)
 class Principal:
-    """The signed-in caller, with the unit of work the route runs in (scoped to that user)."""
+    """The signed-in caller, with the unit of work the route runs in (scoped to that user).
+
+    `session_id` is None for a visitor of the demo account, whose session is in Redis and in no
+    table. `is_demo` marks that visitor, whose unit of work is read only."""
 
     user_id: UUID
-    session_id: UUID
+    session_id: UUID | None
     uow: UnitOfWork
+    is_demo: bool = False
 
 
 def now() -> datetime:
@@ -128,32 +133,57 @@ async def session_user(request: Request) -> UUID | None:
     return user_id if session_id is not None else None
 
 
-async def current_session(
-    request: Request, token: Annotated[str | None, Depends(_session_cookie)]
-) -> AsyncIterator[Principal]:
-    """Authenticate the request and run the route inside the user's transaction.
+def _refused_for_visitor(request: Request) -> bool:
+    """A visitor may read only: a route that declares a write or an LLM call is refused."""
+    return bool(declared_effects(request.scope.get("route")) & {"write", "llm"})
 
-    401 `not_authenticated` when the cookie is missing or its session is unknown, revoked or
-    idle (all alike); then 403 `csrf_failed` on an unsafe method without the matching header.
-    The transaction commits when the route returns, before the response is sent.
-    """
-    if not token:
-        raise NotAuthenticatedError
-    database: Database = request.app.state.database
-    user_id = await service.user_for_session(database, token)
-    if user_id is None:
-        raise NotAuthenticatedError
-    async with database.user_tx(user_id) as uow:
-        session_id = await service.authenticate(uow, token=token, now=now())
-        if session_id is not None:
-            if request.method in UNSAFE_METHODS and not _csrf_ok(request, token):
-                raise CsrfFailedError
-            yield Principal(user_id=user_id, session_id=session_id, uow=uow)
+
+def _session_dependency(*, demo_guard: bool) -> Any:
+    """The session dependency. `demo_guard` off only for sign-out, which ends a visitor's session
+    and writes nothing else; every other route keeps the guard."""
+
+    async def dependency(
+        request: Request, token: Annotated[str | None, Depends(_session_cookie)]
+    ) -> AsyncIterator[Principal]:
+        if not token:
+            raise NotAuthenticatedError
+        database: Database = request.app.state.database
+        visitor = await demo_sessions.visitor_user_id(request.app.state.redis, token)
+        if visitor is not None:
+            # A visitor's transaction is `READ ONLY` in the database too, so a write that slipped
+            # past the guard would still fail rather than change the demo account.
+            async with database.user_tx(visitor, read_only=True) as uow:
+                if request.method in UNSAFE_METHODS and not _csrf_ok(request, token):
+                    raise CsrfFailedError
+                if demo_guard and _refused_for_visitor(request):
+                    raise DemoReadOnlyError
+                yield Principal(user_id=visitor, session_id=None, uow=uow, is_demo=True)
             return
-    # Outside the transaction, so an idle session's revocation is committed.
-    raise NotAuthenticatedError
+        user_id = await service.user_for_session(database, token)
+        if user_id is None:
+            raise NotAuthenticatedError
+        async with database.user_tx(user_id) as uow:
+            session_id = await service.authenticate(uow, token=token, now=now())
+            if session_id is not None:
+                if request.method in UNSAFE_METHODS and not _csrf_ok(request, token):
+                    raise CsrfFailedError
+                yield Principal(user_id=user_id, session_id=session_id, uow=uow)
+                return
+        # Outside the transaction, so an idle session's revocation is committed.
+        raise NotAuthenticatedError
 
+    return dependency
+
+
+# The one session dependency. 401 `not_authenticated` when the cookie is missing or its session
+# is unknown, revoked or idle (all alike); then 403 `csrf_failed` on an unsafe method without the
+# matching header. A visitor of the demo account (a session kept in Redis) is refused, with 403
+# `demo_read_only`, by any route that declares a write or an LLM call.
+current_session = _session_dependency(demo_guard=True)
+# Sign-out only: the same session check without the visitor guard.
+current_session_for_exit = _session_dependency(demo_guard=False)
 
 # `scope="function"`: the transaction ends before the response goes out, so a route's writes
 # are committed (or their error answered) before the client sees the result.
 CurrentSession = Annotated[Principal, Depends(current_session, scope="function")]
+SessionForExit = Annotated[Principal, Depends(current_session_for_exit, scope="function")]

@@ -14,7 +14,7 @@ from starlette.routing import BaseRoute
 
 from synapse.http.app import build_app
 from synapse.http.client import RATE_SPECS, RateSpec
-from synapse.http.session import current_session
+from synapse.http.session import current_session, current_session_for_exit
 from synapse.platform.ratelimit import DEFAULT_FILE, ROUTES, load_limits
 
 
@@ -29,7 +29,9 @@ def specs_of(route: APIRoute) -> list[RateSpec]:
 
 
 def is_signed_in(route: APIRoute) -> bool:
-    return any(sub.call is current_session for sub in walk(route.dependant))
+    return any(
+        sub.call in (current_session, current_session_for_exit) for sub in walk(route.dependant)
+    )
 
 
 def describe(route: APIRoute) -> str:
@@ -98,6 +100,7 @@ ANONYMOUS: Final = frozenset(
         "GET /exports/files/{key}",
         "POST /auth/confirm-email",
         "POST /auth/confirm-email/resend",
+        "POST /auth/demo",
         "POST /auth/password-reset",
         "POST /auth/password-reset/confirm",
         "POST /auth/sign-in",

@@ -171,6 +171,12 @@ export function createWebApi(options: WebApiOptions = {}) {
       if (result.ok) signedIn = true;
       return result;
     },
+    /** Opens the demo account for a visitor, with no form. Sets the session cookies on success. */
+    async startDemo(): Promise<Result<Me>> {
+      const result = await toResult<Me>(client.POST("/v1/auth/demo"));
+      if (result.ok) signedIn = true;
+      return result;
+    },
     signUp: (email: string, password: string) =>
       toResult<unknown>(
         client.POST("/v1/auth/sign-up", { body: { email, password } }),
@@ -487,6 +493,13 @@ export function createWebApi(options: WebApiOptions = {}) {
             path: { concept_id: conceptId },
             header: { "X-Synapse-CSRF": readCookie(CSRF_COOKIE) ?? "" },
           },
+        }),
+      ),
+    /** The learner's thread on a concept if it has one; never creates one (404 otherwise). */
+    existingThread: (conceptId: string) =>
+      toResult<ThreadOut>(
+        client.GET("/v1/concepts/{concept_id}/thread", {
+          params: { path: { concept_id: conceptId } },
         }),
       ),
     getThread: (threadId: string) =>

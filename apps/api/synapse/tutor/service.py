@@ -314,6 +314,17 @@ async def rate_relate(uow: UnitOfWork, message_id: UUID, *, key: str, now: datet
         log.info("relate_rated_not_helpful")
 
 
+async def existing_thread(uow: UnitOfWork, concept_id: UUID) -> ThreadView:
+    """The caller's thread on a concept if there is one, without creating it. 404 otherwise, so a
+    visitor who opens a concept with no thread sees an empty panel and no row is written."""
+    with tracer.start_as_current_span("tutor.existing_thread"):
+        resolved = await graph.resolve_concept(uow.session, concept_id)
+        found = await repository.find_thread(uow.session, uow.scope.user_id, resolved)
+        if found is None:
+            raise NotFoundError
+        return await _view(uow, found[0], resolved)
+
+
 async def read_thread(uow: UnitOfWork, thread_id: UUID) -> ThreadView:
     """The caller's thread with its messages. 404 for an id that is not theirs."""
     concept_id = await repository.thread_concept(uow.session, uow.scope.user_id, thread_id)

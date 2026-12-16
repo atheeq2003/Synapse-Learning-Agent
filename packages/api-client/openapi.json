@@ -1584,6 +1584,11 @@
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "is_demo": {
+            "default": false,
+            "title": "Is Demo",
+            "type": "boolean"
           }
         },
         "required": [
@@ -4940,6 +4945,38 @@
         ]
       }
     },
+    "/v1/auth/demo": {
+      "post": {
+        "description": "Open the demo account as a visitor, with no form: sets the cookies, and the visitor can\nonly read. The session lasts two hours, is kept in Redis and is never listed or audited.\n404 when this instance has no demo; 503 `demo_unavailable` until the demo account is seeded.",
+        "operationId": "start_demo",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "summary": "Start Demo",
+        "x-synapse-effects": [
+          "write"
+        ]
+      }
+    },
     "/v1/auth/oauth/{provider}/callback": {
       "get": {
         "description": "Finish the flow the provider sent the browser back from.\n\nA refused flow sends the browser to the web app's `/sign-in?error=<code>`, where the code is\n`oauth_failed` (not a clean, fresh, matching answer), `oauth_email_in_use` (the address has an\naccount that has not linked this provider), `oauth_account_in_use`, or `account_deleting` (the\naccount is being deleted; nothing is created). An instance with no web app answers the same\nrefusals as problems: 400, 409, 409 and 409. 429 `rate_limited` above the per-IP limit.",
@@ -5174,7 +5211,7 @@
     },
     "/v1/auth/sign-out": {
       "post": {
-        "description": "End this session and clear its cookies. Needs the `X-Synapse-CSRF` header.",
+        "description": "End this session and clear its cookies. Needs the `X-Synapse-CSRF` header. A visitor of\nthe demo account ends its Redis session; nothing is written.",
         "operationId": "sign_out",
         "parameters": [
           {
@@ -5669,6 +5706,53 @@
       }
     },
     "/v1/concepts/{concept_id}/thread": {
+      "get": {
+        "description": "The learner's thread on this concept, if it has one, with its messages. Nothing is\ncreated: 404 when there is none yet (open it with the POST, which a visitor cannot use).",
+        "operationId": "get_concept_thread",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "concept_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Concept Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457 problem+json)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get Concept Thread",
+        "x-synapse-effects": [
+          "read"
+        ]
+      },
       "post": {
         "description": "The learner's thread on this concept: the same one every time, created on first use, with\nits messages. Opening it also queues the concept's relate plan when the learner has enough\nLearned concepts; the plan is computed in the background. 404 for a concept that does not\nexist.",
         "operationId": "open_thread",

@@ -20,6 +20,21 @@ _USER_ID_BY_OAUTH: Final = text("SELECT auth_user_id_by_oauth(:provider, :subjec
 # Only the operator commands use these, under the migrate role (row-level security does not apply).
 _OPERATOR_USER_ID_BY_EMAIL: Final = text("SELECT id FROM users WHERE email = :email")
 _ALL_USER_IDS: Final = text("SELECT id FROM users")
+# The demo account's id, read by the pre-auth lookup (it returns the id and nothing else).
+_DEMO_USER_ID: Final = text("SELECT auth_demo_user_id()")
+_ANY_DEMO_USER_ID: Final = text(
+    "SELECT id FROM users WHERE is_demo ORDER BY created_at, id LIMIT 1"
+)
+_INSERT_DEMO_USER: Final = text(
+    """
+    INSERT INTO users
+        (id, email, password_hash, email_confirmed_at, created_at, updated_at, is_demo)
+    VALUES (:id, :email, :password_hash, :now, :now, :now, true)
+    -- Never take over an existing row: an account that already has this address keeps its data.
+    ON CONFLICT (email) DO NOTHING
+    RETURNING id
+    """
+)
 
 # A conflict on the unique email means the address is taken, possibly by a sign-up that
 # committed a moment ago; nothing is returned then.
@@ -166,6 +181,29 @@ class SessionRow:
     user_id: UUID
     last_seen_at: datetime
     revoked_at: datetime | None
+
+
+async def demo_user_id(database: Database) -> UUID | None:
+    """The demo account's id for a visitor, before any user is known (see `auth_demo_user_id`)."""
+    user_id: UUID | None = await database.lookup(_DEMO_USER_ID, {})
+    return user_id
+
+
+async def seed_demo_user(
+    session: AsyncSession, *, user_id: UUID, email: str, password_hash: str, now: datetime
+) -> UUID | None:
+    """The demo account, made if there is none. Returns the id of the account that exists after
+    the call, or None when the address belongs to some other account. Migrate role only."""
+    existing: UUID | None = await session.scalar(_ANY_DEMO_USER_ID)
+    if existing is not None:
+        return existing
+    params = {"id": user_id, "email": email, "password_hash": password_hash, "now": now}
+    inserted: UUID | None = await session.scalar(_INSERT_DEMO_USER, params)
+    if inserted is not None:
+        return inserted
+    # No row inserted: a concurrent seed made the demo account, or the address is another account's.
+    made_meanwhile: UUID | None = await session.scalar(_ANY_DEMO_USER_ID)
+    return made_meanwhile
 
 
 async def user_id_by_email(database: Database, email: str) -> UUID | None:

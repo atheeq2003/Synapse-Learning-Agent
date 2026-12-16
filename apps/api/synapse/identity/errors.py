@@ -80,3 +80,17 @@ class AccountDeletingError(DomainError):
 
     code = "account_deleting"
     detail = "Your account is being deleted. This finishes within 24 hours."
+
+
+class DemoReadOnlyError(DomainError):
+    """A visitor to the demo account asked for a write, or for an LLM call: nothing is changed."""
+
+    code = "demo_read_only"
+    detail = "Read-only demo. Sign up to learn your own topics."
+
+
+class DemoUnavailableError(DomainError):
+    """The instance offers the demo, but its demo account has not been seeded yet."""
+
+    code = "demo_unavailable"
+    detail = "The demo is not available right now. Try again later."
