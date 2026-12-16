@@ -106,7 +106,7 @@ def test_matrix_sign_in_sets_both_cookies_and_stores_a_hash(api: Api) -> None:
     response = sign_in(api, email, **{"User-Agent": "Canary/1.0 " + "x" * 400})
     assert response.status_code == 200
     body = response.json()
-    assert set(body) == {"id", "email", "email_confirmed", "created_at"}
+    assert set(body) == {"id", "email", "email_confirmed", "created_at", "is_demo"}
     assert body["email"] == email
     assert body["email_confirmed"] is True
     token = session_of(response)

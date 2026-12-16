@@ -470,6 +470,13 @@ def _thread_of_a(api: Api, a: User) -> dict[str, Any]:
     return {"thread_id": str(thread_id)}
 
 
+def _concept_of_a_thread(api: Api, a: User) -> dict[str, Any]:
+    """The concept of A's tutor thread, so B asks for a concept A has a thread on."""
+    thread_id = UUID(_thread_of_a(api, a)["thread_id"])
+    rows = api.owner("SELECT concept_id FROM tutor_threads WHERE id = :t", t=thread_id)
+    return {"concept_id": str(rows[0].concept_id)}
+
+
 def _reply_of_a(api: Api, a: User) -> dict[str, Any]:
     """The finished tutor reply in A's thread."""
     thread_id = _thread_of_a(api, a)["thread_id"]
@@ -734,6 +741,12 @@ REGISTRY: Final[dict[Key, Kind]] = {
     ("GET", "/v1/memory"): OwnOnly(200),
     # Concepts are shared, but a score is one learner's: without evidence of their own it is 404.
     ("GET", "/v1/concepts/{concept_id}/score"): SharedId(_score_of_a, 404, "config_version"),
+    # B has no thread on A's concept, so B's answer is the same 404 as for a concept with none.
+    ("GET", "/v1/concepts/{concept_id}/thread"): SharedId(_concept_of_a_thread, 404, "A thing."),
+    # A visitor's session is kept in Redis; this instance runs with the demo off, so it is a 404.
+    ("POST", "/v1/auth/demo"): NoUserData(
+        "starts a visitor session on the demo account; the harness runs with the demo off", 404
+    ),
     ("GET", "/v1/memory/concepts/{concept_id}/notes"): SharedId(_note_of_a, 200, A_NOTE),
     ("DELETE", "/v1/memory/concepts/{concept_id}/notes"): SharedId(_note_of_a, 200, A_NOTE),
     ("DELETE", "/v1/memory/notes/{note_id}"): Owned(_note_of_a),
