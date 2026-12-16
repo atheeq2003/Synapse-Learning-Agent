@@ -18,8 +18,10 @@ from sqlalchemy.pool import NullPool
 
 from synapse.audit import service as audit
 from synapse.audit.core.events import Actor, EventType, Result
+from synapse.budget import cost_report
 from synapse.budget import service as budget_service
 from synapse.budget.config import load_budget_config
+from synapse.budget.core.reconcile import Reconciliation
 from synapse.budget.errors import BudgetConfigError
 from synapse.cli import accounts
 from synapse.cli.demo import seed_demo
@@ -31,12 +33,21 @@ from synapse.learning import config as mastery_config
 from synapse.learning import rescore, retraction
 from synapse.learning.config import MasteryConfigError
 from synapse.learning.core.mastery import Rules
-from synapse.platform.db import ContentDatabase, Database, MaintDatabase, UnitOfWork, UserScope
+from synapse.platform.db import (
+    ContentDatabase,
+    Database,
+    MaintDatabase,
+    SchedDatabase,
+    UnitOfWork,
+    UserScope,
+)
 from synapse.platform.embedder import FastEmbedder
+from synapse.platform.llm.langfuse import CostReadError, build_cost_reader
 from synapse.platform.llm.prompt_check import DEFAULT_BASE, PromptCheckError, check_prompts
 from synapse.platform.maint import delete_user, maint_url_from_env, migrate_url_from_env
 from synapse.platform.roles import bootstrap_roles
 from synapse.platform.settings import SettingsError, load_settings
+from synapse.platform.telemetry.logs import set_user_ref_secret, user_ref
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -86,6 +97,12 @@ def _parser() -> argparse.ArgumentParser:
         help="sign up, sign in and read /v1/me on a running API "
         "(env API_BASE_URL, SMOKE_EMAIL, SMOKE_PASSWORD, optional WEB_BASE_URL)",
     )
+    cost = groups.add_parser(
+        "cost-report",
+        help="compare each settled user's spend for a month with Langfuse's cost (connects as "
+        "SCHED_DATABASE_URL; needs the Langfuse keys and USER_REF_SECRET)",
+    )
+    cost.add_argument("--month", required=True, help="the month to check, as YYYY-MM (UTC)")
     budget = groups.add_parser("budget", help="budget upkeep (connects as DATABASE_URL)")
     budget_actions = budget.add_subparsers(dest="action", required=True, metavar="ACTION")
     budget_actions.add_parser(
@@ -194,6 +211,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _set_breaker_limit(args.usd)
     if args.group == "budget":
         return _sweep_budget()
+    if args.group == "cost-report":
+        return _cost_report(args.month)
     if args.group == "maint":
         if args.action == "reapply-deletions":
             return _reapply_deletions(args.tombstones)
@@ -519,6 +538,50 @@ def _sweep_budget() -> int:
         return 1
     print(f"Released {released} expired reservation{'' if released == 1 else 's'}.")
     return 0
+
+
+def _cost_report(month: str) -> int:
+    try:
+        first, next_month = cost_report.month_bounds(month)
+    except ValueError:
+        print("The month must be YYYY-MM.", file=sys.stderr)
+        return 1
+    try:
+        settings = load_settings()
+    except SettingsError as error:
+        print(error, file=sys.stderr)
+        return 1
+    reader = build_cost_reader(settings)
+    if reader is None or settings.sched_database_url is None:
+        print("The cost report needs the Langfuse keys and SCHED_DATABASE_URL.", file=sys.stderr)
+        return 1
+    set_user_ref_secret(settings)
+    sched_url = settings.sched_database_url.get_secret_value()
+
+    async def run() -> Reconciliation:
+        sched = SchedDatabase(sched_url)
+        try:
+            settled = await cost_report.settled_by_user(sched, first, next_month)
+            return await cost_report.compare(
+                settled, reader, ref_of=user_ref, first=first, next_month=next_month
+            )
+        finally:
+            await sched.dispose()
+
+    try:
+        result = asyncio.run(run())
+    except CostReadError as error:
+        print(f"Langfuse could not be read: {error}.", file=sys.stderr)
+        return 1
+    except (DBAPIError, OSError) as error:
+        cause = error.orig if isinstance(error, DBAPIError) and error.orig else error
+        print(f"Cost report failed: {type(cause).__name__}.", file=sys.stderr)
+        return 1
+    print(f"Users with settled spend in {month}: {result.users}.")
+    print(f"Outside the 2% tolerance: {len(result.mismatched)}.")
+    print(f"Largest difference among users with spend: {result.worst_ratio:.2%}.")
+    print("Users that Langfuse knows and that settled nothing this month are not listed.")
+    return 0 if result.ok else 1
 
 
 def _set_breaker_limit(usd: float) -> int:
