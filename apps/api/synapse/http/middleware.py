@@ -16,6 +16,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from synapse.http.problems import internal_error
 from synapse.platform.telemetry import tag_current_trace
+from synapse.platform.telemetry.metrics import record_http
 
 REQUEST_ID_HEADER: Final = "X-Request-ID"
 # Logged (never sent) when the client disconnects before a response starts, as nginx does.
@@ -93,14 +94,22 @@ class RequestContextMiddleware:
                 await internal_error(request_id)(scope, receive, send_with_id)
             raise
         finally:
+            route = _route_template(scope)
+            seconds = time.perf_counter() - start
+            record_http(
+                route=route or "unmatched",
+                method=scope["method"],
+                status=status,
+                seconds=seconds,
+            )
             # 5xx at error, so failed requests still show with LOG_LEVEL=WARNING.
             emit = log.error if status >= 500 else log.info
             emit(
                 "http_request",
                 method=scope["method"],
-                route=_route_template(scope),
+                route=route,
                 status=status,
-                duration_ms=round((time.perf_counter() - start) * 1000, 2),
+                duration_ms=round(seconds * 1000, 2),
                 **({"error": error} if error else {}),
             )
 

@@ -85,6 +85,7 @@ class Rig:
     users: list[UUID] = field(default_factory=list)
     sent: list[tuple[UUID, str | None, str | None]] = field(default_factory=list)
     ages: list[float] = field(default_factory=list)
+    depths: list[int] = field(default_factory=list)
     lags: list[float] = field(default_factory=list)
 
     def llm(self, adapter: FixtureAdapter) -> Any:
@@ -235,6 +236,7 @@ async def rig(stack: Stack, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Ri
     # The sweeper reads every waiting row, so rows other tests left (their clocks differ) must go.
     await the_rig.owner("DELETE FROM memory_extractions WHERE status = 'pending'")
     monkeypatch.setattr(metrics, "set_jobs_age", the_rig.ages.append)
+    monkeypatch.setattr(metrics, "set_jobs_depth", the_rig.depths.append)
     monkeypatch.setattr(metrics, "record_extraction_lag", the_rig.lags.append)
     yield the_rig
     users, concepts = the_rig.users, the_rig.concepts
@@ -421,12 +423,14 @@ async def test_a_failing_row_ages_in_the_metric_and_is_given_up_after_the_last_t
     await rig.sweep(now=now + timedelta(minutes=30))
     queued_at = T0 + QUIET * 2  # when the sweeper made the row
     assert rig.ages[-1] == (now + timedelta(minutes=30) - queued_at).total_seconds()
+    assert rig.depths[-1] == 1  # the one row still waits
     (row,) = await rig.rows_of(user)
     assert await rig.run(row.id, adapter, row.next_attempt_at) == "failed"
     failed = (await rig.rows_of(user))[0]
     assert (failed.status, failed.error_code) == ("failed", "llm_provider")
     await rig.sweep(now=now + timedelta(hours=1))
     assert rig.ages[-1] == 0.0  # nothing waits any more
+    assert rig.depths[-1] == 0
     assert await rig.events(user) == []
 
 

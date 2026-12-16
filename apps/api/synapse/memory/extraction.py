@@ -88,7 +88,9 @@ async def sweep(
         async with sched_db.system_tx() as system:
             due = await rows.due(system.session, now, limit)
             oldest = await rows.oldest_pending(system.session)
+            depth = await rows.pending_count(system.session)
         metrics.set_jobs_age((now - oldest).total_seconds() if oldest is not None else 0.0)
+        metrics.set_jobs_depth(depth)
         sent = 0
         for item in due:
             if not await claim(item.id):
