@@ -1099,3 +1099,95 @@ async def reembed_concepts(uow: SystemUnitOfWork, *, embedder: Embedder, now: da
 
 
 _REEMBED_BATCH: Final = 128
+
+
+# The demo seed (`synapse seed-demo`). It writes the demo learner's maps into the shared graph,
+# under the operator's transaction. The rows are ordinary graph rows: a concept the seed finds by
+# name is used as it is, and a map is kept when the concept already has one.
+
+DEMO_PROMPT_ID: Final = "demo-fixture"
+DEMO_MODEL: Final = "fixture"
+
+
+async def seed_concept(
+    uow: ContentUnitOfWork,
+    *,
+    concept_id: UUID,
+    name: str,
+    description: str,
+    vector: Sequence[float],
+    now: datetime,
+) -> UUID:
+    """The shared concept for a demo name: the one that already goes by that name (its own or an
+    alias), else a new concept with `concept_id`. Returns the surviving id. No model is called."""
+    key = name_key(clean_name(name))
+    if not key:
+        raise ValueError("a concept needs a name")
+    found = await repository.find_id_by_key(uow.session, key)
+    if found is not None:
+        return await resolve_concept(uow.session, found)
+    await repository.insert_concept(
+        uow.session,
+        concept_id=concept_id,
+        name=clean_name(name),
+        description=description,
+        vector=vector,
+        prompt_id=None,
+        model=None,
+        now=now,
+    )
+    return concept_id
+
+
+async def seed_base_map(
+    uow: ContentUnitOfWork,
+    *,
+    root_id: UUID,
+    nodes: Sequence[tuple[UUID, int]],
+    edges: Sequence[tuple[UUID, UUID]],
+    now: datetime,
+) -> bool:
+    """Store the demo map of a root concept unless the concept already has one, which is kept as
+    it is (it is shared with every learner who starts that concept). True when a map was written."""
+    if await repository.base_maps_of_topic(uow.session, root_id):
+        return False
+    await write_base_map(
+        uow,
+        root_id=root_id,
+        nodes=nodes,
+        edges=edges,
+        prompt_id=DEMO_PROMPT_ID,
+        model=DEMO_MODEL,
+        now=now,
+    )
+    return True
+
+
+async def seed_topic(
+    uow: UnitOfWork,
+    *,
+    topic_id: UUID,
+    concept_id: UUID,
+    raw_text: str,
+    now: datetime,
+) -> None:
+    """The learner's topic for a demo map: resolved to its concept, with no calibration."""
+    await topics.insert(
+        uow.session,
+        topic_id=topic_id,
+        user_id=uow.scope.user_id,
+        raw_text=raw_text,
+        concept_id=concept_id,
+        senses=None,
+        policy_version=POLICY_VERSION,
+        prompt_id=DEMO_PROMPT_ID,
+        model=DEMO_MODEL,
+        now=now,
+    )
+
+
+async def concept_named(session: AsyncSession, name: str) -> UUID | None:
+    """The surviving id of the concept that goes by `name`, or None. Read only."""
+    key = name_key(clean_name(name))
+    found = await repository.find_id_by_key(session, key) if key else None
+    return None if found is None else await resolve_concept(session, found)
