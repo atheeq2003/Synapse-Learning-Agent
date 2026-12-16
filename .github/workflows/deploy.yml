@@ -54,6 +54,15 @@ jobs:
           uv sync --locked --no-dev
           uv run alembic upgrade head
 
+      # 1b. The demo account's history, rebuilt from the committed fixture after the schema is in
+      #     place. The daily Beat job keeps it fresh; this makes a deploy show the same history.
+      - name: Seed the demo account
+        working-directory: apps/api
+        env:
+          MIGRATE_DATABASE_URL: ${{ secrets.MIGRATE_DATABASE_URL }}
+          MAINT_DATABASE_URL: ${{ secrets.MAINT_DATABASE_URL }}
+        run: uv run synapse seed-demo
+
       # 2. API. Railway builds apps/api/Dockerfile and moves traffic only after /readyz passes
       #    (railway.toml). Then wait until /readyz reports this commit: the old release would answer
       #    too, so a bare 200 proves nothing. RELEASE on Railway is the commit (docs/deployment.md).

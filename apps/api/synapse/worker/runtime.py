@@ -30,6 +30,7 @@ from synapse.budget.config import load_budget_config
 from synapse.budget.service import Budgeter
 from synapse.byo_keys.cipher import cipher_from_settings
 from synapse.byo_keys.port import learner_keys_for
+from synapse.demo_seed import seed as demo_history
 from synapse.graph.extendbuild import ExtensionBuilder
 from synapse.graph.mapbuild import MapBuilder, sweep_expired
 from synapse.graph.service import ConceptWriter
@@ -96,6 +97,7 @@ class Resources:
     purge: Callable[[datetime], Awaitable[PurgeReport]]
     purge_audit: Callable[[datetime], Awaitable[int]]
     remind: Callable[[datetime], Awaitable[int]]
+    seed_demo: Callable[[datetime], Awaitable[demo_history.SeedReport | None]]
     run_agent: Callable[[UUID, UUID], Awaitable[str]]
     sweep_agents: Callable[[datetime], Awaitable[int]]
     close: Callable[[], Coroutine[Any, Any, None]]
@@ -450,6 +452,17 @@ class Runtime:
             shared_gateway=gateway,
         )
 
+        # The demo history (daily, from Beat): the same embedder as the concept writer.
+        demo_embedder = FastEmbedder(settings.embedding_cache_dir)
+
+        async def seed_demo(now: datetime) -> demo_history.SeedReport | None:
+            return await demo_history.run(
+                maint_db,
+                demo_embedder,
+                fixture=demo_history.load(),
+                seed_time=now,
+            )
+
         async def run_agent(run_id: UUID, user_id: UUID) -> str:
             return await agent_job.run_agent(run_deps, run_id, user_id)
 
@@ -490,6 +503,7 @@ class Runtime:
             purge_traces,
             purge_audit,
             remind,
+            seed_demo,
             run_agent,
             sweep_agents,
             close,
