@@ -114,3 +114,26 @@ Audit entries older than one year are deleted by a nightly job, the only deletio
   check (`postgres`, `redis` or `schema`).
 - **Smoke fails.** The new release is already live. The job log names the step and the HTTP status,
   never the account or a response body.
+
+## Releases
+
+A `vMAJOR.MINOR.PATCH` tag runs the release workflow (`.github/workflows/release.yml`). It:
+
+- builds `ghcr.io/<owner>/synapse-api:<version>` and `ghcr.io/<owner>/synapse-web:<version>` and
+  pushes them, after Trivy finds no critical vulnerability with a fix in either image;
+- waits for CodeQL to analyse the tagged commit in every language, and stops on an open critical
+  CodeQL alert on the tag;
+- writes the changelog from the Conventional Commits since the previous release, the offline eval
+  report, and one CycloneDX SBOM per image;
+- attaches those four files to the GitHub release. It stops before the release is created when one
+  of them is missing. A malformed file is found only at that last check, which runs after the
+  images are pushed, so a malformed file leaves the images in the registry but no GitHub release.
+
+The web image's API address is fixed when the image is built: set the repository variable
+`RELEASE_API_BASE_URL` to the hosted API's public address before tagging. A published release
+refuses to build the web image without it. A self-hosted stack builds its web image from source
+with its own address (`infra/compose`).
+
+To rehearse on a tag, run the workflow by hand on that tag. `dry_run` is on by default: the images
+are built and scanned, and the four assets are checked and kept as the `release-rehearsal` workflow
+artifact. Nothing is pushed and no release is made.
