@@ -298,7 +298,16 @@ async def post_message(
     )
     database: Database = request.app.state.database
     gateway: LlmGateway = request.app.state.gateway
-    return ReplyResponse(ReplyStream(database, gateway, principal.user_id, reply, started=started))
+    return ReplyResponse(
+        ReplyStream(
+            database,
+            gateway,
+            principal.user_id,
+            reply,
+            started=started,
+            signed_in=principal.signed_in,
+        )
+    )
 
 
 @router.post("/messages/{message_id}/rating", openapi_extra=effects("write") | csrf_header())

@@ -21,6 +21,13 @@ def leases_ended(newest_streaming_update: datetime | None, now: datetime) -> boo
     return newest_streaming_update <= now - timedelta(seconds=LEASE_SECONDS)
 
 
+def agent_runs_ended(newest_lease: datetime | None, now: datetime) -> bool:
+    """True when no agent run of the user has a live worker: no run is running, or every running
+    run's lease has run out. A worker renews its lease while it works, so a live lease means a
+    model call or a write may still be in flight."""
+    return newest_lease is None or newest_lease <= now
+
+
 def is_confirmed(typed: str) -> bool:
     """The learner typed the confirm word (any case, spaces around it ignored)."""
     return typed.strip().lower() == CONFIRM_WORD

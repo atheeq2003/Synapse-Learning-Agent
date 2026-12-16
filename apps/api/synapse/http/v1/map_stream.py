@@ -62,7 +62,7 @@ async def get_map_stream(
     streamer: MapStreamer = request.app.state.map_streamer
     plan = await streamer.open(principal.uow, topic_id=topic_id, last_event_id=last_event_id)
     return StreamingResponse(
-        streamer.frames(plan, started=started),
+        streamer.frames(plan, started=started, signed_in=principal.signed_in),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
     )

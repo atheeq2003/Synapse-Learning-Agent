@@ -18,6 +18,7 @@ from synapse.platform.db import Database, SchedDatabase
 from synapse.platform.llm.adapters.base import Chunk, LlmRequest
 from synapse.platform.llm.adapters.fixture import FixtureAdapter
 from synapse.platform.llm.errors import LlmProviderError
+from synapse.platform.llm.gateway import StreamPiece
 from synapse.platform.llm.prompts import DEFAULT_ROOT
 from synapse.platform.telemetry import configure_telemetry, metrics
 from synapse.tutor import service, stream
@@ -30,6 +31,11 @@ from tests.integration.topic_fakes import unique
 from tests.llm import FakeBudget, FakeRecorder, gateway
 
 pytestmark = pytest.mark.integration
+
+
+async def _still_signed_in() -> bool:
+    return True
+
 
 REPLY = "A derivative is a rate of change. Try one: what is d/dx of x^2?"
 
@@ -381,6 +387,91 @@ def test_a_long_reply_keeps_its_lease_and_completes(
     assert (rows(api, user)[1].status, rows(api, user)[1].content) == ("complete", REPLY)
 
 
+def test_a_reply_stops_when_the_caller_is_signed_out_while_it_streams(
+    api: Api, stack: Stack, learner: tuple[User, UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user, concept_id = learner
+    monkeypatch.setattr(stream, "SIGNED_IN_CHECK_SECONDS", 0.0)  # ask at every piece
+    use(api, Tutor())
+    thread = open_thread(api, user, concept_id)
+
+    async def signed_in() -> bool:
+        return False  # revoked: the first piece that arrives ends the reply
+
+    async def stream_reply() -> list[str]:
+        database = Database(stack.app_url)
+        try:
+            async with database.user_tx(user.id) as uow:
+                reply = await service.begin_reply(
+                    uow,
+                    UUID(thread["id"]),
+                    content="Stop me",
+                    retry_message_id=None,
+                    now=datetime.now(UTC),
+                )
+            llm = gateway(DEFAULT_ROOT, FakeRecorder(), Tutor())
+            replying = stream.ReplyStream(
+                database, llm, user.id, reply, started=0.0, signed_in=signed_in
+            )
+            await replying.prime()  # the model call starts, as the route does before the body
+            return [frame async for frame in replying.frames()]
+        finally:
+            await database.dispose()
+
+    frames = asyncio.run(stream_reply())
+    assert frames[-1].startswith("event: msg.error\n")
+    assert json.loads(frames[-1].split("\n")[1].removeprefix("data: "))["code"] == "cancelled"
+    assert rows(api, user)[1].status != "complete"  # the reply is kept, not finished
+
+
+class _StalledModel:
+    """A model call that sends one piece and then nothing more, as a stalled provider does."""
+
+    def stream(self, prompt_id: str, variables: Any, *, user_id: UUID) -> AsyncGenerator[Any]:
+        async def pieces() -> AsyncGenerator[Any]:
+            yield StreamPiece(text="A derivative")
+            await asyncio.Event().wait()
+
+        return pieces()
+
+
+def test_a_stalled_reply_ends_when_the_caller_is_signed_out(
+    api: Api, stack: Stack, learner: tuple[User, UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user, concept_id = learner
+    monkeypatch.setattr(stream, "SIGNED_IN_CHECK_SECONDS", 0.05)
+    thread = open_thread(api, user, concept_id)
+    model: Any = _StalledModel()
+
+    async def signed_in() -> bool:
+        return False  # revoked while the model is silent: nothing more may be sent
+
+    async def stream_reply() -> list[str]:
+        database = Database(stack.app_url)
+        try:
+            async with database.user_tx(user.id) as uow:
+                reply = await service.begin_reply(
+                    uow,
+                    UUID(thread["id"]),
+                    content="Stall",
+                    retry_message_id=None,
+                    now=datetime.now(UTC),
+                )
+            replying = stream.ReplyStream(
+                database, model, user.id, reply, started=0.0, signed_in=signed_in
+            )
+            await replying.prime()
+            return [frame async for frame in replying.frames()]
+        finally:
+            await database.dispose()
+
+    # Bounded: a reply that waits on the silent model would hang here and fail the timeout.
+    frames = asyncio.run(asyncio.wait_for(stream_reply(), timeout=10))
+    assert frames[-1].startswith("event: msg.error\n")
+    assert json.loads(frames[-1].split("\n")[1].removeprefix("data: "))["code"] == "cancelled"
+    assert rows(api, user)[1].status != "complete"
+
+
 def test_a_client_that_leaves_never_leaves_the_reply_streaming(
     api: Api, stack: Stack, learner: tuple[User, UUID]
 ) -> None:
@@ -398,7 +489,9 @@ def test_a_client_that_leaves_never_leaves_the_reply_streaming(
                 now=datetime.now(UTC),
             )
         llm = gateway(DEFAULT_ROOT, FakeRecorder(), Tutor())
-        return stream.ReplyStream(database, llm, user.id, reply, started=0.0)
+        return stream.ReplyStream(
+            database, llm, user.id, reply, started=0.0, signed_in=_still_signed_in
+        )
 
     async def leave_mid_stream() -> None:
         database = Database(stack.app_url)

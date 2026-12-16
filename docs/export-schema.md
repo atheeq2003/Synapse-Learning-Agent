@@ -26,7 +26,10 @@ describes that file. The current schema version is `export_version: 1`.
     "evidence_log": [],
     "episodic_entries": [],
     "tutor_threads": [],
-    "misconception_flags": []
+    "misconception_flags": [],
+    "agent_runs": [],
+    "agent_steps": [],
+    "study_plans": []
   }
 }
 ```
@@ -46,6 +49,9 @@ no internal identifiers, provider accounts, model names, prompts, traces or erro
 | `episodic_entries` | The memory notes that are still kept: `kind` (`learned_where`, `analogy_worked`, `misconception` or `rating`), `concept`, `payload` (the note's text and fields) and `created_at`. Notes the learner deleted are left out. |
 | `tutor_threads` | One item per tutor thread: `concept`, `started_at` and `messages`, each with `role` (`user` or `assistant`), `content` and `created_at`. Only finished messages are included. |
 | `misconception_flags` | Open misconception flags: `concept` and `misconception` (the id of the misconception on the rubric). A flag closes when a later answer on the same key point is correct. |
+| `agent_runs` | One item per agent run the learner started: `route` (the specialists that ran), `status`, `stop_reason`, `answer` (the text the run returned, if any), `cost_micro_usd`, `created_at` and `updated_at`. The request text is not kept in the database, so it is not here. |
+| `agent_steps` | One item per model call inside a run: `run_id`, `step`, `specialist`, `tool` (the tool the step ran, if any), `result_chars`, `input_tokens`, `output_tokens`, `cost_micro_usd` and `created_at`. It holds no text. |
+| `study_plans` | One item per study plan the learner was offered: `goal`, `due_on`, `daily_minutes`, `status` (`proposed`, `accepted` or `discarded`), `start_on`, `accepted_at`, `plan` (the days and their items) and `created_at`. |
 
 ## Retention
 

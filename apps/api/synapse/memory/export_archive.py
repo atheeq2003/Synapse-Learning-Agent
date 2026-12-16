@@ -71,14 +71,22 @@ _MESSAGES: Final = text(
 _CONCEPT_NAMES: Final = text("SELECT id, name FROM concepts WHERE id = ANY(:ids)")
 _AGENT_RUNS: Final = text(
     """
-    SELECT r.route, r.status, r.stop_reason, r.cost_micro_usd, r.created_at, r.updated_at
+    SELECT r.route, r.status, r.stop_reason, r.answer, r.cost_micro_usd, r.created_at, r.updated_at
     FROM agent_runs r WHERE r.user_id = :user_id ORDER BY r.created_at, r.id
+    """
+)
+_AGENT_STEPS: Final = text(
+    """
+    SELECT s.run_id, s.step_no, s.specialist, s.tool_name, s.result_chars, s.input_tokens,
+           s.output_tokens, s.cost_micro_usd, s.created_at
+    FROM agent_steps s WHERE s.user_id = :user_id ORDER BY s.created_at, s.run_id, s.step_no
     """
 )
 _STUDY_PLANS: Final = text(
     """
-    SELECT p.goal, p.due_on, p.plan, p.created_at FROM study_plans p
-    WHERE p.user_id = :user_id ORDER BY p.created_at, p.id
+    SELECT p.goal, p.due_on, p.daily_minutes, p.status, p.start_on, p.accepted_at, p.plan,
+           p.created_at
+    FROM study_plans p WHERE p.user_id = :user_id ORDER BY p.created_at, p.id
     """
 )
 
@@ -176,18 +184,41 @@ async def _threads(session: AsyncSession, user_id: UUID) -> list[dict[str, Any]]
 
 
 async def _agent_runs(session: AsyncSession, user_id: UUID) -> list[dict[str, Any]]:
-    """Each run's route, status, stop reason and cost. Steps and prompts are not exported."""
+    """Each run's route, status, stop reason, answer and cost. Steps are exported separately;
+    prompts and the request text are never stored, so they cannot be exported."""
     rows = await session.execute(_AGENT_RUNS, {"user_id": user_id})
     return [
         {
             "route": r.route,
             "status": r.status,
             "stop_reason": r.stop_reason,
+            "answer": r.answer,
             "cost_micro_usd": r.cost_micro_usd,
             "created_at": _iso(r.created_at),
             "updated_at": _iso(r.updated_at),
         }
         for r in rows
+    ]
+
+
+async def _agent_steps(session: AsyncSession, user_id: UUID) -> list[dict[str, Any]]:
+    """Each model call of a run: which run, its step number, the specialist, the tool it ran (if
+    any), the size of the result, tokens, cost and time. The argument and result digests are not
+    exported: they are hashes the learner cannot read, and the text is never stored."""
+    rows = await session.execute(_AGENT_STEPS, {"user_id": user_id})
+    return [
+        {
+            "run_id": str(s.run_id),
+            "step": s.step_no,
+            "specialist": s.specialist,
+            "tool": s.tool_name,
+            "result_chars": s.result_chars,
+            "input_tokens": s.input_tokens,
+            "output_tokens": s.output_tokens,
+            "cost_micro_usd": s.cost_micro_usd,
+            "created_at": _iso(s.created_at),
+        }
+        for s in rows
     ]
 
 
@@ -197,6 +228,10 @@ async def _study_plans(session: AsyncSession, user_id: UUID) -> list[dict[str, A
         {
             "goal": p.goal,
             "due_on": _iso(p.due_on),
+            "daily_minutes": p.daily_minutes,
+            "status": p.status,
+            "start_on": _iso(p.start_on),
+            "accepted_at": _iso(p.accepted_at),
             "plan": dict(p.plan or {}),
             "created_at": _iso(p.created_at),
         }
@@ -235,5 +270,6 @@ async def collect(uow: UnitOfWork, *, now: datetime) -> dict[str, list[dict[str,
         "tutor_threads": await _threads(session, user_id),
         "misconception_flags": await _misconceptions(uow),
         "agent_runs": await _agent_runs(session, user_id),
+        "agent_steps": await _agent_steps(session, user_id),
         "study_plans": await _study_plans(session, user_id),
     }

@@ -25,6 +25,7 @@ from synapse.identity.errors import CsrfFailedError, DemoReadOnlyError, NotAuthe
 from synapse.identity.tokens import csrf_value
 from synapse.platform.db import Database, UnitOfWork
 from synapse.platform.settings import Settings
+from synapse.platform.signed_in import SignedInCheck
 
 SESSION_COOKIE: Final = "synapse_session"
 CSRF_COOKIE: Final = "synapse_csrf"
@@ -67,11 +68,14 @@ class Principal:
     """The signed-in caller, with the unit of work the route runs in (scoped to that user).
 
     `session_id` is None for a visitor of the demo account, whose session is in Redis and in no
-    table. `is_demo` marks that visitor, whose unit of work is read only."""
+    table. `is_demo` marks that visitor, whose unit of work is read only. `signed_in` tells a
+    long-lived response (a stream) whether this session still works, so it can end when it stops.
+    """
 
     user_id: UUID
     session_id: UUID | None
     uow: UnitOfWork
+    signed_in: SignedInCheck
     is_demo: bool = False
 
 
@@ -138,6 +142,23 @@ def _refused_for_visitor(request: Request) -> bool:
     return bool(declared_effects(request.scope.get("route")) & {"write", "llm"})
 
 
+def _visitor_check(redis: Any, token: str) -> SignedInCheck:
+    async def still_signed_in() -> bool:
+        return await demo_sessions.visitor_user_id(redis, token) is not None
+
+    return still_signed_in
+
+
+def _account_check(database: Database, user_id: UUID, session_id: UUID) -> SignedInCheck:
+    """Each call is its own short read of the caller's session row (RLS applies)."""
+
+    async def still_signed_in() -> bool:
+        async with database.user_tx(user_id) as uow:
+            return await service.session_working(uow, session_id=session_id, now=now())
+
+    return still_signed_in
+
+
 def _session_dependency(*, demo_guard: bool) -> Any:
     """The session dependency. `demo_guard` off only for sign-out, which ends a visitor's session
     and writes nothing else; every other route keeps the guard."""
@@ -157,7 +178,13 @@ def _session_dependency(*, demo_guard: bool) -> Any:
                     raise CsrfFailedError
                 if demo_guard and _refused_for_visitor(request):
                     raise DemoReadOnlyError
-                yield Principal(user_id=visitor, session_id=None, uow=uow, is_demo=True)
+                yield Principal(
+                    user_id=visitor,
+                    session_id=None,
+                    uow=uow,
+                    signed_in=_visitor_check(request.app.state.redis, token),
+                    is_demo=True,
+                )
             return
         user_id = await service.user_for_session(database, token)
         if user_id is None:
@@ -167,7 +194,12 @@ def _session_dependency(*, demo_guard: bool) -> Any:
             if session_id is not None:
                 if request.method in UNSAFE_METHODS and not _csrf_ok(request, token):
                     raise CsrfFailedError
-                yield Principal(user_id=user_id, session_id=session_id, uow=uow)
+                yield Principal(
+                    user_id=user_id,
+                    session_id=session_id,
+                    uow=uow,
+                    signed_in=_account_check(database, user_id, session_id),
+                )
                 return
         # Outside the transaction, so an idle session's revocation is committed.
         raise NotAuthenticatedError

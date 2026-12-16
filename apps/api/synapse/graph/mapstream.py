@@ -53,6 +53,7 @@ from synapse.graph.errors import TopicNotResolvedError
 from synapse.graph.service import resolve_concept
 from synapse.learning import service as learning
 from synapse.platform.db import Database, UnitOfWork
+from synapse.platform.signed_in import SignedInCheck
 from synapse.platform.telemetry.metrics import record_first_node
 
 log = structlog.get_logger("synapse.graph")
@@ -177,8 +178,11 @@ class MapStreamer:
                 shown_depth=topic.shown_depth,
             )
 
-    async def frames(self, plan: Plan, *, started: float) -> AsyncIterator[str]:
-        """The response body. The first thing out is a comment, before any lookup."""
+    async def frames(
+        self, plan: Plan, *, started: float, signed_in: SignedInCheck
+    ) -> AsyncIterator[str]:
+        """The response body. The first thing out is a comment, before any lookup. A live build
+        ends when the caller's session stops working, not only when the build does."""
         writer = _Writer(started, self._clock)
         yield comment("connected")
         if plan.kind == "failed":
@@ -187,7 +191,7 @@ class MapStreamer:
             async for chunk in self._snapshot(plan, plan.base_map_id, writer, reset=plan.reset):
                 yield chunk
         elif plan.kind == "live" and plan.build_id is not None:
-            async for chunk in self._live(plan, plan.build_id, writer):
+            async for chunk in self._live(plan, plan.build_id, writer, signed_in):
                 yield chunk
 
     async def _snapshot(
@@ -313,10 +317,15 @@ class MapStreamer:
             MapPath(order=[ref[i] for i in view.path]),
         )
 
-    async def _live(self, plan: Plan, build_id: UUID, writer: _Writer) -> AsyncIterator[str]:
+    async def _live(
+        self, plan: Plan, build_id: UUID, writer: _Writer, signed_in: SignedInCheck
+    ) -> AsyncIterator[str]:
         key = stream_key(build_id)
         cursor = plan.cursor
         while True:
+            if not await signed_in():
+                log.info("map_stream_closed", reason="signed_out")
+                return
             batch, cursor = await self._read(key, cursor, block_ms=max(1, int(self._ping * 1000)))
             if not batch:
                 yield comment("ping")

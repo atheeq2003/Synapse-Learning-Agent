@@ -385,6 +385,29 @@ async def get_session(session: AsyncSession, digest: bytes) -> SessionRow | None
     )
 
 
+_SESSION_WORKING: Final = text(
+    """
+    SELECT EXISTS (
+        SELECT 1 FROM sessions
+        WHERE id = :id AND revoked_at IS NULL AND last_seen_at >= :idle_after
+    )
+    """
+)
+_DELETE_OAUTH_LINKS: Final = text("DELETE FROM oauth_accounts WHERE user_id = :user_id")
+
+
+async def session_working(session: AsyncSession, session_id: UUID, *, idle_after: datetime) -> bool:
+    """Whether the session is neither revoked nor idle, as the caller's row (RLS applies)."""
+    params = {"id": session_id, "idle_after": idle_after}
+    return bool(await session.scalar(_SESSION_WORKING, params))
+
+
+async def delete_oauth_links(session: AsyncSession, user_id: UUID) -> int:
+    """Unlink every provider account of the user; the number removed."""
+    result = await session.execute(_DELETE_OAUTH_LINKS, {"user_id": user_id})
+    return int(result.rowcount)  # type: ignore[attr-defined]
+
+
 async def touch_session(session: AsyncSession, session_id: UUID, now: datetime) -> None:
     await session.execute(_TOUCH_SESSION, {"id": session_id, "now": now})
 

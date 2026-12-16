@@ -279,6 +279,43 @@ def test_a_provider_only_account_cannot_sign_in_with_a_password(api: Oauth) -> N
     assert wrong.json()["detail"] == unknown.json()["detail"]
 
 
+def test_a_reset_unlinks_a_provider_account_made_on_an_unproven_address(api: Oauth) -> None:
+    # The account is made from a provider address the provider does not vouch for. Its owner then
+    # takes the address back by password reset; the provider account must not sign in again.
+    email, subject_id = unique_email(), subject()
+    github_signup(api, email, verified=False, sub=subject_id)
+    (user,) = users_with(api, email)
+    assert user.email_confirmed_at is None
+    assert api.post("password-reset", {"email": email}).status_code == 202
+    token = api.last_token("/reset-password")
+    new = "a brand new passphrase"
+    assert (
+        api.post("password-reset/confirm", {"token": token, "new_password": new}).status_code == 204
+    )
+    assert accounts_of(api, email) == []
+    assert sign_in(api, email, new).status_code == 200  # the owner still gets in
+    assert_refused(github_signup(api, email, verified=True, sub=subject_id), "oauth_email_in_use")
+    assert accounts_of(api, email) == []
+
+
+def test_a_reset_keeps_the_provider_accounts_of_a_proven_address(api: Oauth) -> None:
+    email, subject_id = unique_email(), subject()
+    github_signup(api, email, verified=True, sub=subject_id)
+    assert api.post("password-reset", {"email": email}).status_code == 202
+    token = api.last_token("/reset-password")
+    assert (
+        api.post(
+            "password-reset/confirm",
+            {"token": token, "new_password": "a brand new passphrase"},
+        ).status_code
+        == 204
+    )
+    assert len(accounts_of(api, email)) == 1
+    response = github_signup(api, email, verified=True, sub=subject_id)
+    assert response.status_code == 303
+    assert response.cookies.get(SESSION_COOKIE)
+
+
 def test_a_provider_only_account_can_set_a_password_by_reset(api: Oauth) -> None:
     email = unique_email()
     github_signup(api, email)
@@ -615,7 +652,7 @@ def test_users_see_only_their_own_provider_accounts(api: Oauth, stack: Stack) ->
     asyncio.run(check())
 
 
-def test_app_role_can_only_read_and_insert_provider_accounts(stack: Stack) -> None:
+def test_app_role_can_only_read_insert_and_unlink_provider_accounts(stack: Stack) -> None:
     async def check() -> dict[str, bool]:
         database = Database(stack.app_url)
         try:
@@ -648,11 +685,13 @@ def test_app_role_can_only_read_and_insert_provider_accounts(stack: Stack) -> No
         finally:
             await database.dispose()
 
+    # DELETE is for the unlink on a password reset of an unproven address; the row policy keeps it
+    # to the signed-in user's own links.
     assert asyncio.run(check()) == {
         "SELECT": True,
         "INSERT": True,
         "UPDATE": False,
-        "DELETE": False,
+        "DELETE": True,
         "lookup_public": False,
         "lookup_app": True,
     }
