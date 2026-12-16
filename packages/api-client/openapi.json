@@ -557,6 +557,13 @@
             "title": "Graph",
             "type": "array"
           },
+          "guided": {
+            "items": {
+              "$ref": "#/components/schemas/GuidedStepOut"
+            },
+            "title": "Guided",
+            "type": "array"
+          },
           "next_review_at": {
             "anyOf": [
               {
@@ -597,7 +604,8 @@
           "next_steps",
           "topics",
           "graph",
-          "pending_grades"
+          "pending_grades",
+          "guided"
         ],
         "title": "DashboardOut",
         "type": "object"
@@ -1078,6 +1086,41 @@
           "state"
         ],
         "title": "GraphNodeOut",
+        "type": "object"
+      },
+      "GuidedStepOut": {
+        "description": "A guided card of the demo account. `refresh` opens a concept whose weak prerequisite is\noffered for a short review; `relate` opens a concept whose explanation links back to an earlier\nthread.",
+        "properties": {
+          "concept_id": {
+            "format": "uuid",
+            "title": "Concept Id",
+            "type": "string"
+          },
+          "concept_name": {
+            "title": "Concept Name",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "refresh",
+              "relate"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "topic_id": {
+            "format": "uuid",
+            "title": "Topic Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "topic_id",
+          "concept_id",
+          "concept_name"
+        ],
+        "title": "GuidedStepOut",
         "type": "object"
       },
       "Instance": {

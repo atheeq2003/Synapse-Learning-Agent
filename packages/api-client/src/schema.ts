@@ -1843,6 +1843,8 @@ export interface components {
             due_reviews: number;
             /** Graph */
             graph: components["schemas"]["GraphClusterOut"][];
+            /** Guided */
+            guided: components["schemas"]["GuidedStepOut"][];
             /** Next Review At */
             next_review_at: string | null;
             /** Next Steps */
@@ -2082,6 +2084,31 @@ export interface components {
              * @enum {string}
              */
             state: "unknown" | "learning" | "fading" | "learned";
+        };
+        /**
+         * GuidedStepOut
+         * @description A guided card of the demo account. `refresh` opens a concept whose weak prerequisite is
+         *     offered for a short review; `relate` opens a concept whose explanation links back to an earlier
+         *     thread.
+         */
+        GuidedStepOut: {
+            /**
+             * Concept Id
+             * Format: uuid
+             */
+            concept_id: string;
+            /** Concept Name */
+            concept_name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "refresh" | "relate";
+            /**
+             * Topic Id
+             * Format: uuid
+             */
+            topic_id: string;
         };
         /** Instance */
         Instance: {
