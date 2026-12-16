@@ -1,0 +1,1 @@
+Gradient descent improves a model one small step at a time. Each step measures the slope of the loss function and moves the parameters a short distance downhill; the learning rate sets how far. Repeat until the loss stops falling.
