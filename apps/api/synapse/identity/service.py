@@ -20,6 +20,7 @@ from synapse.audit import service as audit
 from synapse.audit.service import Actor, EventType, Result
 from synapse.errors import NotFoundError
 from synapse.identity import mail, repository
+from synapse.identity.core import demo as demo_rules
 from synapse.identity.core import devices, emails, passwords_policy
 from synapse.identity.core import sessions as session_rules
 from synapse.identity.core import tokens as token_rules
@@ -131,7 +132,9 @@ async def sign_up(
         # Hashed before the insert, so a taken address costs the same time as a new one.
         password_hash = await hash_password(password)
         user_id = uow.scope.user_id
-        created = await repository.insert_user(
+        # The demo's reserved address is never a sign-up's: it answers as taken, like any address.
+        reserved = email == demo_rules.DEMO_EMAIL
+        created = not reserved and await repository.insert_user(
             uow.session, user_id=user_id, email=email, password_hash=password_hash, now=now
         )
         if not created:
@@ -334,7 +337,7 @@ async def oauth_sign_up(
     at once when the instance sends no email).
     """
     email = emails.normalize(email)
-    if not emails.is_valid(email):
+    if not emails.is_valid(email) or email == demo_rules.DEMO_EMAIL:
         log.info("oauth_failed", provider=provider)
         raise OAuthFailedError
     with tracer.start_as_current_span("identity.oauth_sign_up"):
@@ -429,7 +432,7 @@ class SessionPage:
 
 
 async def list_sessions(
-    uow: UnitOfWork, *, current_id: UUID, cursor: str | None, limit: int, now: datetime
+    uow: UnitOfWork, *, current_id: UUID | None, cursor: str | None, limit: int, now: datetime
 ) -> SessionPage:
     """The caller's working sessions, newest first, one page after `cursor`.
 
@@ -469,7 +472,7 @@ async def revoke_session(
     uow: UnitOfWork,
     *,
     session_id: UUID,
-    current_id: UUID,
+    current_id: UUID | None,
     now: datetime,
     ip_hash: str | None = None,
 ) -> None:
@@ -516,8 +519,11 @@ async def require_active(uow: UnitOfWork) -> None:
 
     Call it at the start of every write a learner starts: a topic, an answer, a tutor message.
     It holds a share lock on the account row until the transaction ends, so a deletion request
-    cannot commit between this check and the writes that follow.
+    cannot commit between this check and the writes that follow. A read-only transaction (a demo
+    visitor's) writes nothing and has nothing for that lock to protect, so it is not checked.
     """
+    if uow.read_only:
+        return
     if await repository.status_for_share(uow.session, uow.scope.user_id) == "deleting":
         raise AccountDeletingError
 
@@ -525,6 +531,24 @@ async def require_active(uow: UnitOfWork) -> None:
 async def is_demo(uow: UnitOfWork) -> bool:
     """Whether the caller is the shared demo account."""
     return await repository.is_demo(uow.session, uow.scope.user_id)
+
+
+async def demo_user_id(database: Database) -> UUID | None:
+    """The demo account's id, for a visitor starting the demo (no user is known yet)."""
+    return await repository.demo_user_id(database)
+
+
+async def seed_demo_account(session: AsyncSession, *, now: datetime) -> UUID | None:
+    """Make the demo account if it is missing, with a password nobody knows, and return its id.
+    Run by the operator command under the migrate role. None: the demo address is taken."""
+    password_hash = await hash_password(new_token())
+    return await repository.seed_demo_user(
+        session,
+        user_id=new_id(),
+        email=demo_rules.DEMO_EMAIL,
+        password_hash=password_hash,
+        now=now,
+    )
 
 
 async def me(uow: UnitOfWork) -> Account:

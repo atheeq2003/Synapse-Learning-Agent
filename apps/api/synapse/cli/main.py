@@ -22,6 +22,7 @@ from synapse.budget import service as budget_service
 from synapse.budget.config import load_budget_config
 from synapse.budget.errors import BudgetConfigError
 from synapse.cli import accounts
+from synapse.cli.demo import seed_demo
 from synapse.cli.smoke import main as smoke_main
 from synapse.errors import NotFoundError
 from synapse.graph import service as graph
@@ -165,6 +166,10 @@ def _parser() -> argparse.ArgumentParser:
         "role; audited as an operator action)",
     )
     retract_cmd.add_argument("question_id", type=UUID, metavar="ID", help="the question's id")
+    groups.add_parser(
+        "seed-demo",
+        help="make the demo account if it is missing (connects as MIGRATE_DATABASE_URL)",
+    )
     openapi = groups.add_parser(
         "openapi", help="print the OpenAPI document (needs no settings or services)"
     )
@@ -176,6 +181,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.group == "openapi":
         return _openapi(args.output)
+    if args.group == "seed-demo":
+        return seed_demo()
     if args.group == "smoke":
         return smoke_main(os.environ)
     if args.group == "prompts":
