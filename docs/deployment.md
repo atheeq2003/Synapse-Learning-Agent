@@ -1,15 +1,15 @@
 # Hosted deployment
 
 Every green CI run on `main` deploys the hosted instance. The pipeline is
-[`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml). This page covers the one-time
-setup. Self-hosting with Docker Compose is a separate guide that arrives with its release.
+[`.github/workflows/deploy.yml`](https://github.com/atheeq2003/Synapse-Learning-Agent/blob/main/.github/workflows/deploy.yml). This page covers the one-time
+setup. Self-hosting with Docker Compose is a separate guide: see [self-hosting](self-hosting.md).
 
 ## What runs where
 
 | Part | Host | Notes |
 |------|------|-------|
 | Web app | Vercel | Built by Vercel from `apps/web`. |
-| API | Railway | Built from [`apps/api/Dockerfile`](../apps/api/Dockerfile); the root [`railway.toml`](../railway.toml) sets the `/readyz` health check, so Railway moves traffic only after it passes. |
+| API | Railway | Built from [`apps/api/Dockerfile`](https://github.com/atheeq2003/Synapse-Learning-Agent/blob/main/apps/api/Dockerfile); the root [`railway.toml`](https://github.com/atheeq2003/Synapse-Learning-Agent/blob/main/railway.toml) sets the `/readyz` health check, so Railway moves traffic only after it passes. |
 | Postgres 18 + pgvector | Neon | Create the `vector` extension and the roles with `synapse roles bootstrap` once. |
 | Redis | Railway | Add the Redis service to the same project. |
 
@@ -36,7 +36,7 @@ vulnerability that has a fix (Trivy, `image-scan`).
    `api.example.com`, both over HTTPS.
 2. **Neon.** Create a Postgres 18 project. Run `synapse roles bootstrap` once from your machine with
    `ADMIN_DATABASE_URL`, `DATABASE_URL` and `MIGRATE_DATABASE_URL` set (see
-   [`.env.example`](../.env.example)), then remove the admin URL.
+   [`.env.example`](https://github.com/atheeq2003/Synapse-Learning-Agent/blob/main/.env.example)), then remove the admin URL.
 3. **Railway.** Create a project with the API service (connected to this repository, or deployed only
    by the workflow) and a Redis service. Set these on the API service:
 

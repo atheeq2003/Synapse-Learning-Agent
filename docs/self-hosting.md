@@ -2,7 +2,7 @@
 
 This guide runs Synapse on one machine with Docker Compose: install it, upgrade it, back it up and
 restore it. Everything runs from a checkout of this repository. The compose stack is in
-[`infra/compose`](../infra/compose/docker-compose.yml).
+[`infra/compose`](https://github.com/atheeq2003/Synapse-Learning-Agent/blob/main/infra/compose/docker-compose.yml).
 
 Your learning data lives in the stack's Postgres database. Back it up before every upgrade, and keep
 backups for **30 days or less**: a backup holds personal data (password hashes, sessions and

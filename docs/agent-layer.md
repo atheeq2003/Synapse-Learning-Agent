@@ -37,7 +37,7 @@ cannot change the tool list, the limits or the route table.
 
 ## Limits
 
-Every limit is in [`config/agents.yaml`](../config/agents.yaml), read at startup. The file lists the
+Every limit is in [`config/agents.yaml`](https://github.com/atheeq2003/Synapse-Learning-Agent/blob/main/config/agents.yaml), read at startup. The file lists the
 fixed values that live in code as well.
 
 | Limit | Where | Default |
