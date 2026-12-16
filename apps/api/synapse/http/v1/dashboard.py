@@ -59,6 +59,17 @@ class PendingGradeOut(BaseModel):
     created_at: datetime
 
 
+class GuidedStepOut(BaseModel):
+    """A guided card of the demo account. `refresh` opens a concept whose weak prerequisite is
+    offered for a short review; `relate` opens a concept whose explanation links back to an earlier
+    thread."""
+
+    kind: Literal["refresh", "relate"]
+    topic_id: UUID
+    concept_id: UUID
+    concept_name: str
+
+
 class DashboardOut(BaseModel):
     due_reviews: int
     next_review_at: datetime | None
@@ -66,6 +77,8 @@ class DashboardOut(BaseModel):
     topics: list[TopicListItem]
     graph: list[GraphClusterOut]
     pending_grades: list[PendingGradeOut]
+    # Only the demo account has guided cards; every other learner gets an empty list.
+    guided: list[GuidedStepOut]
 
 
 @router.get("/dashboard", openapi_extra=effects("read"))
@@ -132,5 +145,14 @@ async def get_dashboard(request: Request, principal: CurrentSession) -> Dashboar
                 created_at=g.created_at,
             )
             for g in found.grades
+        ],
+        guided=[
+            GuidedStepOut(
+                kind="refresh" if g.kind == "refresh" else "relate",
+                topic_id=g.topic_id,
+                concept_id=g.concept_id,
+                concept_name=g.concept_name,
+            )
+            for g in found.guided
         ],
     )
