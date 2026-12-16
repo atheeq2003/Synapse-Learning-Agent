@@ -23,7 +23,7 @@ from synapse.budget import service as budget_service
 from synapse.budget.config import load_budget_config
 from synapse.budget.core.reconcile import Reconciliation
 from synapse.budget.errors import BudgetConfigError
-from synapse.cli import accounts
+from synapse.cli import accounts, release
 from synapse.cli.demo import seed_demo
 from synapse.cli.smoke import main as smoke_main
 from synapse.errors import NotFoundError
@@ -192,6 +192,19 @@ def _parser() -> argparse.ArgumentParser:
         "openapi", help="print the OpenAPI document (needs no settings or services)"
     )
     openapi.add_argument("--output", type=Path, help="write it to this file instead of stdout")
+    release = groups.add_parser(
+        "release", help="release assets (needs no settings or services; run in a git checkout)"
+    )
+    release_actions = release.add_subparsers(dest="action", required=True, metavar="ACTION")
+    changelog_cmd = release_actions.add_parser(
+        "changelog", help="write the changelog from the Conventional Commits up to a tag"
+    )
+    changelog_cmd.add_argument("--tag", required=True, help="the release tag, vMAJOR.MINOR.PATCH")
+    changelog_cmd.add_argument("--out", required=True, type=Path, help="the file to write")
+    check_cmd = release_actions.add_parser(
+        "check", help="fail unless every release asset is present and well formed"
+    )
+    check_cmd.add_argument("--dir", required=True, type=Path, help="the folder with the assets")
     return parser
 
 
@@ -199,6 +212,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.group == "openapi":
         return _openapi(args.output)
+    if args.group == "release":
+        if args.action == "changelog":
+            return release.run_changelog(args.tag, args.out)
+        return release.run_check(args.dir)
     if args.group == "seed-demo":
         return seed_demo()
     if args.group == "smoke":
