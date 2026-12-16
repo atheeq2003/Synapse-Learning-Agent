@@ -35,6 +35,9 @@ status:
 # The link in a reminder email turns reminders off without a sign-in: per address only.
 unsubscribe:
   ip: { limit: 30, window_seconds: 3600 }
+# Starting the demo account as a visitor: no sign-in, so per address only.
+demo:
+  ip: { limit: 30, window_seconds: 3600 }
 # The web app reads the instance flags on each page load, like the status.
 instance:
   ip: { limit: 120, window_seconds: 60 }
