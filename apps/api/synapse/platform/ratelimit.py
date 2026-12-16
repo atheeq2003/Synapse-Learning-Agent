@@ -26,6 +26,7 @@ ROUTES: Final = (
     "health",
     "instance",
     "sign_in",
+    "demo",
     "sign_up",
     "password_reset",
     "confirm_resend",

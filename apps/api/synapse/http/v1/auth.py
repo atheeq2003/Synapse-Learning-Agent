@@ -14,19 +14,26 @@ from typing import Annotated
 from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
 from pydantic import AfterValidator, BaseModel, Field, SecretStr
 
+from synapse.errors import NotFoundError
 from synapse.http.client import ClientIpHash, Limit, client_country, rate_limited
 from synapse.http.effects import effects
 from synapse.http.session import (
-    CurrentSession,
+    SESSION_COOKIE,
+    SessionForExit,
     clear_session_cookies,
     csrf_header,
     set_session_cookies,
 )
 from synapse.http.v1.me import Me
-from synapse.identity import service
+from synapse.identity import demo_sessions, service
 from synapse.identity.core import emails, passwords_policy
-from synapse.identity.errors import InvalidCredentialsError
+from synapse.identity.errors import (
+    DemoUnavailableError,
+    InvalidCredentialsError,
+    NotAuthenticatedError,
+)
 from synapse.identity.mail import Links
+from synapse.identity.tokens import new_token
 from synapse.platform.db import Database
 from synapse.platform.email import EmailMessage, Mailer, send_quietly
 from synapse.platform.ids import new_id
@@ -270,19 +277,56 @@ async def sign_in(
 
 
 @router.post(
+    "/demo",
+    openapi_extra=effects("write"),
+)
+async def start_demo(
+    request: Request,
+    response: Response,
+    _limit: Annotated[Limit, Depends(rate_limited("demo"))],
+) -> Me:
+    """Open the demo account as a visitor, with no form: sets the cookies, and the visitor can
+    only read. The session lasts two hours, is kept in Redis and is never listed or audited.
+    404 when this instance has no demo; 503 `demo_unavailable` until the demo account is seeded.
+    """
+    settings: Settings = request.app.state.settings
+    if not settings.flags().demo:
+        raise NotFoundError
+    database: Database = request.app.state.database
+    user_id = await service.demo_user_id(database)
+    if user_id is None:
+        raise DemoUnavailableError
+    token = new_token()
+    await demo_sessions.open_visitor_session(request.app.state.redis, token, user_id)
+    async with database.user_tx(user_id, read_only=True) as uow:
+        account = await service.me(uow)
+    set_session_cookies(response, settings, token)
+    return Me.of(account, is_demo=True)
+
+
+@router.post(
     "/sign-out",
     status_code=204,
     response_class=Response,
     openapi_extra={**effects("write"), **csrf_header()},
 )
 async def sign_out(
-    _limit: Annotated[Limit, Depends(rate_limited("write", per_user=True))],
-    principal: CurrentSession,
+    _limit: Annotated[Limit, Depends(rate_limited("write", per_user=True, exit_session=True))],
+    principal: SessionForExit,
     request: Request,
     ip: ClientIpHash,
 ) -> Response:
-    """End this session and clear its cookies. Needs the `X-Synapse-CSRF` header."""
-    await service.sign_out(principal.uow, session_id=principal.session_id, now=_now(), ip_hash=ip)
+    """End this session and clear its cookies. Needs the `X-Synapse-CSRF` header. A visitor of
+    the demo account ends its Redis session; nothing is written."""
+    settings: Settings = request.app.state.settings
+    if principal.is_demo:
+        token = request.cookies.get(SESSION_COOKIE, "")
+        await demo_sessions.end_visitor_session(request.app.state.redis, token)
+    else:
+        session_id = principal.session_id
+        if session_id is None:  # only a visitor has no session row
+            raise NotAuthenticatedError
+        await service.sign_out(principal.uow, session_id=session_id, now=_now(), ip_hash=ip)
     response = Response(status_code=204)
-    clear_session_cookies(response, request.app.state.settings)
+    clear_session_cookies(response, settings)
     return response

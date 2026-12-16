@@ -13,6 +13,13 @@ EFFECTS_KEY: Final = "x-synapse-effects"
 ALL_EFFECTS: Final[frozenset[str]] = frozenset(get_args(Effect))
 
 
+def declared_effects(route: Any) -> frozenset[str]:
+    """The effects a route declared, read from its `openapi_extra` (empty when it has none)."""
+    extra = getattr(route, "openapi_extra", None) or {}
+    declared = extra.get(EFFECTS_KEY) or []
+    return frozenset(str(name) for name in declared)
+
+
 def effects(*names: Effect) -> dict[str, Any]:
     """`openapi_extra` for a route: `effects("read")`, `effects("write", "llm")`."""
     if not names:
