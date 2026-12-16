@@ -1,7 +1,7 @@
 # Synapse architecture
 
 This page describes how Synapse is built. The design is fixed; the code is landing release by
-release (see the [roadmap](../README.md#roadmap)). The reasons behind each major choice are in the
+release (see the [roadmap](https://github.com/atheeq2003/Synapse-Learning-Agent/blob/main/README.md#roadmap)). The reasons behind each major choice are in the
 [architecture decision records](adr/README.md).
 
 ## The core rule

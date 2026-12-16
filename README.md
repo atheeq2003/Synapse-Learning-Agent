@@ -6,7 +6,10 @@
 ![Status: early development](https://img.shields.io/badge/status-early%20development-orange)
 
 > 🚧 Synapse is in active development and being built in the open. Target for v1.0: **December 31, 2026**.
-> Nothing is usable yet; star or watch the repo to follow along.
+> It is not released yet. Star or watch the repo to follow along.
+
+**Not a commercial enterprise offering.** Synapse is a personal, open-source project for individual
+learners. It has no team plan, no classroom or school features and no sales process.
 
 ---
 
@@ -30,7 +33,7 @@
    already learned: *"LSTM is the RNN you learned on Nov 12, plus three gates."*
 5. **Checks understanding and schedules reviews.** Short quizzes and explain-it-back checks update a
    mastery score, and spaced repetition reminds you before you forget.
-6. **Plans with agents (planned for v0.6).** Ask in plain words ("learn Transformers in two weeks").
+6. **Plans with agents (v0.6).** Ask in plain words ("learn Transformers in two weeks").
    A supervisor routes the request to a map agent, a tutor agent or a planner agent. They only read
    through fixed tools, inside hard limits on steps, cost and time, and show each step as it happens.
    They propose; code checks every proposal and writes all state.
@@ -40,6 +43,29 @@
 The language model grades individual answers against rubrics. **Deterministic, tested code** combines
 that evidence into a mastery score and decides the state (Unknown → Learning → Learned → Fading). The
 model never marks a concept as learned on its own, so every score is consistent and explainable.
+
+### What the claims rest on
+
+Each quality claim in the table below links to the evidence behind it. Where the evidence is not in
+yet, the table says so.
+
+- Quality claims are **relative to the baseline prompt**: a single prompt to the same model with no
+  structure. The map claim is that Synapse's map finds more of the essential prerequisites than the
+  baseline does, per topic, against reference graphs. Absolute scores are reported next to it.
+- Generated maps and explanations are labelled **AI-generated**. The model never decides what you
+  know; the rules in code do.
+
+| Claim | Evidence | Status |
+|---|---|---|
+| Every pull request runs the same checks | [CI workflow runs](https://github.com/atheeq2003/Synapse-Learning-Agent/actions/workflows/ci.yml) | Live on every pull request |
+| The map beats the baseline prompt on essential recall, and the other evals hold | [Eval report](docs/eval-report.md) | Map: 3 of 6 topics recorded, all 3 beat the baseline. Grading, quizzes and relate: pending |
+| The speed targets hold under load (first map node, tutor first token, reads) | [Load test](docs/load-test.md) | One local run: the cached map passes; the new map, tutor and read targets miss. A hosted run is pending |
+| The speed targets have a dashboard | [SLO dashboard](infra/grafana/dashboards/slo.json) | Dashboard JSON in the repo; it fills in with traffic |
+| A request is traced end to end, including an agent run | [Trace example](docs/trace-example.md) | Annotated example; a captured trace is pending |
+| The agent routes correctly, uses only read-only tools and stops inside its limits | [Routing set](evals/agents/routing.json), [tool-safety set](evals/agents/tool_safety.json), [limits set](evals/agents/limits.json) | Offline: routing 37 of 37, safety and limits pass. No live model run yet |
+| Your data is stored, kept and shared only as stated | [Privacy](docs/privacy.md), [security review](docs/security-review.md) | Written. The high and critical findings are fixed; two medium items stay open and are named in the review |
+| Refused topics are refused by a published policy | [Content policy](docs/content-policy.md) | Written. Its phrase-list cases run in CI; its classifier cases are not yet run by a job |
+| You can try it without signing up | [Demo](docs/demo.md) | The public address is pending; run it locally with the guide |
 
 ## Roadmap
 

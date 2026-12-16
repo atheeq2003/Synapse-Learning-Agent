@@ -33,3 +33,6 @@ apps/api/.models/
 
 # Load-test output (infra/k6/run.sh)
 infra/k6/results/
+
+# Docs site build output (mkdocs build)
+site/

@@ -1,0 +1,45 @@
+name: Docs site
+
+# Builds the public docs site from docs/ on every push to main and publishes it to GitHub Pages
+# when the repository variable DOCS_PUBLISH is "true" (set it under Settings > Secrets and variables
+# > Actions > Variables, and choose "GitHub Actions" as the Pages source). The CI job `docs` checks
+# the same build on every pull request.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-site
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv run --no-project --with mkdocs==1.6.1 mkdocs build --strict
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    if: vars.DOCS_PUBLISH == 'true'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

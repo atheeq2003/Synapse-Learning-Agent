@@ -1,0 +1,57 @@
+# The public docs site. Built by CI from docs/ (see .github/workflows/docs.yml); the output goes to
+# site/, which is not committed. `strict` turns every warning into a failed build.
+site_name: Synapse documentation
+site_description: An open-source learning app that maps what you need to know and remembers what you have learned.
+repo_url: https://github.com/atheeq2003/Synapse-Learning-Agent
+repo_name: atheeq2003/Synapse-Learning-Agent
+docs_dir: docs
+site_dir: site
+strict: true
+use_directory_urls: true
+
+theme:
+  name: mkdocs
+  features:
+    - navigation.sections
+    - toc.integrate
+
+markdown_extensions:
+  - toc:
+      permalink: true
+  - admonition
+  - tables
+
+nav:
+  - Home: README.md
+  - Evidence:
+      - Eval report: eval-report.md
+      - Load test: load-test.md
+      - Trace example: trace-example.md
+      - Live demo: demo.md
+  - Trust:
+      - Privacy: privacy.md
+      - Content policy: content-policy.md
+      - Security review: security-review.md
+      - Export format: export-schema.md
+  - Run it:
+      - Self-hosting: self-hosting.md
+      - API reference: api-reference.md
+  - How it is built:
+      - Architecture: architecture.md
+      - Decision records:
+          - Index: adr/README.md
+          - Modular monolith: adr/0001-modular-monolith.md
+          - Code decides mastery: adr/0002-code-decides-mastery.md
+          - Auth and sessions: adr/0003-auth-sessions.md
+          - Embeddings: adr/0004-embeddings-pgvector.md
+          - Per-user isolation: adr/0005-per-user-isolation.md
+          - LLM gateway: adr/0006-llm-gateway.md
+          - Streaming: adr/0007-streaming.md
+          - Background jobs: adr/0008-background-jobs.md
+          - LLM debug retention: adr/0009-llm-debug-retention.md
+          - Observability: adr/0010-observability.md
+          - Deployment: adr/0011-deployment.md
+          - Relate planner: adr/0012-langgraph-relate-planner.md
+          - Agent layer: adr/0013-agent-layer.md
+      - Agent layer: agent-layer.md
+      - Hosted deployment: deployment.md

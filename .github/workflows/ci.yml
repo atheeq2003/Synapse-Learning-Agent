@@ -324,6 +324,23 @@ jobs:
             exit 1
           }
 
+  docs:
+    # The docs site builds with no warnings, its tools pass their tests, the API reference matches
+    # the committed OpenAPI document, and every link in the README and the docs resolves.
+    name: docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv run --no-project --with pytest pytest tools/docs -q
+      - name: The API reference matches the committed OpenAPI document
+        run: uv run --no-project python tools/docs/openapi_reference.py --check
+      - name: The site builds in strict mode
+        run: uv run --no-project --with mkdocs==1.6.1 mkdocs build --strict
+      - name: Links in the README and the docs resolve
+        run: uv run --no-project python tools/docs/check_links.py
+
   web-lint:
     name: web-lint
     runs-on: ubuntu-latest

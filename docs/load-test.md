@@ -49,7 +49,7 @@ against that host, and this page will be updated with them.
 
 ## How it is measured
 
-The scripts are in [`infra/k6`](../infra/k6):
+The scripts are [`infra/k6/run.sh`](https://github.com/atheeq2003/Synapse-Learning-Agent/blob/main/infra/k6/run.sh) (starts the stack and runs k6) and [`infra/k6/scenarios.js`](https://github.com/atheeq2003/Synapse-Learning-Agent/blob/main/infra/k6/scenarios.js) (the scenarios):
 
 - `scenarios.js` runs four scenarios at once: non-LLM reads, a cached map (a topic whose map
   already exists), a new map (a topic nobody has built, so the worker builds it), and the tutor's
@@ -63,7 +63,7 @@ The scripts are in [`infra/k6`](../infra/k6):
   k6 in the `grafana/k6` container on the stack's network, writes the report to
   `infra/k6/results/`, and tears the stack down.
 
-The fixture LLM answers from recorded replies in [`config/llm-fixtures`](../config/llm-fixtures),
+The fixture LLM answers from recorded replies in [`config/llm-fixtures`](https://github.com/atheeq2003/Synapse-Learning-Agent/blob/main/config/llm-fixtures/README.md),
 after `LLM_FIXTURE_LATENCY_MS` (default 0, the load test sets 800). A topic the recordings do not
 name gets a sense of its own name, so each new topic is a new map.
 
