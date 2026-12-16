@@ -13,6 +13,7 @@ export const ME = {
   email: "dana@example.test",
   email_confirmed: true,
   created_at: "2026-12-01T10:00:00Z",
+  is_demo: false,
 };
 export const INSTANCE = {
   mode: "self_host",
