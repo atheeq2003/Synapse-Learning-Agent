@@ -598,7 +598,10 @@ def build_gateway(
     adapters: dict[Provider, Adapter]
     if settings.llm_provider == "fixture":
         config = with_fixture_roles(config)
-        adapters = {"fixture": FixtureAdapter(directory=FIXTURE_REPLIES_DIR)}
+        latency = settings.llm_fixture_latency_ms / 1000
+        adapters = {
+            "fixture": FixtureAdapter(directory=FIXTURE_REPLIES_DIR, latency_seconds=latency)
+        }
     else:
         adapters = {"fixture": FixtureAdapter()}
         if settings.anthropic_api_key is not None:
