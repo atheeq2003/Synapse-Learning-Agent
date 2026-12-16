@@ -13,3 +13,6 @@
 
 - [Self-hosting](self-hosting.md): install the compose stack, upgrade it, back it up and restore it,
   and reset a password from the command line.
+
+- [Load test](load-test.md): the speed targets (first map node, first token, non-LLM API) measured
+  with k6 against the compose stack, the method and the latest results.
