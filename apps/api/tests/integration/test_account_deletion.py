@@ -1,7 +1,7 @@
 """Delete my account: the registry against the real schema, the request, the job."""
 
 import asyncio
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -64,14 +64,30 @@ class FakeEraser:
         return 0
 
 
-def run_job(stack: Stack, eraser: FakeEraser, user_id: UUID, *, now: datetime | None = None) -> str:
+async def forget_nothing(run_ids: Sequence[UUID]) -> None:
+    """The Redis stand-in for the job's run streams: none is kept in these tests."""
+
+
+def run_job(
+    stack: Stack,
+    eraser: FakeEraser,
+    user_id: UUID,
+    *,
+    now: datetime | None = None,
+    forget_runs: Callable[[Sequence[UUID]], Awaitable[None]] = forget_nothing,
+) -> str:
     store = LocalStore(EXPORT_DIR, base_url="http://test.invalid", secret=b"test-secret")
 
     async def go() -> str:
         maint = MaintDatabase(stack.maint_url)
         try:
             return await memory.run_deletion(
-                maint, eraser, store, user_id, now=now or datetime.now(UTC)
+                maint,
+                eraser,
+                store,
+                user_id,
+                now=now or datetime.now(UTC),
+                forget_runs=forget_runs,
             )
         finally:
             await maint.dispose()
@@ -970,3 +986,65 @@ def test_the_maintenance_role_sees_one_user_at_a_time(api: Api) -> None:
     assert users == 1
     assert evidence == rows_of(api, a.id)["evidence_events"]
     assert b.id != a.id
+
+
+def insert_run(api: Api, user_id: UUID, *, status: str, lease_until: datetime | None) -> UUID:
+    run = uuid4()
+    api.owner(
+        "INSERT INTO agent_runs (id, user_id, route, status, cost_micro_usd, idempotency_key,"
+        " reserved_musd, lease_until, created_at, updated_at)"
+        " VALUES (:id, :u, 'tutor', :status, 0, :k, 0, :lease, now(), now())",
+        id=run,
+        u=user_id,
+        status=status,
+        k=f"del-{run.hex}",
+        lease=lease_until,
+    )
+    return run
+
+
+def test_a_running_agent_run_is_asked_to_stop_and_the_job_waits_for_its_worker(api: Api) -> None:
+    user = seeded_user(api)
+    run = insert_run(
+        api, user.id, status="running", lease_until=datetime.now(UTC) + timedelta(minutes=2)
+    )
+    assert request_deletion(api, user).status_code == 202
+    eraser = FakeEraser()
+
+    with pytest.raises(DeletionWaitError):
+        run_job(api.stack, eraser, user.id)
+    assert users_count(api, user.id) == 1
+    assert eraser.calls == []  # no trace is erased while the worker may still write one
+    (state,) = api.owner("SELECT status, cancel_requested FROM agent_runs WHERE id = :r", r=run)
+    assert (state.status, state.cancel_requested) == ("running", True)  # asked to stop, committed
+
+    # The worker stops at its next step and ends the run; its lease is cleared with the row.
+    api.owner(
+        "UPDATE agent_runs SET status = 'finished', stop_reason = 'done', cancelled = true,"
+        " lease_until = NULL, ended_at = now() WHERE id = :r",
+        r=run,
+    )
+    assert run_job(api.stack, eraser, user.id) == "deleted"
+    counts = rows_of(api, user.id)
+    assert counts["agent_runs"] == 0 and counts["agent_steps"] == 0
+
+
+def test_a_running_run_whose_lease_ran_out_does_not_hold_the_deletion(api: Api) -> None:
+    user = seeded_user(api)
+    insert_run(api, user.id, status="running", lease_until=datetime.now(UTC) - timedelta(minutes=1))
+    assert request_deletion(api, user).status_code == 202
+    assert run_job(api.stack, FakeEraser(), user.id) == "deleted"
+
+
+def test_a_queued_run_ends_and_its_stream_and_request_are_forgotten(api: Api) -> None:
+    user = seeded_user(api)
+    queued = insert_run(api, user.id, status="queued", lease_until=None)
+    assert request_deletion(api, user).status_code == 202
+    forgotten: list[list[UUID]] = []
+
+    async def forget(run_ids: Sequence[UUID]) -> None:
+        forgotten.append(list(run_ids))
+
+    assert run_job(api.stack, FakeEraser(), user.id, forget_runs=forget) == "deleted"
+    assert forgotten and queued in forgotten[0]
+    assert rows_of(api, user.id)["agent_runs"] == 0

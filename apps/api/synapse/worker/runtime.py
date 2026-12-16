@@ -6,7 +6,7 @@ bound to it for the life of the process.
 """
 
 import asyncio
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -21,6 +21,7 @@ from sqlalchemy.exc import OperationalError
 from synapse.agents import job as agent_job
 from synapse.agents import supervisor as agent_supervisor
 from synapse.agents.config import load_agents_config
+from synapse.agents.core.events import request_key, stream_key
 from synapse.agents.specialists.map import MapSettings, live_ports, map_specialist
 from synapse.agents.specialists.planner import planner_specialist
 from synapse.agents.specialists.tutor import tutor_specialist
@@ -182,8 +183,16 @@ class Runtime:
         map_hook = after_map_commit(content_db, _now, dispatch)
         builder.on_commit(map_hook)
 
+        async def forget_runs(run_ids: Sequence[UUID]) -> None:
+            # A run's event stream and its waiting request text are not in the database.
+            keys = [key for run_id in run_ids for key in (stream_key(run_id), request_key(run_id))]
+            if keys:
+                await redis.delete(*keys)
+
         async def delete(user_id: UUID, now: datetime) -> memory.Outcome:
-            return await memory.run_deletion(maint_db, eraser, export_store(), user_id, now=now)
+            return await memory.run_deletion(
+                maint_db, eraser, export_store(), user_id, now=now, forget_runs=forget_runs
+            )
 
         async def claim_resend(user_id: UUID) -> bool:
             # One resend per user per quarter hour, whatever the number of sweeping workers.

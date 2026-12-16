@@ -6,7 +6,7 @@ under `maint_tx` for one user. `request_deletion` runs under the user's own `use
 deletion job (`run_deletion`) opens its own transactions and never one across a Langfuse call.
 """
 
-from collections.abc import Awaitable, Callable, Collection, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Literal
@@ -68,21 +68,31 @@ class DeletionCounts:
     audit_entries: int
 
 
+RunForget = Callable[[Sequence[UUID]], Awaitable[None]]
+
+
 async def run_deletion(
-    maint: MaintDatabase, eraser: TraceEraser, store: ObjectStore, user_id: UUID, *, now: datetime
+    maint: MaintDatabase,
+    eraser: TraceEraser,
+    store: ObjectStore,
+    user_id: UUID,
+    *,
+    now: datetime,
+    forget_runs: RunForget,
 ) -> Outcome:
     """Delete the account of `user_id` if it is `deleting`. Safe to run again at any point.
 
-    Order: confirm the user's running tutor reply has ended; erase Langfuse traces and confirm
+    Order: stop the user's agent runs (a queued one ends, a running one is asked to stop at its
+    next step) and confirm no reply and no run has a live worker; erase Langfuse traces and confirm
     none remain; remove the archive files of the account from `store`; then one transaction
-    (which checks both again under a lock) deletes every registered row in order, anonymises the
-    audit entries and records the tombstone; then erase
-    the traces once more, because a model call that was still running may have written one after
-    the first pass. The account counts as deleted only after that last confirmation. Raises
-    `DeletionWaitError` or `TracesRemainError` to be retried, and lets any other failure propagate
-    (the transaction rolled back, nothing is half deleted). A run that finds the account already
-    gone (the tombstone exists) still confirms the traces, so a crash after the commit is finished
-    by the retry.
+    (which checks both again under a lock) forgets the runs' Redis streams through `forget_runs`,
+    deletes every registered row in order, anonymises the audit entries and records the tombstone;
+    then erase the traces once more, because a model call that was still running may have written
+    one after the first pass. The account counts as deleted only after that last confirmation.
+    Raises `DeletionWaitError` or `TracesRemainError` to be retried, and lets any other failure
+    propagate (the transaction rolled back, nothing is half deleted). A run that finds the account
+    already gone (the tombstone exists) still confirms the traces, so a crash after the commit is
+    finished by the retry.
 
     Jobs that are not the user's own (map builds, question fills) write only shared rows and carry
     no `user_ref`, so they need no wait. A grade in flight holds a row lock on its pending grade,
@@ -100,9 +110,11 @@ async def run_deletion(
             if state.status != "deleting":
                 log.warning("account_deletion_refused_active")
                 return "not_deleting"
-            newest = await repository.newest_streaming_update(uow.session, user_id)
-            if not rules.leases_ended(newest, now):
-                raise DeletionWaitError
+            await repository.stop_agent_runs(uow.session, user_id, now=now)
+            busy = await _in_flight(uow.session, user_id, now)
+        # The stop above is committed before the wait, so a running run ends at its next step.
+        if busy:
+            raise DeletionWaitError
 
         await _confirm_no_traces(eraser, ref)
 
@@ -119,12 +131,14 @@ async def run_deletion(
                 return "already_deleted"
             if state.status != "deleting":
                 return "not_deleting"
-            newest = await repository.newest_streaming_update(uow.session, user_id)
-            if not rules.leases_ended(newest, now):  # a reply started since the first check
+            await repository.stop_agent_runs(uow.session, user_id, now=now)
+            if await _in_flight(uow.session, user_id, now):  # a reply or a run started since
                 raise DeletionWaitError
             # An archive that became ready after its file was removed: finish again on retry.
             if new_archives(await repository.archive_keys(uow.session, user_id), removed):
                 raise DeletionWaitError
+            # Before the rows go: a Redis failure here rolls the deletion back, so a retry runs it.
+            await forget_runs(await repository.agent_run_ids(uow.session, user_id))
             counts = await _delete_everything(uow.session, user_id, ref, state.requested_at, now)
             await audit.record(
                 uow, EventType.ACCOUNT_DELETED, Actor.anonymous(), Result.SUCCESS, None, now=now
@@ -138,6 +152,13 @@ async def run_deletion(
             audit_entries=counts.audit_entries,
         )
         return "deleted"
+
+
+async def _in_flight(session: AsyncSession, user_id: UUID, now: datetime) -> bool:
+    """True while a tutor reply or an agent run of the user still has a live worker."""
+    streaming = await repository.newest_streaming_update(session, user_id)
+    running = await repository.newest_agent_lease(session, user_id)
+    return not rules.leases_ended(streaming, now) or not rules.agent_runs_ended(running, now)
 
 
 async def _confirm_no_traces(eraser: TraceEraser, ref: str) -> None:

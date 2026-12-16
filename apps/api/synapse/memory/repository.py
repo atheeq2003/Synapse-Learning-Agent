@@ -21,6 +21,26 @@ _USER_STATE: Final = text("SELECT status, deletion_requested_at FROM users WHERE
 _NEWEST_STREAMING: Final = text(
     "SELECT max(updated_at) FROM messages WHERE user_id = :id AND status = 'streaming'"
 )
+_NEWEST_AGENT_LEASE: Final = text(
+    "SELECT max(lease_until) FROM agent_runs WHERE user_id = :id AND status = 'running'"
+)
+# Deletion asks a running run to stop at its next step and lets its worker finish; a queued run has
+# no worker, so it ends here and its queued job does nothing (the claim finds it finished).
+_ASK_RUNNING_AGENT_RUNS_TO_STOP: Final = text(
+    """
+    UPDATE agent_runs SET cancel_requested = true, updated_at = :now
+    WHERE user_id = :id AND status = 'running'
+    """
+)
+_END_QUEUED_AGENT_RUNS: Final = text(
+    """
+    UPDATE agent_runs
+    SET status = 'finished', stop_reason = 'done', cancelled = true, ended_at = :now,
+        lease_until = NULL, updated_at = :now
+    WHERE user_id = :id AND status = 'queued'
+    """
+)
+_AGENT_RUN_IDS: Final = text("SELECT id FROM agent_runs WHERE user_id = :id ORDER BY id")
 _ANONYMISE_AUDIT: Final = text(
     """
     UPDATE audit_events SET actor_user_id = NULL, actor_kind = 'anonymous', ip_hash = NULL
@@ -103,6 +123,22 @@ async def user_state(session: AsyncSession, user_id: UUID) -> UserState | None:
 async def newest_streaming_update(session: AsyncSession, user_id: UUID) -> datetime | None:
     value: datetime | None = await session.scalar(_NEWEST_STREAMING, {"id": user_id})
     return value
+
+
+async def newest_agent_lease(session: AsyncSession, user_id: UUID) -> datetime | None:
+    """The latest lease of the user's running agent runs (None when none is running)."""
+    value: datetime | None = await session.scalar(_NEWEST_AGENT_LEASE, {"id": user_id})
+    return value
+
+
+async def stop_agent_runs(session: AsyncSession, user_id: UUID, *, now: datetime) -> None:
+    """Ask the user's running runs to stop and end the queued ones (deletion)."""
+    await session.execute(_ASK_RUNNING_AGENT_RUNS_TO_STOP, {"id": user_id, "now": now})
+    await session.execute(_END_QUEUED_AGENT_RUNS, {"id": user_id, "now": now})
+
+
+async def agent_run_ids(session: AsyncSession, user_id: UUID) -> list[UUID]:
+    return list(await session.scalars(_AGENT_RUN_IDS, {"id": user_id}))
 
 
 async def delete_rows(session: AsyncSession, entry: Entry, user_id: UUID) -> int:
