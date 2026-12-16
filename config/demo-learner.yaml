@@ -1,0 +1,105 @@
+# The demo learner's history: what `synapse seed-demo` rebuilds on every deploy and once a day.
+#
+# Every time is an offset from the seed time: `-40d` is 40 days before the seed, `-8h` 8 hours
+# before. So the states the story depends on (a Fading concept, reviews that fall due) are the
+# same whenever the seed runs. Concepts are named, not numbered: the seed resolves each name in the
+# shared graph and creates the ones that are missing. The LLM is never called: every reply below is
+# written text, stored as it is.
+#
+# Rules the seed checks (the loader refuses a file that breaks one): every key is unique, every
+# reference names a key defined here, offsets are in the past, and a topic's map holds its root.
+version: 1
+
+concepts:
+  - key: gradient_descent
+    name: Gradient descent
+    description: Moving the parameters a small step against the gradient of the loss.
+  - key: backpropagation
+    name: Backpropagation
+    description: Getting the gradient of the loss for every weight with the chain rule.
+  - key: vanishing_gradients
+    name: Vanishing gradients
+    description: Gradients shrink as they pass back through many layers, so early layers learn slowly.
+  - key: transformers
+    name: Transformers
+    description: Sequence models built on attention, with no recurrence.
+  - key: rnn
+    name: RNN
+    description: A recurrent network that carries a hidden state from one step of a sequence to the next.
+
+# (prerequisite, the concept that needs it): the learner needs the first before the second.
+prerequisites:
+  - [gradient_descent, backpropagation]
+  - [backpropagation, vanishing_gradients]
+  - [vanishing_gradients, transformers]
+  - [backpropagation, rnn]
+
+# A topic is a map the learner started: its name as typed, when it was started, and its stored
+# base map (root first, then each concept with its depth from the root).
+topics:
+  - key: transformers
+    raw_text: Transformers
+    at: -40d
+    root: transformers
+    map:
+      - [transformers, 0]
+      - [vanishing_gradients, 1]
+      - [backpropagation, 2]
+      - [gradient_descent, 3]
+  - key: rnn
+    raw_text: RNN
+    at: -8d
+    root: rnn
+    map:
+      - [rnn, 0]
+      - [backpropagation, 1]
+      - [gradient_descent, 2]
+
+# The evidence log, in any order (the seed plays it oldest first). `kind` is one of check_answer
+# (needs `level`: recall or apply), explain_back, review or self_report.
+evidence:
+  - {concept: gradient_descent, kind: check_answer, level: apply, passed: true, at: -40d}
+  - {concept: gradient_descent, kind: explain_back, passed: true, at: -39d}
+  - {concept: gradient_descent, kind: review, passed: true, at: -19d}
+  - {concept: gradient_descent, kind: review, passed: true, at: -3d}
+  - {concept: backpropagation, kind: check_answer, level: apply, passed: true, at: -35d}
+  - {concept: backpropagation, kind: explain_back, passed: true, at: -34d}
+  - {concept: backpropagation, kind: review, passed: true, at: -12d}
+  - {concept: vanishing_gradients, kind: check_answer, level: apply, passed: true, at: -28d}
+  - {concept: vanishing_gradients, kind: explain_back, passed: true, at: -27d}
+  - {concept: transformers, kind: self_report, passed: true, at: -1d}
+  - {concept: rnn, kind: explain_back, passed: true, at: -8d}
+
+# The tutor threads: one exchange each (the learner's question and the tutor's reply). A relate
+# callout links the reply to the earlier reply (`thread`) on the familiar concept it builds on.
+threads:
+  - key: gradient_descent
+    concept: gradient_descent
+    at: -40d
+    question: How does gradient descent pick the direction to move?
+    reply: It moves each parameter a small step opposite to the gradient of the loss, so the loss goes down.
+  - key: backpropagation
+    concept: backpropagation
+    at: -34d
+    question: How does backpropagation get the gradient for every weight?
+    reply: It applies the chain rule backwards through the network, from the loss to each weight, reusing the gradients of the layers after it.
+  - key: vanishing_gradients
+    concept: vanishing_gradients
+    at: -27d
+    question: Why do gradients vanish in deep networks?
+    reply: Each layer multiplies the gradient by a derivative below one, so after many layers almost nothing reaches the early weights.
+  - key: rnn
+    concept: rnn
+    at: -8d
+    question: What is an RNN?
+    reply: An RNN reuses one set of weights at every step and keeps a hidden state, so it reads a sequence in order. Backpropagation through time is the same idea you used before, unrolled across the steps.
+    relate:
+      concept: backpropagation
+      thread: backpropagation
+
+# Sign-ins the access log shows, and the sessions page's rows (fixture rows only: no visitor's
+# session is ever written).
+sessions:
+  - {label: first-sign-in, at: -20d, user_agent: Fixture browser, country: GB}
+  - {label: second-sign-in, at: -6d, user_agent: Fixture browser, country: GB}
+  - {label: latest-sign-in, at: -1d, user_agent: Fixture browser, country: GB}

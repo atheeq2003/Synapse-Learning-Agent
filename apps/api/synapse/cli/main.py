@@ -168,7 +168,8 @@ def _parser() -> argparse.ArgumentParser:
     retract_cmd.add_argument("question_id", type=UUID, metavar="ID", help="the question's id")
     groups.add_parser(
         "seed-demo",
-        help="make the demo account if it is missing (connects as MIGRATE_DATABASE_URL)",
+        help="make the demo account if it is missing and rebuild its history (connects as"
+        " MIGRATE_DATABASE_URL and MAINT_DATABASE_URL)",
     )
     openapi = groups.add_parser(
         "openapi", help="print the OpenAPI document (needs no settings or services)"
