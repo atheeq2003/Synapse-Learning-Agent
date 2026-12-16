@@ -7,6 +7,7 @@ caller does not know that account yet: `find_user_by_email`, `user_for_token` an
 transaction commits.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Final, NoReturn
@@ -549,6 +550,34 @@ async def seed_demo_account(session: AsyncSession, *, now: datetime) -> UUID | N
         password_hash=password_hash,
         now=now,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class SeededSession:
+    """A sessions-page row for the demo account: a fixture row with a digest no cookie matches,
+    and the sign-in it stands for in the access log."""
+
+    digest: bytes
+    user_agent: str
+    country: str
+    at: datetime
+
+
+async def seed_sessions(uow: UnitOfWork, rows: Sequence[SeededSession]) -> None:
+    """Write the demo account's fixture sessions and their sign-in entries, in the seed's
+    transaction. No cookie is issued; the rows are the only ones a visitor sees in those lists."""
+    for row in rows:
+        await repository.insert_session(
+            uow.session,
+            session_id=new_id(),
+            user_id=uow.scope.user_id,
+            digest=row.digest,
+            user_agent=row.user_agent[:USER_AGENT_MAX_LENGTH],
+            country=devices.country_code(row.country),
+            now=row.at,
+        )
+        await _audit(uow, EventType.SIGN_IN, row.at, None)
+        await _audit(uow, EventType.SESSION_CREATED, row.at, None)
 
 
 async def me(uow: UnitOfWork) -> Account:
