@@ -11,6 +11,7 @@ import {
   useState,
 } from "react";
 
+import { useIsDemo } from "@/components/demo-context";
 import { NewTopicDialog } from "@/components/new-topic-dialog";
 import { isNewTopicShortcut } from "@/lib/new-topic";
 import { anyDialogOpen } from "@/lib/shortcuts";
@@ -40,27 +41,34 @@ export function NewTopicProvider({
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  // A visitor of the demo cannot start a topic: the dialog and the shortcut stay shut.
+  const demo = useIsDemo();
   // A topic typed on the home page: the dialog starts on it at once.
   const [seed, setSeed] = useState<string | null>(null);
   const openNewTopic = useCallback(() => {
+    if (demo) return;
     setSeed(null);
     setOpen(true);
-  }, []);
-  const openNewTopicWith = useCallback((topic: string) => {
-    setSeed(topic);
-    setOpen(true);
-  }, []);
+  }, [demo]);
+  const openNewTopicWith = useCallback(
+    (topic: string) => {
+      if (demo) return;
+      setSeed(topic);
+      setOpen(true);
+    },
+    [demo],
+  );
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (open || anyDialogOpen() || !isNewTopicShortcut(event)) return;
+      if (demo || open || anyDialogOpen() || !isNewTopicShortcut(event)) return;
       event.preventDefault();
       setSeed(null);
       setOpen(true);
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
+  }, [demo, open]);
 
   const value = useMemo(
     () => ({ openNewTopic, openNewTopicWith }),

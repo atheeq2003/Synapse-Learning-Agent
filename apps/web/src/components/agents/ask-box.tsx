@@ -1,5 +1,6 @@
 "use client";
 
+import { useIsDemo } from "@/components/demo-context";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { ActivityPanel } from "@/components/agents/activity-panel";
@@ -7,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { type StartFailure, runsLeftText, resetText, startFailure } from "@/lib/agents/copy";
 import { type AgentAllowance, api } from "@/lib/api";
+import { DEMO_WRITE_TOOLTIP } from "@/lib/demo";
 import type { SourceFactory } from "@/lib/map/source";
 
 export const EXAMPLES = [
@@ -58,6 +60,7 @@ export function AskBox({ createSource }: Props) {
       : initialFromQuery(window.location.search),
   );
   const [allowance, setAllowance] = useState<AgentAllowance | null>(null);
+  const demo = useIsDemo();
   const [text, setText] = useState(prefill.request);
   const [dueOn, setDueOn] = useState(prefill.dueOn ?? defaultDueOn());
   const [minutes, setMinutes] = useState(prefill.minutes ?? "60");
@@ -82,11 +85,11 @@ export function AskBox({ createSource }: Props) {
     };
   }, []);
 
-  // Hidden until the allowance says agents are available here: demo accounts, instances with
-  // agents off, and a failed read all show nothing.
-  if (allowance === null || !allowance.available) return null;
+  // Hidden until the allowance says agents are available here: instances with agents off and a
+  // failed read show nothing. A visitor of the demo sees the box, disabled.
+  if (allowance === null || (!allowance.available && !demo)) return null;
 
-  const blocked = limitReached || allowance.runs_left <= 0;
+  const blocked = demo || limitReached || allowance.runs_left <= 0;
   const minutesValue = Number(minutes);
   const minutesOk = Number.isInteger(minutesValue) && minutesValue >= 15 && minutesValue <= 480;
 
@@ -199,13 +202,19 @@ export function AskBox({ createSource }: Props) {
           </details>
 
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="submit" disabled={blocked || submitting || text.trim() === "" || !minutesOk}>
+            <Button
+              type="submit"
+              disabled={blocked || submitting || text.trim() === "" || !minutesOk}
+              title={demo ? DEMO_WRITE_TOOLTIP : undefined}
+            >
               {submitting ? "Starting…" : "Ask"}
             </Button>
             <p id="ask-runs-left" className="text-sm text-muted-foreground">
-              {blocked
-                ? `You've used ${allowance.max_runs} runs today. ${resetText(allowance.resets_at)}.`
-                : runsLeftText(allowance.runs_left, allowance.max_runs)}
+              {demo
+                ? DEMO_WRITE_TOOLTIP
+                : blocked
+                  ? `You've used ${allowance.max_runs} runs today. ${resetText(allowance.resets_at)}.`
+                  : runsLeftText(allowance.runs_left, allowance.max_runs)}
             </p>
           </div>
 

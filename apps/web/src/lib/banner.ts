@@ -1,3 +1,5 @@
+import { DEMO_BANNER_TEXT } from "@/lib/demo";
+
 // Which system banner shows. Pure, so tests need no browser (UX-DR4).
 // One banner at a time, in this order. Demo and the circuit breaker cannot be dismissed.
 
@@ -36,7 +38,7 @@ export function resetTimeText(resetsAt: string): string {
 export function bannerText(kind: BannerKind, resetsAt: string | null = null): string {
   switch (kind) {
     case "demo":
-      return "This is a read-only demo.";
+      return DEMO_BANNER_TEXT;
     case "breaker":
       return resetsAt === null
         ? "Synapse has reached its spending limit for today. Maps you already have still work."

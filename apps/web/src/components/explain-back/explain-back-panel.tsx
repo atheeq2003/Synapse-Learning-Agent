@@ -1,5 +1,7 @@
 "use client";
 
+import { DEMO_WRITE_TOOLTIP } from "@/lib/demo";
+import { useIsDemo } from "@/components/demo-context";
 import { Check, Circle } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
@@ -34,6 +36,7 @@ type Props = {
  * the API decides every state, and the map is loaded again only once it has recorded the answer.
  */
 export function ExplainBackPanel({ conceptId, conceptName, onClose, onRecorded, onAskTutor }: Props) {
+  const demo = useIsDemo();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
@@ -114,7 +117,7 @@ export function ExplainBackPanel({ conceptId, conceptName, onClose, onRecorded, 
             <span role={hint === null ? undefined : "alert"}>{hint ?? ""}</span>
             <span data-testid="explain-back-count">{wordCountText(text)}</span>
           </div>
-          <Button type="submit" disabled={busy}>
+          <Button type="submit" disabled={busy || demo} title={demo ? DEMO_WRITE_TOOLTIP : undefined}>
             {busy ? "Checking…" : "Check my explanation"}
           </Button>
           {busy && <p role="status">Checking your explanation. Nothing has changed yet.</p>}

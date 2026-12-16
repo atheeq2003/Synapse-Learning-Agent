@@ -1,5 +1,7 @@
 "use client";
 
+import { DEMO_WRITE_TOOLTIP } from "@/lib/demo";
+import { useIsDemo } from "@/components/demo-context";
 import { StateChip, StateGlyph } from "@/components/states/state-chip";
 import { conceptLabel } from "@/components/map/concept-node";
 import { Button } from "@/components/ui/button";
@@ -95,6 +97,7 @@ function ListItem({
   current: boolean;
   onAction: (ref: string, kind: NodeActionKind) => void;
 }) {
+  const demo = useIsDemo();
   const { node, knowledge, step } = row;
   const state = knowledge?.state ?? "unknown";
   const hasScore = knowledge?.score != null && showsScore(state);
@@ -154,7 +157,8 @@ function ListItem({
         <Button
           size="sm"
           variant="outline"
-          disabled={!enabled}
+          disabled={!enabled || demo}
+          title={demo ? DEMO_WRITE_TOOLTIP : undefined}
           aria-label={`I know this: ${node.name}`}
           onClick={() => onAction(node.ref, "know")}
         >
@@ -163,7 +167,8 @@ function ListItem({
         <Button
           size="sm"
           variant="outline"
-          disabled={!enabled}
+          disabled={!enabled || demo}
+          title={demo ? DEMO_WRITE_TOOLTIP : undefined}
           aria-label={`I don't know this: ${node.name}`}
           onClick={() => onAction(node.ref, "dontKnow")}
         >

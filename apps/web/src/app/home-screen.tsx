@@ -9,19 +9,22 @@ import { DashboardScreen } from "@/components/dashboard/dashboard-screen";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/auth-card";
+import { useInstance } from "@/hooks/use-instance";
 import { api } from "@/lib/api";
-import { ACCOUNT_DELETING_MESSAGE, ACCOUNT_DELETING_REASON } from "@/lib/messages";
+import { ACCOUNT_DELETING_MESSAGE, ACCOUNT_DELETING_REASON, failureText } from "@/lib/messages";
 
 type State =
   | { kind: "loading" }
   | { kind: "error" }
   | { kind: "signed-out" }
-  | { kind: "signed-in"; email: string; emailConfirmed: boolean };
+  | { kind: "signed-in"; email: string; emailConfirmed: boolean; isDemo: boolean };
 
 /** `/`: the landing page when signed out, the app shell when signed in. */
 export function HomeScreen() {
   const [state, setState] = useState<State>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
+  const [demoError, setDemoError] = useState<string | null>(null);
+  const instance = useInstance();
   const deleting = useSearchParams().get("reason") === ACCOUNT_DELETING_REASON;
 
   useEffect(() => {
@@ -35,6 +38,7 @@ export function HomeScreen() {
             kind: "signed-in",
             email: result.data.email,
             emailConfirmed: result.data.email_confirmed,
+            isDemo: result.data.is_demo,
           });
         else setState({ kind: result.status === 401 ? "signed-out" : "error" });
       });
@@ -46,6 +50,14 @@ export function HomeScreen() {
   function retry() {
     setState({ kind: "loading" });
     setAttempt((count) => count + 1);
+  }
+
+  // A visitor gets the demo's session with no form; reading `/me` again shows the dashboard.
+  async function tryDemo() {
+    setDemoError(null);
+    const result = await api().startDemo();
+    if (result.ok) retry();
+    else setDemoError(failureText(result));
   }
 
   if (state.kind === "loading")
@@ -69,6 +81,7 @@ export function HomeScreen() {
       <AppShell
         email={state.email}
         emailConfirmed={state.emailConfirmed}
+        isDemo={state.isDemo}
         onSignedOut={() => setState({ kind: "signed-out" })}
       >
         <DashboardScreen />
@@ -88,14 +101,20 @@ export function HomeScreen() {
           Type a topic. Get a map of what you need to know first, a tutor for
           the gaps and reviews scheduled by code. Open source.
         </p>
-        <div className="flex gap-3">
+        <div className="flex flex-wrap gap-3">
           <Button asChild>
             <Link href="/sign-up">Create an account</Link>
           </Button>
           <Button asChild variant="outline">
             <Link href="/sign-in">Sign in</Link>
           </Button>
+          {instance?.flags.demo === true && (
+            <Button variant="outline" onClick={() => void tryDemo()}>
+              Try the demo
+            </Button>
+          )}
         </div>
+        {demoError === null ? null : <p role="alert">{demoError}</p>}
       </div>
     </main>
   );

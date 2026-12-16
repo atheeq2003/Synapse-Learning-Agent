@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useReducer, useRef } from "react";
 
+import { useIsDemo } from "@/components/demo-context";
 import { api } from "@/lib/api";
 import { failureText } from "@/lib/messages";
 import { readTutorStream } from "@/lib/tutor/stream";
@@ -26,6 +27,8 @@ export function useThread(conceptId: string, conceptName: string): Thread {
   const busy = useRef(false);
   const abort = useRef<AbortController | null>(null);
   const counter = useRef(0);
+  // A visitor of the demo reads the thread if there is one and never opens one.
+  const demo = useIsDemo();
 
   const run = useCallback(async (body: { content?: string; retryMessageId?: string }) => {
     const id = threadId.current;
@@ -71,6 +74,26 @@ export function useThread(conceptId: string, conceptName: string): Thread {
 
   useEffect(() => {
     let cancelled = false;
+    if (demo) {
+      void api()
+        .existingThread(conceptId)
+        .then((result) => {
+          if (cancelled) return;
+          if (result.ok) {
+            threadId.current = result.data.id;
+            dispatch({ type: "loaded", threadId: result.data.id, messages: result.data.messages });
+          } else if (result.status === 404) {
+            // No thread yet: an empty, read-only panel. Nothing is created.
+            dispatch({ type: "loaded", threadId: "", messages: [] });
+          } else {
+            dispatch({ type: "unavailable" });
+          }
+        });
+      return () => {
+        cancelled = true;
+        abort.current?.abort();
+      };
+    }
     void api()
       .openThread(conceptId)
       .then((result) => {
@@ -88,7 +111,7 @@ export function useThread(conceptId: string, conceptName: string): Thread {
       cancelled = true;
       abort.current?.abort();
     };
-  }, [conceptId, conceptName, run]);
+  }, [conceptId, conceptName, run, demo]);
 
   const send = useCallback((content: string) => run({ content }), [run]);
   const retry = useCallback((messageId: string) => run({ retryMessageId: messageId }), [run]);

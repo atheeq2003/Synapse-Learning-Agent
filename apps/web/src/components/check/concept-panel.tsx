@@ -1,5 +1,7 @@
 "use client";
 
+import { DemoHint, useIsDemo } from "@/components/demo-context";
+import { DEMO_WRITE_TOOLTIP } from "@/lib/demo";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { CheckCard, type CheckOutcome } from "@/components/check/check-card";
@@ -73,6 +75,7 @@ export function ConceptPanel({
   /** Called as the panel takes the request, so the page can clear it. */
   onActionDone?: () => void;
 }) {
+  const demo = useIsDemo();
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [error, setError] = useState<string | null>(null);
   // Questions the learner moved past while their grade is still pending.
@@ -348,13 +351,35 @@ export function ConceptPanel({
       </div>
       {(phase.kind === "idle" || phase.kind === "dropped" || phase.kind === "done") && (
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="default" size="sm" onClick={() => void checkMe()}>
+          <DemoHint />
+          <Button
+            type="button"
+            variant="default"
+            size="sm"
+            disabled={demo}
+            title={demo ? DEMO_WRITE_TOOLTIP : undefined}
+            onClick={() => void checkMe()}
+          >
             Check me
           </Button>
-          <Button type="button" variant="outline" size="sm" onClick={() => void know()}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={demo}
+            title={demo ? DEMO_WRITE_TOOLTIP : undefined}
+            onClick={() => void know()}
+          >
             I know this <kbd className="text-xs">K</kbd>
           </Button>
-          <Button type="button" variant="outline" size="sm" onClick={() => void dontKnow()}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={demo}
+            title={demo ? DEMO_WRITE_TOOLTIP : undefined}
+            onClick={() => void dontKnow()}
+          >
             I don&apos;t know this <kbd className="text-xs">U</kbd>
           </Button>
           <Button type="button" variant="outline" size="sm" onClick={openExplain}>
