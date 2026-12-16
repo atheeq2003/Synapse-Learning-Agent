@@ -40,6 +40,7 @@ const EMPTY: Dashboard = {
   topics: [],
   graph: [],
   pending_grades: [],
+  guided: [],
 };
 
 const LOADED: Dashboard = {
@@ -85,6 +86,7 @@ const LOADED: Dashboard = {
       created_at: "2026-12-10T10:00:00Z",
     },
   ],
+  guided: [],
 };
 
 function answer(data: Dashboard): Result<Dashboard> {

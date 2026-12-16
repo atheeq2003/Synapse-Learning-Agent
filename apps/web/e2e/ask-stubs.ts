@@ -42,6 +42,7 @@ export const WITH_TOPIC = {
   ],
   graph: [],
   pending_grades: [],
+  guided: [],
 };
 
 export const DAYS = [

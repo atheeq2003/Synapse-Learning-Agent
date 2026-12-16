@@ -23,6 +23,7 @@ const WITH_TOPIC = {
   ],
   graph: [],
   pending_grades: [],
+  guided: [],
 };
 
 test("the home page shows the practice count in days under its heading", async ({ page, api }) => {

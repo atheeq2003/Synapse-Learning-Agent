@@ -110,6 +110,7 @@ const FILLED = {
       created_at: "2026-12-10T10:00:00Z",
     },
   ],
+  guided: [],
 };
 
 const EMPTY = {
@@ -119,6 +120,7 @@ const EMPTY = {
   topics: [],
   graph: [],
   pending_grades: [],
+  guided: [],
 };
 
 const NO_REVIEWS = {
@@ -264,6 +266,7 @@ test("with topics but nothing due or next, the steps say so and the graph still 
     next_review_at: "2026-12-14T08:00:00Z",
     next_steps: [],
     pending_grades: [],
+    guided: [],
   });
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto("/");
