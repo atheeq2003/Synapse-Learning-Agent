@@ -1,0 +1,22 @@
+# Load-test overlay for the compose stack (infra/compose/docker-compose.yml). It answers the LLM
+# from the recorded replies with a set latency, and it swaps the shipped rate limits for the lenient
+# file the integration tests use, so the load is not cut short by per-user limits. Never use it on
+# a hosted instance: the stack refuses the fixture provider there anyway.
+#
+#   docker compose --env-file .env -f infra/compose/docker-compose.yml -f infra/k6/compose.load.yml up
+
+x-load-env: &load-env
+  LLM_PROVIDER: fixture
+  LLM_FIXTURE_LATENCY_MS: "${LLM_FIXTURE_LATENCY_MS:-800}"
+  LIMITS_FILE: /etc/synapse/limits.yaml
+
+services:
+  api:
+    environment: *load-env
+    volumes:
+      - ../../apps/api/tests/integration/lenient_limits.yaml:/etc/synapse/limits.yaml:ro
+
+  worker:
+    environment: *load-env
+    volumes:
+      - ../../apps/api/tests/integration/lenient_limits.yaml:/etc/synapse/limits.yaml:ro
