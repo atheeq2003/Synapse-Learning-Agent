@@ -1,5 +1,6 @@
 """SQL for `budget_accounts` and `budget_ledger`. Everything runs under the caller's `user_tx`,
-so row-level security limits it to that user; only the sweeper's lookup spans users."""
+so row-level security limits it to that user. Two reads span users: the sweeper's lookup and the
+monthly cost report's settled spend, both through functions that return ids and sums only."""
 
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -234,3 +235,16 @@ async def claim_map(session: AsyncSession, *, user_id: UUID, day: date, per_day:
     """Count one new map for the user today. False when the day's allowance was already used."""
     row = await session.execute(_CLAIM_MAP, {"user_id": user_id, "day": day, "per_day": per_day})
     return row.first() is not None
+
+
+_SETTLED_IN_MONTH: Final = text(
+    "SELECT user_id, settled_musd FROM budget_settled_in_month(:first, :next)"
+)
+
+
+async def settled_in_month(
+    session: AsyncSession, first: datetime, next_month: datetime
+) -> dict[UUID, int]:
+    """Settled micro-USD per user for `[first, next_month)`, from the ledger (sched role only)."""
+    rows = await session.execute(_SETTLED_IN_MONTH, {"first": first, "next": next_month})
+    return {UUID(str(user_id)): int(amount) for user_id, amount in rows.all()}
