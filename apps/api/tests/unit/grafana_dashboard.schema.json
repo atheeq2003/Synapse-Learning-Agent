@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Synapse SLO dashboard (the subset of the Grafana dashboard model this repo uses)",
+  "type": "object",
+  "required": ["uid", "title", "schemaVersion", "time", "templating", "panels"],
+  "properties": {
+    "uid": { "type": "string", "minLength": 1 },
+    "title": { "type": "string", "minLength": 1 },
+    "description": { "type": "string" },
+    "schemaVersion": { "type": "integer", "minimum": 30 },
+    "version": { "type": "integer", "minimum": 1 },
+    "timezone": { "type": "string" },
+    "editable": { "type": "boolean" },
+    "graphTooltip": { "type": "integer", "minimum": 0, "maximum": 2 },
+    "refresh": { "type": "string" },
+    "tags": { "type": "array", "items": { "type": "string" } },
+    "time": {
+      "type": "object",
+      "required": ["from", "to"],
+      "properties": {
+        "from": { "type": "string", "minLength": 1 },
+        "to": { "type": "string", "minLength": 1 }
+      }
+    },
+    "templating": {
+      "type": "object",
+      "required": ["list"],
+      "properties": {
+        "list": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["name", "type"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "type": { "type": "string", "minLength": 1 },
+              "query": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "panels": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/panel" }
+    }
+  },
+  "$defs": {
+    "panel": {
+      "type": "object",
+      "required": ["id", "type", "title", "gridPos", "fieldConfig", "targets"],
+      "properties": {
+        "id": { "type": "integer", "minimum": 1 },
+        "type": { "enum": ["stat", "timeseries"] },
+        "title": { "type": "string", "minLength": 1 },
+        "description": { "type": "string" },
+        "datasource": { "type": "object" },
+        "gridPos": {
+          "type": "object",
+          "required": ["x", "y", "w", "h"],
+          "properties": {
+            "x": { "type": "integer", "minimum": 0, "maximum": 23 },
+            "y": { "type": "integer", "minimum": 0 },
+            "w": { "type": "integer", "minimum": 1, "maximum": 24 },
+            "h": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "fieldConfig": {
+          "type": "object",
+          "required": ["defaults"],
+          "properties": {
+            "defaults": {
+              "type": "object",
+              "required": ["unit"],
+              "properties": {
+                "unit": { "type": "string", "minLength": 1 },
+                "min": { "type": "number" },
+                "max": { "type": "number" },
+                "thresholds": {
+                  "type": "object",
+                  "required": ["mode", "steps"],
+                  "properties": {
+                    "mode": { "enum": ["absolute", "percentage"] },
+                    "steps": {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": {
+                        "type": "object",
+                        "required": ["color", "value"],
+                        "properties": {
+                          "color": { "type": "string", "minLength": 1 },
+                          "value": { "type": ["number", "null"] }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "targets": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["refId", "expr"],
+            "properties": {
+              "refId": { "type": "string", "minLength": 1 },
+              "expr": { "type": "string", "minLength": 1 },
+              "legendFormat": { "type": "string" },
+              "datasource": { "type": "object" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -31,6 +31,7 @@ _DUE: Final = text(
 )
 _OWNER: Final = text("SELECT user_id FROM pending_extractions WHERE id = :id")
 _OLDEST: Final = text("SELECT min(created_at) FROM pending_extractions")
+_DEPTH: Final = text("SELECT count(*) FROM pending_extractions")
 _LAST_COVERED: Final = text(
     "SELECT max(to_seq) FROM memory_extractions WHERE thread_id = :thread_id AND user_id = :user_id"
 )
@@ -127,6 +128,11 @@ async def owner_of(session: AsyncSession, extraction_id: UUID) -> UUID | None:
 async def oldest_pending(session: AsyncSession) -> datetime | None:
     value: datetime | None = await session.scalar(_OLDEST)
     return value
+
+
+async def pending_count(session: AsyncSession) -> int:
+    """How many extraction rows are waiting (the queue depth)."""
+    return int(await session.scalar(_DEPTH) or 0)
 
 
 async def last_covered_seq(session: AsyncSession, user_id: UUID, thread_id: UUID) -> int:

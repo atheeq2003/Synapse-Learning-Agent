@@ -375,6 +375,9 @@ async def test_spend_and_breaker_state_are_exported(
         "synapse.agent.run.cost_musd",
         "synapse.agent.route.duration",
         "synapse.agent.run.duration",
+        "synapse.http.requests",
+        "synapse.http.duration",
+        "synapse.jobs.depth",
     }
 
 

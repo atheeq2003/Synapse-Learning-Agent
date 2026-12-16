@@ -15,8 +15,11 @@ delete; `synapse.agent.runs` counts ended agent runs by route and stop reason;
 histogram of what each ended run spent (micro-USD); `synapse.agent.route.duration` is a histogram
 of seconds from a run being queued to its route being decided (the SLO "route shown", queue wait
 included); `synapse.agent.run.duration` is a histogram of seconds from a run being queued to its
-end. They are exported over OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Attributes are never
-added: no user, no text.
+end. `synapse.http.requests` counts responses by route template, method and status class (an
+unmatched path is `unmatched`); `synapse.http.duration` is a histogram of their seconds by route
+and method; `synapse.jobs.depth` is a gauge of the waiting memory-extraction rows. They are
+exported over OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. The only attributes are the fixed
+words above: no user, no text.
 """
 
 from typing import Final
@@ -44,6 +47,9 @@ AGENT_STEPS: Final = "synapse.agent.steps"
 AGENT_RUN_COST: Final = "synapse.agent.run.cost_musd"
 AGENT_ROUTE_DURATION: Final = "synapse.agent.route.duration"
 AGENT_RUN_DURATION: Final = "synapse.agent.run.duration"
+HTTP_REQUESTS: Final = "synapse.http.requests"
+HTTP_DURATION: Final = "synapse.http.duration"
+JOBS_DEPTH: Final = "synapse.jobs.depth"
 METRIC_NAMES: Final = (
     BREAKER_STATE,
     LLM_SPEND,
@@ -58,6 +64,9 @@ METRIC_NAMES: Final = (
     AGENT_RUN_COST,
     AGENT_ROUTE_DURATION,
     AGENT_RUN_DURATION,
+    HTTP_REQUESTS,
+    HTTP_DURATION,
+    JOBS_DEPTH,
 )
 
 _provider: MeterProvider | None = None
@@ -74,6 +83,9 @@ _agent_steps: Counter | None = None
 _agent_run_cost: Histogram | None = None
 _agent_route_duration: Histogram | None = None
 _agent_run_duration: Histogram | None = None
+_http_requests: Counter | None = None
+_http_duration: Histogram | None = None
+_jobs_depth: _Gauge | None = None
 
 
 def configure_metrics(settings: Settings) -> MeterProvider:
@@ -91,15 +103,30 @@ def configure_metrics(settings: Settings) -> MeterProvider:
 # Bucket edges for the agent SLOs (route under 3 s, run under 60 s), so the dashboard can read
 # the share under each target as well as a percentile.
 AGENT_DURATION_BUCKETS: Final = (0.5, 1, 2, 3, 5, 10, 20, 30, 60, 90, 120, 300)
+# Each SLO target is an edge, so the dashboard reads the share under it from the buckets:
+# API latency under 0.3 s, first map node and first token under 3 s and 2 s, and the memory
+# extraction lag under 120 s.
+HTTP_DURATION_BUCKETS: Final = (0.05, 0.1, 0.3, 0.5, 1, 2, 3, 5, 10, 30, 60)
+FIRST_NODE_BUCKETS: Final = (0.5, 1, 2, 3, 5, 10, 20, 30, 60)
+FIRST_TOKEN_BUCKETS: Final = (0.25, 0.5, 1, 2, 3, 5, 10, 30)
+EXTRACTION_LAG_BUCKETS: Final = (30, 60, 120, 300, 600, 1200, 3600)
+_BUCKETS_BY_NAME: Final[dict[str, tuple[float, ...]]] = {
+    AGENT_ROUTE_DURATION: AGENT_DURATION_BUCKETS,
+    AGENT_RUN_DURATION: AGENT_DURATION_BUCKETS,
+    HTTP_DURATION: HTTP_DURATION_BUCKETS,
+    MAP_FIRST_NODE_DURATION: FIRST_NODE_BUCKETS,
+    TUTOR_FIRST_TOKEN_DURATION: FIRST_TOKEN_BUCKETS,
+    EXTRACTION_LAG: EXTRACTION_LAG_BUCKETS,
+}
 
 
 def _views() -> list[View]:
     return [
         View(
             instrument_name=name,
-            aggregation=ExplicitBucketHistogramAggregation(AGENT_DURATION_BUCKETS),
+            aggregation=ExplicitBucketHistogramAggregation(buckets),
         )
-        for name in (AGENT_ROUTE_DURATION, AGENT_RUN_DURATION)
+        for name, buckets in _BUCKETS_BY_NAME.items()
     ]
 
 
@@ -109,6 +136,7 @@ def install(provider: MeterProvider) -> MeterProvider:
     global _jobs_age, _extraction_lag, _traces_purged
     global _agent_runs, _agent_steps, _agent_run_cost
     global _agent_route_duration, _agent_run_duration
+    global _http_requests, _http_duration, _jobs_depth
     _provider = provider
     meter = provider.get_meter("synapse")
     _state = meter.create_gauge(BREAKER_STATE, description="1 while the breaker is open")
@@ -145,6 +173,15 @@ def install(provider: MeterProvider) -> MeterProvider:
     )
     _agent_run_duration = meter.create_histogram(
         AGENT_RUN_DURATION, unit="s", description="Seconds from queueing a run to its end"
+    )
+    _http_requests = meter.create_counter(
+        HTTP_REQUESTS, unit="{response}", description="Responses by route, method and status class"
+    )
+    _http_duration = meter.create_histogram(
+        HTTP_DURATION, unit="s", description="Seconds to answer a request, by route and method"
+    )
+    _jobs_depth = meter.create_gauge(
+        JOBS_DEPTH, unit="{job}", description="Waiting memory-extraction rows"
     )
     return provider
 
@@ -213,3 +250,29 @@ def record_agent_route(seconds: float) -> None:
 def record_agent_run_duration(seconds: float) -> None:
     if _agent_run_duration is not None:
         _agent_run_duration.record(max(seconds, 0.0))
+
+
+_STANDARD_METHODS: Final = frozenset(
+    {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "CONNECT"}
+)
+
+
+def record_http(*, route: str, method: str, status: int, seconds: float) -> None:
+    """One response was sent. Attributes are the route template (or `unmatched`), the method and
+    the status class: never the raw path, the query or a user. A method outside the standard set
+    is `OTHER`, so a client cannot mint series by sending made-up methods."""
+    if _http_requests is None or _http_duration is None:
+        return
+    fixed_method = method if method in _STANDARD_METHODS else "OTHER"
+    attributes = {
+        "route": route,
+        "method": fixed_method,
+        "status_class": f"{status // 100}xx",
+    }
+    _http_requests.add(1, attributes)
+    _http_duration.record(max(seconds, 0.0), {"route": route, "method": fixed_method})
+
+
+def set_jobs_depth(count: int) -> None:
+    if _jobs_depth is not None:
+        _jobs_depth.set(max(count, 0))
