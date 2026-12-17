@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from synapse.graph import extensions
 from synapse.graph.core.extend import MAX_EXTEND_DEPTH
 from synapse.graph.extendstream import ExtensionStreamer
+from synapse.http import stream_slots
 from synapse.http.client import SIGNED_IN_LIMIT, Limit, rate_limited
 from synapse.http.effects import effects
 from synapse.http.session import CurrentSession, csrf_header
@@ -130,8 +131,11 @@ async def get_extension_stream(
     plan = await streamer.open(
         principal.uow, topic_id=topic_id, extension_id=extension_id, last_event_id=last_event_id
     )
+    slot = await stream_slots.take(request, principal)
     return StreamingResponse(
-        streamer.frames(plan, started=started, signed_in=principal.signed_in),
+        stream_slots.held(
+            request, slot, streamer.frames(plan, started=started, signed_in=principal.signed_in)
+        ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
     )

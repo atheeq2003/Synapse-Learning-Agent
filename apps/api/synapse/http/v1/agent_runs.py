@@ -23,6 +23,7 @@ from synapse.agents.core.plan import MAX_DAILY_MINUTES, MIN_DAILY_MINUTES
 from synapse.agents.core.stops import StopReason
 from synapse.agents.stream import RunStream, put_request
 from synapse.errors import NotFoundError
+from synapse.http import stream_slots
 from synapse.http.client import SIGNED_IN_LIMIT, Limit, rate_limited
 from synapse.http.effects import effects
 from synapse.http.session import CurrentSession, csrf_header
@@ -228,8 +229,9 @@ async def get_run_stream(
     stream is a snapshot from the run's row. 404 `not_found` for a run that is not yours."""
     streamer = request.app.state.agent_streamer
     plan = await streamer.open(principal.uow, run_id=run_id, last_event_id=last_event_id)
+    slot = await stream_slots.take(request, principal)
     return StreamingResponse(
-        streamer.frames(plan, signed_in=principal.signed_in),
+        stream_slots.held(request, slot, streamer.frames(plan, signed_in=principal.signed_in)),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
     )

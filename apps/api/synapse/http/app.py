@@ -26,7 +26,11 @@ from synapse.graph.extendstream import ExtensionStreamer
 from synapse.graph.mapstream import READ_TIMEOUT_SECONDS, MapStreamer
 from synapse.graph.service import ConceptWriter
 from synapse.http import health, v1
-from synapse.http.middleware import NoStoreMiddleware, RequestContextMiddleware
+from synapse.http.middleware import (
+    NoStoreMiddleware,
+    RequestContextMiddleware,
+    SecurityHeadersMiddleware,
+)
 from synapse.http.problems import PROBLEM_MEDIA_TYPE, install_problem_handlers
 from synapse.http.v1 import agent_runs, map_stream, threads
 from synapse.platform.db import ContentDatabase, Database, migrations_head
@@ -240,6 +244,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = build_app(lifespan)
     app.state.settings = settings
     app.add_middleware(NoStoreMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(RequestContextMiddleware)
     origin = web_origin(settings)
     if origin is not None:
