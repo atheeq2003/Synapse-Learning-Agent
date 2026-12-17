@@ -3,7 +3,9 @@
 import { type FormEvent, useEffect, useState } from "react";
 
 import { SignedInPage } from "@/components/signed-in-page";
+import { DemoHint, useIsDemo } from "@/components/demo-context";
 import { Button } from "@/components/ui/button";
+import { DEMO_WRITE_TOOLTIP } from "@/lib/demo";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useInstance } from "@/hooks/use-instance";
@@ -22,6 +24,7 @@ export const UNAVAILABLE_TEXT =
 export function LlmKeyScreen() {
   const instance = useInstance();
   const enabled = instance?.flags.byo_keys === true;
+  const demo = useIsDemo();
   const [saved, setSaved] = useState<LearnerKey | null>(null);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -109,6 +112,7 @@ export function LlmKeyScreen() {
               <Label htmlFor="llm-key">API key</Label>
               <Input
                 id="llm-key"
+                disabled={demo}
                 type="password"
                 autoComplete="off"
                 spellCheck={false}
@@ -122,13 +126,23 @@ export function LlmKeyScreen() {
                 {error}
               </p>
             ) : null}
-            <Button type="submit" disabled={busy || draft.trim() === ""}>
+            <DemoHint />
+            <Button
+              type="submit"
+              disabled={busy || demo || draft.trim() === ""}
+              title={demo ? DEMO_WRITE_TOOLTIP : undefined}
+            >
               Save key
             </Button>
           </form>
 
           {saved ? (
-            <Button variant="destructive" disabled={busy} onClick={() => void remove()}>
+            <Button
+              variant="destructive"
+              disabled={busy || demo}
+              title={demo ? DEMO_WRITE_TOOLTIP : undefined}
+              onClick={() => void remove()}
+            >
               Delete key
             </Button>
           ) : null}

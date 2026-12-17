@@ -3,7 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 import { DemoProvider } from "@/components/demo-context";
+import { ExportPanel } from "@/components/memory/export-panel";
+import { ResetPanel } from "@/components/memory/reset-panel";
 import { Composer } from "@/components/tutor/composer";
+import { DeleteAccount } from "@/app/settings/delete-account/delete-account-screen";
 import { SystemBanner } from "@/components/system-banner";
 import { DEMO_WRITE_TOOLTIP } from "@/lib/demo";
 
@@ -11,6 +14,8 @@ const fake = vi.hoisted(() => ({
   instance: vi.fn(),
   status: vi.fn(),
   usage: vi.fn(),
+  exportStatus: vi.fn(),
+  resetStatus: vi.fn(),
 }));
 
 vi.mock("@/lib/api", async (original) => ({
@@ -83,5 +88,25 @@ describe("the visitor's write controls", () => {
     await userEvent.type(screen.getByRole("textbox", { name: "Message the tutor" }), "Why?");
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(onSend).toHaveBeenCalledWith("Why?");
+  });
+
+  test.each([
+    ["Export everything", <ExportPanel key="e" />],
+    ["Delete memory", <ResetPanel key="r" onDone={vi.fn()} />],
+    ["Delete account", <DeleteAccount key="d" onDeleted={vi.fn()} />],
+  ])("%s is visible and disabled for a visitor", (name, panel) => {
+    render(<DemoProvider isDemo>{panel}</DemoProvider>);
+    const button = screen.getByRole("button", { name });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("title", DEMO_WRITE_TOOLTIP);
+  });
+
+  test("Export everything is enabled for a learner", () => {
+    render(
+      <DemoProvider isDemo={false}>
+        <ExportPanel />
+      </DemoProvider>,
+    );
+    expect(screen.getByRole("button", { name: "Export everything" })).toBeEnabled();
   });
 });
