@@ -1,0 +1,40 @@
+name: Uptime probe
+
+# An outside view of the hosted instance: every 10 minutes, ask /readyz (Postgres, Redis, schema and
+# the embedding model all checked) and fail the run when it does not answer 200 in time. A failed
+# run emails the repository owner, and the run history is the availability record (the 99.5%
+# monthly target). Runs only when the repository variable API_BASE_URL is set.
+# GitHub may delay or skip a scheduled run under load, so this is a floor, not a guarantee.
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uptime
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    name: probe
+    if: vars.API_BASE_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      API_BASE_URL: ${{ vars.API_BASE_URL }}
+    steps:
+      - name: Ask /readyz, with two retries
+        run: |
+          for attempt in 1 2 3; do
+            if curl -sf --max-time 10 -o /dev/null "$API_BASE_URL/readyz"; then
+              echo "readyz answered 200 (attempt $attempt)."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::$API_BASE_URL/readyz did not answer 200 in three tries."
+          exit 1

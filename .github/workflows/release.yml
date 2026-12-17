@@ -4,7 +4,8 @@ name: Release
 # synapse-web:<semver>, writes the changelog from the Conventional Commits, the offline eval report
 # and one CycloneDX SBOM per image, and attaches those four files to a GitHub release.
 # The release stops when Trivy finds a critical vulnerability with a fix in an image, when CodeQL
-# has an open critical alert on the tagged commit, or when an asset is missing.
+# has an open critical alert on the tagged commit, when the load test misses a target, or when an
+# asset is missing. The load test runs only on a publishing run (a rehearsal skips it).
 #
 # To rehearse on a test tag, run this workflow by hand on that tag with dry_run left on: the images
 # are built and scanned and the assets are checked, but nothing is pushed and no release is made.
@@ -88,8 +89,9 @@ jobs:
           uv run synapse release changelog --tag "$TAG" --out "$RUNNER_TEMP/assets/changelog.md"
 
       - name: Run the offline evals and write the eval report
-        # The same evals the pull-request checks run, on the tagged commit: recorded replies, no
-        # network and no model key. Any failing eval fails the release.
+        # The map, grading, quiz, relate and agent evals on the tagged commit: recorded replies, no
+        # network and no model key. Any failing eval fails the release. The pull-request checks also
+        # run the prompt-injection set and the eval unit tests; those are not repeated here.
         working-directory: apps/api
         env:
           VERSION: ${{ steps.tag.outputs.version }}
@@ -166,9 +168,19 @@ jobs:
           fi
           echo "No open critical CodeQL alert on $REF."
 
+  load-test:
+    # The SLO targets, measured on the tagged commit with the k6 scenarios (infra/k6). Skipped on a
+    # rehearsal, which publishes nothing. A missed target stops the release before any image is pushed.
+    name: load test gate
+    needs: prepare
+    if: needs.prepare.outputs.publish == 'true'
+    uses: ./.github/workflows/load-test.yml
+
   images:
     name: image (${{ matrix.image }})
-    needs: [prepare, codeql]
+    needs: [prepare, codeql, load-test]
+    # A skipped load test (a rehearsal) lets the images build; a failed one does not.
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.codeql.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.load-test.result) }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:

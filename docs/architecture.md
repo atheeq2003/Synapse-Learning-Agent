@@ -317,7 +317,7 @@ flowchart LR
 | First map node | p95 < 3 s |
 | Tutor first token | p95 < 2 s |
 | Non-LLM API requests | p95 < 300 ms |
-| Hosted availability | 99.5% per month |
+| Hosted availability | 99.5% per month (server view on the dashboard; outside view from the uptime workflow) |
 | Memory extraction lag | p95 < 2 min |
 | Agent run: route shown (from v0.6) | p95 < 3 s |
 | Agent run complete (from v0.6) | p95 < 60 s |

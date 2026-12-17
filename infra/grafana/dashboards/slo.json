@@ -707,7 +707,7 @@
       "id": 13,
       "type": "stat",
       "title": "Availability, 30 d (target 99.5%)",
-      "description": "Share of responses that are not 5xx over 30 days. A synthetic probe of /readyz can add an outside view.",
+      "description": "Share of responses that are not 5xx over 30 days. This is the server's own view. The outside view is the uptime workflow (.github/workflows/uptime.yml), which asks /readyz every 10 minutes; its run history is the availability record.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
