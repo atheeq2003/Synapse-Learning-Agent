@@ -41,10 +41,11 @@ too, and a question you answer is recorded as evidence for you only.
 
 ## Where it is stored
 
-- **Hosted instance:** Postgres 18 with pgvector holds the rows above (on Neon). The API runs on
-  Railway, with its Redis there too; Redis holds short-lived state only (rate-limit counters, the demo
-  visitor sessions, live streams and the text of an agent request waiting for a worker). The web app
-  runs on Vercel and keeps no learner data of its own. Exports go to local disk or to an
+- **Hosted instance:** one machine (AWS EC2) runs the whole stack. Postgres 18 with pgvector holds
+  the rows above, on that machine's disk. Redis holds short-lived state only (rate-limit counters,
+  the demo visitor sessions, live streams and the text of an agent request waiting for a worker).
+  The web app keeps no learner data of its own. Nightly backups of the database are copied to a
+  private S3 bucket and deleted after 30 days or less. Exports go to local disk or to an
   S3-compatible bucket, as configured.
 - **Self-hosted instance:** the operator's machine. The data never leaves it, except for the calls
   to the model provider the operator configures and the outside services the operator turns on.
@@ -76,7 +77,7 @@ observability service ingests after that confirmation is the one residual gap: s
 | **Model provider** (the hosted instance uses Anthropic's API; a self-hosted instance uses the provider its operator configures) | The text a feature needs to answer you: the topic you type, the answers you give to checks, your tutor messages, with the concept and the memory notes the model is given with them, the request you send to an agent and what its read-only tools return | Each time a feature calls the model |
 | Model provider, for shared content | Topic names and concept names only, using the instance's own key. Your memory is not part of these calls. | When a base map or a question is built for the shared graph |
 | **Langfuse** (model observability; off unless configured) | Hosted: prompt and reply text for 30 days, tagged with a keyed hash of your user id. Self-hosted: metadata only (model, tokens, cost, prompt version) unless `LLM_TRACE_CONTENT=true` | Only where it is configured |
-| **Hosting providers** (hosted instance: Neon for Postgres, Railway for the API and Redis, Vercel for the web app) | Neon: the database rows. Railway: the API's traffic and Redis. Vercel: the web app's requests and pages | Always, on the hosted instance |
+| **Hosting provider** (hosted instance: AWS, one EC2 machine and an S3 bucket) | The machine: everything the stack stores and serves. S3: the nightly database backups, for 30 days or less | Always, on the hosted instance |
 | **Sentry** (error reports; off unless configured) | Errors with their release and trace id. No request bodies, cookies, headers or user data | Only where it is configured |
 | **Email provider** (off unless configured) | Your address and the content of the message (a confirmation or reset link, a review reminder) | Only when email is on |
 | **S3-compatible storage** (only when configured for exports) | Export archives, until they expire | When you ask for an export |

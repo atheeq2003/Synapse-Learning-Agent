@@ -1,8 +1,8 @@
 name: Deploy
 
-# Every green CI run on main goes to the hosted instance, once the hosting accounts are set up and
-# the repository variable DEPLOY_ENABLED is "true". Until then the workflow ends as skipped.
-# One-time setup, secrets and variables: docs/deployment.md.
+# Every green CI run on main goes to the hosted instance (one machine running the compose stack),
+# once the machine exists and the repository variable DEPLOY_ENABLED is "true". Until then the
+# workflow ends as skipped. One-time setup, secrets and variables: docs/deployment.md.
 
 on:
   workflow_run:
@@ -20,7 +20,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  NEXT_TELEMETRY_DISABLED: "1"
   # The commit CI just passed (for a manual run, the head of main: other branches are refused).
   SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
 
@@ -32,50 +31,60 @@ jobs:
       ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     environment: production
+    env:
+      DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ vars.DEPLOY_USER || 'deploy' }}
+      DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/synapse' }}
+      API_BASE_URL: ${{ vars.API_BASE_URL }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.SHA }}
-      - uses: astral-sh/setup-uv@v10.4.2
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          cache: npm
 
-      # 1. Schema first, once, as synapse_migrate. Migrations are expand-then-contract, so the
-      #    release still running keeps working while the new one starts.
-      - name: Migrate the database
-        working-directory: apps/api
+      - name: Set up the SSH connection
         env:
-          MIGRATE_DATABASE_URL: ${{ secrets.MIGRATE_DATABASE_URL }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
         run: |
-          uv sync --locked --no-dev
-          uv run alembic upgrade head
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          # The host key is pinned: the job never trusts a key it sees for the first time.
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          {
+            echo "Host deploy-target"
+            echo "  HostName $DEPLOY_HOST"
+            echo "  User $DEPLOY_USER"
+            echo "  IdentityFile ~/.ssh/deploy_key"
+            echo "  StrictHostKeyChecking yes"
+          } > ~/.ssh/config
 
-      # 1b. The demo account's history, rebuilt from the committed fixture after the schema is in
-      #     place. The daily Beat job keeps it fresh; this makes a deploy show the same history.
-      - name: Seed the demo account
-        working-directory: apps/api
-        env:
-          MIGRATE_DATABASE_URL: ${{ secrets.MIGRATE_DATABASE_URL }}
-          MAINT_DATABASE_URL: ${{ secrets.MAINT_DATABASE_URL }}
-        run: uv run synapse seed-demo
-
-      # 2. API. Railway builds apps/api/Dockerfile and moves traffic only after /readyz passes
-      #    (railway.toml). Then wait until /readyz reports this commit: the old release would answer
-      #    too, so a bare 200 proves nothing. RELEASE on Railway is the commit (docs/deployment.md).
-      - name: Deploy the API to Railway
-        env:
-          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
-          RAILWAY_SERVICE: ${{ vars.RAILWAY_SERVICE || 'api' }}
+      # 1. Back up, then build and start the new release on the machine. The migrate service runs
+      #    first and upgrades the schema before the new API starts (docker-compose.yml). Migrations
+      #    are expand-then-contract, so the release still running keeps working meanwhile.
+      #    RELEASE is the commit, so /readyz can say which release answers.
+      - name: Back up, then build and start the release
         run: |
-          npm install --global @railway/cli@4
-          railway up --ci --service "$RAILWAY_SERVICE"
-      - name: Wait for the API to be ready
-        env:
-          API_BASE_URL: ${{ vars.API_BASE_URL }}
+          ssh deploy-target "bash -s" -- "$SHA" "$DEPLOY_PATH" <<'REMOTE'
+          set -euo pipefail
+          sha=$1
+          cd "$2"
+          git fetch --prune origin
+          git checkout --force "$sha"
+          bash infra/compose/backup.sh /srv/synapse-backups
+          if grep -q '^RELEASE=' .env; then
+            sed -i "s/^RELEASE=.*/RELEASE=$sha/" .env
+          else
+            echo "RELEASE=$sha" >> .env
+          fi
+          docker compose --env-file .env -f infra/compose/docker-compose.yml up --build -d --wait
+          REMOTE
+
+      # 2. The old release would answer /readyz too, so a bare 200 proves nothing: wait until it
+      #    reports this commit.
+      - name: Wait for the API to report this release
         run: |
           for _ in $(seq 1 60); do
             curl -sf --max-time 10 "$API_BASE_URL/readyz" | grep -q "\"release\":\"$SHA\"" && exit 0
@@ -84,17 +93,11 @@ jobs:
           echo "The API did not report release $SHA on /readyz in 5 minutes."
           exit 1
 
-      # 3. Web, built by Vercel with the project's own environment variables.
-      - name: Deploy the web app to Vercel
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      # 3. The demo account's history, rebuilt from the committed fixture once the schema is in
+      #    place. The daily Beat job keeps it fresh; this makes a deploy show the same history.
+      - name: Seed the demo account
         run: |
-          npm install --global vercel@latest
-          vercel pull --yes --environment=production --token "$VERCEL_TOKEN"
-          vercel build --prod --token "$VERCEL_TOKEN"
-          vercel deploy --prebuilt --prod --token "$VERCEL_TOKEN"
+          ssh deploy-target "cd '$DEPLOY_PATH' && docker compose --env-file .env -f infra/compose/docker-compose.yml run --rm api synapse seed-demo"
 
   smoke:
     name: smoke
@@ -102,6 +105,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: production
+    env:
+      DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ vars.DEPLOY_USER || 'deploy' }}
+      DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/synapse' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -123,9 +130,16 @@ jobs:
           WEB_BASE_URL: ${{ vars.WEB_BASE_URL }}
         run: uv run synapse smoke
       - name: Remove the test user
-        # Nothing to remove when the account was never picked.
+        # Nothing to remove when the account was never picked. The database is not reachable from
+        # outside the machine, so the command runs there.
         if: always() && env.SMOKE_EMAIL != ''
-        working-directory: apps/api
         env:
-          MIGRATE_DATABASE_URL: ${{ secrets.MIGRATE_DATABASE_URL }}
-        run: uv run synapse maint delete-user --email "$SMOKE_EMAIL"
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" \
+            "cd '$DEPLOY_PATH' && docker compose --env-file .env -f infra/compose/docker-compose.yml run --rm api synapse maint delete-user --email '$SMOKE_EMAIL'"
