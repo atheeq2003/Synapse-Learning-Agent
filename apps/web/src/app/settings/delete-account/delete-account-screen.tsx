@@ -4,7 +4,9 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useRef, useState } from "react";
 
 import { SignedInPage } from "@/components/signed-in-page";
+import { DemoHint, useIsDemo } from "@/components/demo-context";
 import { Button } from "@/components/ui/button";
+import { DEMO_WRITE_TOOLTIP } from "@/lib/demo";
 import {
   Dialog,
   DialogContent,
@@ -32,6 +34,7 @@ export function DeleteAccountScreen() {
 }
 
 export function DeleteAccount({ onDeleted }: { onDeleted: () => void }) {
+  const demo = useIsDemo();
   const [open, setOpen] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
   return (
@@ -47,10 +50,13 @@ export function DeleteAccount({ onDeleted }: { onDeleted: () => void }) {
       <Button
         ref={opener}
         variant="destructive"
+        disabled={demo}
+        title={demo ? DEMO_WRITE_TOOLTIP : undefined}
         onClick={() => setOpen(true)}
       >
         Delete account
       </Button>
+      <DemoHint />
       <Dialog open={open} onOpenChange={setOpen}>
         {/* Radix returns focus only to a Dialog.Trigger; this dialog has none, so do it here. */}
         <DialogContent

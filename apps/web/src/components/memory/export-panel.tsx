@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from "react";
 
+import { DemoHint, useIsDemo } from "@/components/demo-context";
 import { Button } from "@/components/ui/button";
+import { DEMO_WRITE_TOOLTIP } from "@/lib/demo";
 import { api, type ExportStatus, exportDownloadUrl } from "@/lib/api";
 import { failureText } from "@/lib/messages";
 
@@ -23,6 +25,7 @@ const whenFormat = new Intl.DateTimeFormat("en", {
  * failed or expired) and when its link ends; this panel only shows that.
  */
 export function ExportPanel() {
+  const demo = useIsDemo();
   const [current, setCurrent] = useState<ExportStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -69,12 +72,14 @@ export function ExportPanel() {
       </p>
       <Button
         variant="outline"
-        disabled={preparing}
+        disabled={preparing || demo}
+        title={demo ? DEMO_WRITE_TOOLTIP : undefined}
         onClick={() => void start()}
         aria-describedby={current ? "export-state" : undefined}
       >
         {current?.status === "failed" ? "Try again" : "Export everything"}
       </Button>
+      <DemoHint />
       <div
         id="export-state"
         role="status"

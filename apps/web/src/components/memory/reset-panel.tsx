@@ -2,7 +2,9 @@
 
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
+import { useIsDemo } from "@/components/demo-context";
 import { Button } from "@/components/ui/button";
+import { DEMO_WRITE_TOOLTIP } from "@/lib/demo";
 import {
   Dialog,
   DialogContent,
@@ -29,6 +31,7 @@ export const FAILED_TEXT = "The reset didn't finish. Try again.";
  * shows that. `onDone` runs once the reset is done, so the page can load the now empty list.
  */
 export function ResetPanel({ onDone }: { onDone: () => void }) {
+  const demo = useIsDemo();
   const [open, setOpen] = useState(false);
   const [current, setCurrent] = useState<ResetStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -84,7 +87,8 @@ export function ResetPanel({ onDone }: { onDone: () => void }) {
       <Button
         ref={opener}
         variant="destructive"
-        disabled={running}
+        disabled={running || demo}
+        title={demo ? DEMO_WRITE_TOOLTIP : undefined}
         onClick={() => setOpen(true)}
         aria-describedby={current ? "reset-state" : undefined}
       >

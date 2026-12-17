@@ -248,7 +248,17 @@ def test_the_workflow_runs_on_a_version_tag_and_can_be_rehearsed_by_hand() -> No
 def test_the_release_job_waits_for_the_images_and_the_codeql_gate() -> None:
     jobs = _workflow()["jobs"]
     assert set(jobs["release"]["needs"]) == {"prepare", "images", "codeql"}
-    assert set(jobs["images"]["needs"]) == {"prepare", "codeql"}
+    assert set(jobs["images"]["needs"]) == {"prepare", "codeql", "load-test"}
+
+
+def test_the_load_test_gates_a_publishing_run_and_a_rehearsal_skips_it() -> None:
+    jobs = _workflow()["jobs"]
+    gate = jobs["load-test"]
+    assert gate["uses"] == "./.github/workflows/load-test.yml"
+    assert "publish == 'true'" in gate["if"]
+    # A skipped gate lets the images build, a failed one does not.
+    assert "skipped" in jobs["images"]["if"]
+    assert "success" in jobs["images"]["if"]
 
 
 def test_the_release_refuses_to_attach_anything_until_all_four_assets_check_out() -> None:

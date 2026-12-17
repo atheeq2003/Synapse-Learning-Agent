@@ -4,7 +4,9 @@ import { Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ConceptPanel } from "@/components/check/concept-panel";
+import { useIsDemo } from "@/components/demo-context";
 import { Button } from "@/components/ui/button";
+import { DEMO_WRITE_TOOLTIP } from "@/lib/demo";
 import {
   Dialog,
   DialogContent,
@@ -46,6 +48,7 @@ export function MemoryNotes({
   onClose: () => void;
   onOpenScore?: () => void;
 }) {
+  const demo = useIsDemo();
   const [notes, setNotes] = useState<MemoryNote[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -164,8 +167,8 @@ export function MemoryNotes({
                   variant="ghost"
                   size="icon"
                   aria-label={`Delete note: ${KIND_LABELS[note.kind]}, ${note.text}`}
-                  title="Delete note"
-                  disabled={busy !== null}
+                  title={demo ? DEMO_WRITE_TOOLTIP : "Delete note"}
+                  disabled={busy !== null || demo}
                   onClick={() => void remove(note, index)}
                 >
                   <Trash2 aria-hidden />
@@ -180,7 +183,8 @@ export function MemoryNotes({
             type="button"
             variant="outline"
             size="sm"
-            disabled={busy !== null}
+            disabled={busy !== null || demo}
+            title={demo ? DEMO_WRITE_TOOLTIP : undefined}
             onClick={() => setConfirming(true)}
           >
             Delete all notes

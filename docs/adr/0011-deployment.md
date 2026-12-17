@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-11-29
+- **Amended:** 2026-12-02 (hosting moved to one AWS machine; the first version named Vercel, Railway and Neon)
 
 ## Context
 
@@ -10,11 +11,11 @@ There is one hosted instance (the live demo) and any number of self-hosted insta
 
 ## Decision
 
-- **Hosted:**
-  - Vercel: the web app.
-  - Railway: the API (2 instances), a map worker, a default worker, one Beat process and Redis.
-  - Neon: Postgres 18 with pgvector, with point-in-time history of 30 days or less.
-  - Telemetry: Sentry, Langfuse Cloud and Grafana Cloud.
+- **Hosted:** one AWS EC2 machine runs the same compose stack as self-hosting (Caddy, web, API,
+  workers, Beat, Postgres 18 with pgvector, Redis). A CI job deploys it over SSH after every green
+  run on `main`: backup, `docker compose up --build -d --wait`, then a check that `/readyz` reports
+  the new commit. Backups go to an S3 bucket; an AWS budget alert guards cost.
+  - Telemetry: Sentry, Langfuse (Cloud or the compose profile) and Grafana (the observability profile).
   - Email: Resend.
 - **Self-host:** a compose file runs:
   - Caddy, serving one origin: `/` goes to the web app and `/api` to the API.
@@ -35,10 +36,15 @@ There is one hosted instance (the live demo) and any number of self-hosted insta
 
 ## Consequences
 
-- The hosted stack fits free and low-cost tiers, and self-hosters run one compose file.
+- The hosted stack costs one small machine, and hosted and self-hosted run the same compose file, so
+  the upgrade path is tested once.
+- One machine is one failure domain: a restore from backup is the recovery path, and there is no
+  second instance during a deploy.
 - The optional Langfuse profile is heavy (ClickHouse and object storage), so it is off by default.
 
 ## Alternatives considered
 
 - **Kubernetes or Helm:** out of scope for a single-learner product.
-- **One host for everything:** cheaper, but no preview environments and no edge network for the web app.
+- **Vercel, Railway and Neon (the first plan):** managed and easy to scale, but three accounts, three
+  bills and a deploy path that self-hosters do not run.
+- **Kubernetes:** see above.

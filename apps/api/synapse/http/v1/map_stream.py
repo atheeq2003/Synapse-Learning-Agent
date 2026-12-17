@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import StreamingResponse
 
 from synapse.graph.mapstream import MapStreamer
+from synapse.http import stream_slots
 from synapse.http.client import SIGNED_IN_LIMIT, Limit, rate_limited
 from synapse.http.effects import effects
 from synapse.http.session import CurrentSession
@@ -61,8 +62,11 @@ async def get_map_stream(
     """
     streamer: MapStreamer = request.app.state.map_streamer
     plan = await streamer.open(principal.uow, topic_id=topic_id, last_event_id=last_event_id)
+    slot = await stream_slots.take(request, principal)
     return StreamingResponse(
-        streamer.frames(plan, started=started, signed_in=principal.signed_in),
+        stream_slots.held(
+            request, slot, streamer.frames(plan, started=started, signed_in=principal.signed_in)
+        ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
     )

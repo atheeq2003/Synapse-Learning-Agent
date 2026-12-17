@@ -3,7 +3,9 @@
 import { type FormEvent, useEffect, useState } from "react";
 
 import { SignedInPage } from "@/components/signed-in-page";
+import { DemoHint, useIsDemo } from "@/components/demo-context";
 import { Button } from "@/components/ui/button";
+import { DEMO_WRITE_TOOLTIP } from "@/lib/demo";
 import { Label } from "@/components/ui/label";
 import { useInstance } from "@/hooks/use-instance";
 import { api, type Reminders } from "@/lib/api";
@@ -26,6 +28,7 @@ function hourText(hour: number): string {
 export function RemindersScreen() {
   const instance = useInstance();
   const enabled = instance?.flags.reminders === true;
+  const demo = useIsDemo();
   const [saved, setSaved] = useState<Reminders | null>(null);
   const [draftOn, setDraftOn] = useState(true);
   const [draftHour, setDraftHour] = useState(8);
@@ -89,6 +92,7 @@ export function RemindersScreen() {
 
           <div className="flex items-center gap-3">
             <input
+              disabled={demo}
               id="reminders-on"
               type="checkbox"
               className="size-4"
@@ -103,7 +107,7 @@ export function RemindersScreen() {
             <select
               id="reminders-hour"
               value={draftHour}
-              disabled={!draftOn}
+              disabled={!draftOn || demo}
               onChange={(event) => setDraftHour(Number(event.target.value))}
               className="block h-9 rounded-md border border-input bg-background px-3 text-sm"
             >
@@ -124,7 +128,12 @@ export function RemindersScreen() {
             ) : null}
           </div>
 
-          <Button type="submit" disabled={busy || saved === null}>
+          <DemoHint />
+          <Button
+            type="submit"
+            disabled={busy || demo || saved === null}
+            title={demo ? DEMO_WRITE_TOOLTIP : undefined}
+          >
             Save reminders
           </Button>
         </form>

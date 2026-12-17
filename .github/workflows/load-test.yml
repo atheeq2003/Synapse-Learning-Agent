@@ -2,10 +2,21 @@ name: Load test
 
 # Measures the latency targets with k6 against a fresh stack built from this commit: the compose
 # stack with the fixture LLM, a set model latency and lenient rate limits (infra/k6). It runs by
-# hand only. Run it before each release tag; the report is in the job summary and in the artifact.
+# hand, and the release workflow calls it before it builds the images of a published tag, so a tag
+# that misses a target is not released. The report is in the job summary and in the artifact.
 # The job fails when a target is missed or a request fails.
 
 on:
+  workflow_call:
+    inputs:
+      duration:
+        type: string
+        required: false
+        default: "2m"
+      latency_ms:
+        type: string
+        required: false
+        default: "800"
   workflow_dispatch:
     inputs:
       duration:

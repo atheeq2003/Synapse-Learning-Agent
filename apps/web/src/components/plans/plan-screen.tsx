@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 
+import { DemoHint, useIsDemo } from "@/components/demo-context";
 import { Button } from "@/components/ui/button";
+import { DEMO_WRITE_TOOLTIP } from "@/lib/demo";
 import { type StudyPlan, api } from "@/lib/api";
 import { failureText } from "@/lib/messages";
 import { kindLabel } from "@/components/dashboard/plan-card";
@@ -37,6 +39,7 @@ export function PlanScreen() {
   const params = useParams<{ plan: string }>();
   const planId = params.plan;
   const [load, setLoad] = useState<Load>({ kind: "loading" });
+  const demo = useIsDemo();
   const [pending, setPending] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -97,15 +100,25 @@ export function PlanScreen() {
 
       {proposed ? (
         <div className="flex flex-wrap gap-3">
-          <Button onClick={() => void act("acceptPlan")} disabled={pending}>
+          <Button
+            onClick={() => void act("acceptPlan")}
+            disabled={pending || demo}
+            title={demo ? DEMO_WRITE_TOOLTIP : undefined}
+          >
             Accept
           </Button>
-          <Button variant="outline" onClick={() => void act("discardPlan")} disabled={pending}>
+          <Button
+            variant="outline"
+            onClick={() => void act("discardPlan")}
+            disabled={pending || demo}
+            title={demo ? DEMO_WRITE_TOOLTIP : undefined}
+          >
             Discard
           </Button>
           <Button asChild variant="outline">
             <Link href={askAgainHref(plan)}>Ask again</Link>
           </Button>
+          <DemoHint />
         </div>
       ) : null}
 

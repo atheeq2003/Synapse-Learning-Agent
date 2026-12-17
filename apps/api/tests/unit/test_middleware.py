@@ -176,3 +176,12 @@ def test_a_route_may_set_its_own_cache_control(env: pytest.MonkeyPatch) -> None:
 
     with TestClient(app) as client:
         assert client.get("/v1/cached").headers["Cache-Control"] == "private, max-age=5"
+
+
+def test_every_response_carries_the_security_headers(logs: LogCapture) -> None:
+    with TestClient(app_with_test_routes(), raise_server_exceptions=False) as client:
+        for path in ("/livez", "/v1/me", "/nowhere"):
+            response = client.get(path)
+            assert response.headers["X-Content-Type-Options"] == "nosniff"
+            assert response.headers["X-Frame-Options"] == "DENY"
+            assert response.headers["Referrer-Policy"] == "no-referrer"

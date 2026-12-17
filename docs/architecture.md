@@ -317,7 +317,7 @@ flowchart LR
 | First map node | p95 < 3 s |
 | Tutor first token | p95 < 2 s |
 | Non-LLM API requests | p95 < 300 ms |
-| Hosted availability | 99.5% per month |
+| Hosted availability | 99.5% per month (server view on the dashboard; outside view from the uptime workflow) |
 | Memory extraction lag | p95 < 2 min |
 | Agent run: route shown (from v0.6) | p95 < 3 s |
 | Agent run complete (from v0.6) | p95 < 60 s |
@@ -326,41 +326,40 @@ flowchart LR
 
 ### Hosted instance
 
-The planned hosted setup uses managed services with free or low-cost tiers.
-See [ADR 0011](adr/0011-deployment.md).
+One AWS EC2 machine runs the same compose stack as a self-hosted instance. See
+[ADR 0011](adr/0011-deployment.md) and the [deployment guide](deployment.md).
 
 ```mermaid
 flowchart LR
   browser(["Browser"])
-  subgraph vercel["Vercel"]
+  subgraph ec2["One EC2 machine (Docker Compose)"]
+    caddy["Caddy (HTTPS, one origin)"]
     web["web (Next.js)"]
-  end
-  subgraph railway["Railway"]
-    migrate["migrate (pre-deploy, once)"]
-    api["api (2 instances)"]
+    migrate["migrate (once per deploy)"]
+    api["api"]
     wmap["worker-map"]
     wdef["worker-default"]
     beat["beat (exactly 1)"]
+    pg[("Postgres 18<br/>pgvector")]
     redis[("Redis 8")]
   end
-  neon[("Neon Postgres 18<br/>pgvector")]
-  r2[("Object storage<br/>exports")]
+  s3[("S3<br/>backups, exports")]
   ext["LLM provider, email"]
-  saas["Sentry, Langfuse, Grafana Cloud"]
+  saas["Sentry, Langfuse"]
 
-  browser -->|"app domain"| web
-  browser -->|"api domain (SSE)"| api
-  web --> api
-  migrate --> neon
-  api --> neon
+  browser -->|"HTTPS (SSE too)"| caddy
+  caddy -->|"/"| web
+  caddy -->|"/api"| api
+  migrate --> pg
+  api --> pg
   api --> redis
-  wmap --> neon
-  wdef --> neon
+  wmap --> pg
+  wdef --> pg
   wmap --> redis
   wdef --> redis
   beat --> redis
-  wdef --> r2
-  api --> r2
+  pg -.->|"nightly backup"| s3
+  wdef --> s3
   api --> ext
   wmap --> ext
   wdef --> ext

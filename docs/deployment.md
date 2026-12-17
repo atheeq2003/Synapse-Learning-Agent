@@ -1,72 +1,77 @@
 # Hosted deployment
 
-Every green CI run on `main` deploys the hosted instance. The pipeline is
-[`.github/workflows/deploy.yml`](https://github.com/atheeq2003/Synapse-Learning-Agent/blob/main/.github/workflows/deploy.yml). This page covers the one-time
-setup. Self-hosting with Docker Compose is a separate guide: see [self-hosting](self-hosting.md).
+The hosted instance is one machine (an AWS EC2 instance) running the same Docker Compose stack
+that [self-hosting](self-hosting.md) describes: Caddy in front, then the web app, the API, the
+workers, Postgres 18 with pgvector and Redis. Every green CI run on `main` deploys it. The pipeline
+is
+[`.github/workflows/deploy.yml`](https://github.com/atheeq2003/Synapse-Learning-Agent/blob/main/.github/workflows/deploy.yml).
+This page covers the one-time setup.
 
 ## What runs where
 
-| Part | Host | Notes |
-|------|------|-------|
-| Web app | Vercel | Built by Vercel from `apps/web`. |
-| API | Railway | Built from [`apps/api/Dockerfile`](https://github.com/atheeq2003/Synapse-Learning-Agent/blob/main/apps/api/Dockerfile); the root [`railway.toml`](https://github.com/atheeq2003/Synapse-Learning-Agent/blob/main/railway.toml) sets the `/readyz` health check, so Railway moves traffic only after it passes. |
-| Postgres 18 + pgvector | Neon | Create the `vector` extension and the roles with `synapse roles bootstrap` once. |
-| Redis | Railway | Add the Redis service to the same project. |
+| Part | Where | Notes |
+|------|-------|-------|
+| Caddy | the machine | One origin: the web app at `/`, the API at `/api`. Gets and renews the certificate. |
+| Web app, API, workers, Beat | the machine | Built from this checkout by `docker compose up --build`. |
+| Postgres 18 + pgvector, Redis | the machine | Docker volumes. Not reachable from outside the machine. |
+| Backups | the machine, then S3 | `infra/compose/backup.sh`, nightly; copied to an S3 bucket (see below). |
 
 ## The pipeline
 
-1. **Migrate.** `alembic upgrade head` runs once, as `synapse_migrate`, before any new code starts.
-   Schema changes add first and remove later, so the release still running keeps working.
-2. **API.** `railway up` builds and starts the new release. The job then waits until
-   `$API_BASE_URL/readyz` reports this commit as its `release`, so the old release answering does
-   not count.
-3. **Web.** `vercel build` and `vercel deploy --prebuilt --prod`.
+1. **Back up, then build and start.** The job connects over SSH, checks out the commit CI just
+   passed, takes a backup, sets `RELEASE` to the commit and runs
+   `docker compose up --build -d --wait`. The `migrate` service upgrades the schema before the new
+   API starts. Schema changes add first and remove later, so the release still running keeps working.
+2. **Wait for the release.** The job waits until `$API_BASE_URL/readyz` reports this commit as its
+   `release`, so the old release answering does not count.
+3. **Seed the demo.** `synapse seed-demo` rebuilds the demo account from the committed fixture.
 4. **Smoke.** `synapse smoke` signs up a throwaway account (a Resend test address), signs in, reads
    `/v1/me` and checks the browser preflight from the web origin. `synapse maint delete-user` then
-   removes the account, even when a step failed after the account was picked. Account deletion in the API arrives in a later release;
-   until then this command is the only way to remove a user.
+   removes the account on the machine, even when a step failed after the account was picked.
 
 Manual runs are accepted only from `main`. The deploy jobs run only when the repository variable
-`DEPLOY_ENABLED` is `true`. Until then the workflow ends as skipped and `main` stays green. CI also builds the API image and fails on a critical
-vulnerability that has a fix (Trivy, `image-scan`).
+`DEPLOY_ENABLED` is `true`. Until then the workflow ends as skipped and `main` stays green. CI also
+builds the API image and fails on a critical vulnerability that has a fix (Trivy, `image-scan`).
 
 ## One-time setup
 
-1. **Domain.** Put the web app and the API on one parent domain, for example `app.example.com` and
-   `api.example.com`, both over HTTPS.
-2. **Neon.** Create a Postgres 18 project. Run `synapse roles bootstrap` once from your machine with
-   `ADMIN_DATABASE_URL`, `DATABASE_URL` and `MIGRATE_DATABASE_URL` set (see
-   [`.env.example`](https://github.com/atheeq2003/Synapse-Learning-Agent/blob/main/.env.example)), then remove the admin URL.
-3. **Railway.** Create a project with the API service (connected to this repository, or deployed only
-   by the workflow) and a Redis service. Set these on the API service:
+1. **AWS.** Create the instance (Ubuntu LTS, a type from the free-plan list; add 2 GB of swap if the
+   machine has 2 GB of memory), a security group that allows ports 22 (your address only), 80 and
+   443, an S3 bucket for backups (private, with a lifecycle rule that deletes objects after 30 days
+   or less), and an AWS budget alert. Turn on automatic security updates
+   (`unattended-upgrades`) and patch the machine by hand once a month.
+2. **Domain.** Point an A record for the site name (for example `learn.example.com`) at the
+   instance's address. Caddy gets the certificate on the first start.
+3. **Docker and the checkout.** Install Docker Engine with the Compose plugin. Create a `deploy`
+   user in the `docker` group, clone the repository to `/opt/synapse`, and create `/srv/synapse-backups`
+   owned by that user.
+4. **`.env`.** Copy `.env.example` to `/opt/synapse/.env` and fill it in as for self-hosting, with
+   these hosted values:
 
    | Variable | Value |
    |----------|-------|
    | `INSTANCE_MODE` | `hosted` |
-   | `DATABASE_URL` | the `synapse_app` URL |
-   | `REDIS_URL` | the Railway Redis URL |
-   | `USER_REF_SECRET` | a random string of 32 characters or more |
-   | `WEB_BASE_URL` | `https://app.example.com` (the one origin CORS allows, with credentials) |
-   | `API_BASE_URL` | `https://api.example.com` |
-   | `COOKIE_DOMAIN` | `example.com`, so the session cookie works on both subdomains |
-   | `TRUSTED_PROXY_HOPS` | `1` |
-   | `RELEASE` | `${{RAILWAY_GIT_COMMIT_SHA}}` (the deploy waits for `/readyz` to report the commit it deployed) |
+   | `WEB_BASE_URL`, `SITE_ADDRESS` | `https://learn.example.com` |
+   | `ANTHROPIC_API_KEY` | the provider key |
+   | `RESEND_API_KEY`, `EMAIL_FROM` | for email (hosted mode turns email on); or `FEATURE_EMAIL=false` until it is ready |
+   | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | the Langfuse project keys, if you use one |
+   | `SENTRY_DSN` and the OTLP settings | if you use them |
 
-   Hosted mode turns email on, so also set `RESEND_API_KEY` and `EMAIL_FROM`, or set
-   `FEATURE_EMAIL=false` until email is ready. Add `SENTRY_DSN` and the OAuth client ids and secrets
-   when you have them.
-4. **Vercel.** Create a project with root directory `apps/web` and "Include files outside the root
-   directory" on. Set `NEXT_PUBLIC_API_BASE_URL` to the API address, and the Sentry variables if used.
-5. **GitHub.** In the repository settings add an environment named `production`, then:
+   `API_BASE_URL` and `TRUSTED_PROXY_HOPS` are set by the compose file (Caddy is the one proxy, the
+   API sits under `/api` on the same origin), so leave them out. Keep `.env` out of version control.
+5. **Backups.** Add the nightly line from [self-hosting](self-hosting.md) to the deploy user's crontab,
+   and copy the files to the bucket after each run (for example `aws s3 sync /srv/synapse-backups
+   s3://BUCKET/ --sse`). Do a restore drill on a second machine before launch.
+6. **GitHub.** In the repository settings add an environment named `production`, then:
 
    | Kind | Name | Value |
    |------|------|-------|
-   | Secret | `MIGRATE_DATABASE_URL` | the `synapse_migrate` URL |
-   | Secret | `RAILWAY_TOKEN` | a Railway project token |
-   | Secret | `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` | from Vercel |
-   | Variable | `API_BASE_URL` | `https://api.example.com` |
-   | Variable | `WEB_BASE_URL` | `https://app.example.com` |
-   | Variable | `RAILWAY_SERVICE` | the API service name (default `api`) |
+   | Secret | `DEPLOY_SSH_KEY` | the private key of the `deploy` user (a key made only for this) |
+   | Secret | `DEPLOY_KNOWN_HOSTS` | the machine's host key line (`ssh-keyscan -t ed25519 HOST`, checked by hand) |
+   | Variable | `DEPLOY_HOST` | the machine's address |
+   | Variable | `DEPLOY_USER`, `DEPLOY_PATH` | `deploy` and `/opt/synapse` (these are the defaults) |
+   | Variable | `API_BASE_URL` | `https://learn.example.com/api` |
+   | Variable | `WEB_BASE_URL` | `https://learn.example.com` |
    | Variable | `DEPLOY_ENABLED` | `true`, once everything above exists |
 
 ## Upgrading to mastery scores (v0.3)
@@ -110,8 +115,9 @@ Audit entries older than one year are deleted by a nightly job, the only deletio
 ## When a deploy fails
 
 - **Migration fails.** Nothing else has run. Fix forward with a new migration.
-- **API never passes `/readyz`.** Railway keeps the old release serving. The log names the failing
-  check (`postgres`, `redis` or `schema`).
+- **API never passes `/readyz`.** `up --wait` fails and the job stops. `docker compose logs api` on the
+  machine names the failing check (`postgres`, `redis` or `schema`). The job took a backup first, so
+  you can restore it (see [self-hosting](self-hosting.md)) or fix forward.
 - **Smoke fails.** The new release is already live. The job log names the step and the HTTP status,
   never the account or a response body.
 
